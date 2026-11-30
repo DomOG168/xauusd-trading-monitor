@@ -1,58 +1,116 @@
-// OANDA XAUUSD price API for Render. Never commit credentials to GitHub.
+// Secure OANDA XAUUSD price proxy for Render.
+// Keep OANDA_TOKEN and OANDA_ACCOUNT_ID in Render Environment Variables only.
+'use strict';
+
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const PORT = Number(process.env.PORT || 8787);
-const TOKEN = process.env.OANDA_TOKEN;
-const ACCOUNT_ID = process.env.OANDA_ACCOUNT_ID;
-const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || '';
+
+const PORT = Number(process.env.PORT || 10000);
+const TOKEN = process.env.OANDA_TOKEN || '';
+const ACCOUNT_ID = process.env.OANDA_ACCOUNT_ID || '';
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGIN || '')
+  .split(',')
+  .map(value => value.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+
 const HOST = process.env.OANDA_ENV === 'live'
   ? 'https://api-fxtrade.oanda.com'
   : 'https://api-fxpractice.oanda.com';
 
+function sendJson(res, status, payload, extraHeaders = {}) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders
+  });
+  res.end(JSON.stringify(payload));
+}
+
 const server = http.createServer(async (req, res) => {
-  const origin = req.headers.origin || '';
-  if (origin && (origin === ALLOWED_ORIGIN || origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))) {
+  const origin = (req.headers.origin || '').replace(/\/$/, '');
+  const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  const originAllowed = !origin || ALLOWED_ORIGINS.includes(origin) || localOrigin;
+
+  if (origin && originAllowed) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Max-Age', '86400');
   }
-  if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-  if (req.url === '/health') { res.writeHead(200, {'content-type':'application/json'}); return res.end(JSON.stringify({ok:true})); }
-  const pathname = decodeURIComponent((req.url || '/').split('?')[0]);
-  if (pathname === '/' || pathname === '/index.html' || pathname === '/config.js') {
-    const filename = pathname === '/config.js' ? 'config.js' : 'index.html';
-    const fullPath = path.join(__dirname, filename);
-    res.writeHead(200, {'content-type': filename.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8'});
-    return fs.createReadStream(fullPath).pipe(res);
+
+  if (req.method === 'OPTIONS') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    res.writeHead(204);
+    return res.end();
   }
+
+  const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+
+  if (pathname === '/health' && req.method === 'GET') {
+    return sendJson(res, 200, {
+      ok: true,
+      service: 'oanda-xauusd-api',
+      credentialsConfigured: Boolean(TOKEN && ACCOUNT_ID),
+      environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo'
+    });
+  }
+
   if (pathname !== '/api/oanda-price' || req.method !== 'GET') {
-    res.writeHead(404, {'content-type':'application/json'}); return res.end(JSON.stringify({error:'Not found'}));
+    return sendJson(res, 404, { error: 'Not found' });
   }
-  if (origin && origin !== ALLOWED_ORIGIN && !origin.startsWith('http://localhost:') && !origin.startsWith('http://127.0.0.1:')) {
-    res.writeHead(403, {'content-type':'application/json'}); return res.end(JSON.stringify({error:'Origin not allowed'}));
+
+  if (!originAllowed) {
+    return sendJson(res, 403, { error: 'Origin not allowed' });
   }
+
   if (!TOKEN || !ACCOUNT_ID) {
-    res.writeHead(503, {'content-type':'application/json'});
-    return res.end(JSON.stringify({error:'OANDA credentials are not configured on the server.'}));
+    return sendJson(res, 503, {
+      error: 'OANDA credentials are not configured. Set OANDA_TOKEN and OANDA_ACCOUNT_ID in Render Environment.'
+    });
   }
+
   try {
-    const url = `${HOST}/v3/accounts/${encodeURIComponent(ACCOUNT_ID)}/pricing?instruments=XAU_USD`;
-    const upstream = await fetch(url, {headers:{Authorization:`Bearer ${TOKEN}`,Accept:'application/json'}});
-    const body = await upstream.json();
+    const endpoint = `${HOST}/v3/accounts/${encodeURIComponent(ACCOUNT_ID)}/pricing?instruments=XAU_USD`;
+    const upstream = await fetch(endpoint, {
+      headers: {
+        Authorization: `Bearer ${TOKEN}`,
+        Accept: 'application/json'
+      },
+      signal: AbortSignal.timeout(10000)
+    });
+
+    const body = await upstream.json().catch(() => ({}));
     if (!upstream.ok) {
-      res.writeHead(upstream.status, {'content-type':'application/json','cache-control':'no-store'});
-      return res.end(JSON.stringify({error:body?.errorMessage || 'OANDA API request failed'}));
+      return sendJson(res, upstream.status, {
+        error: body.errorMessage || body.message || `OANDA API returned HTTP ${upstream.status}`
+      });
     }
-    const item = body?.prices?.[0];
-    const bid = Number(item?.bids?.[0]?.price), ask = Number(item?.asks?.[0]?.price);
-    if (!Number.isFinite(bid) || !Number.isFinite(ask)) throw new Error('No valid XAU_USD bid/ask price returned.');
-    res.writeHead(200, {'content-type':'application/json','cache-control':'no-store'});
-    return res.end(JSON.stringify({symbol:'OANDA:XAUUSD',instrument:'XAU_USD',bid,ask,mid:(bid+ask)/2,time:item.time || new Date().toISOString(),status:item.status || 'tradeable'}));
+
+    const item = body?.prices?.find(price => price.instrument === 'XAU_USD') || body?.prices?.[0];
+    const bid = Number(item?.bids?.[0]?.price);
+    const ask = Number(item?.asks?.[0]?.price);
+
+    if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask <= 0) {
+      return sendJson(res, 502, { error: 'OANDA did not return a valid XAU_USD bid/ask price.' });
+    }
+
+    return sendJson(res, 200, {
+      symbol: 'OANDA:XAUUSD',
+      instrument: 'XAU_USD',
+      bid,
+      ask,
+      mid: Number(((bid + ask) / 2).toFixed(3)),
+      time: item.time || new Date().toISOString(),
+      status: item.status || 'tradeable'
+    });
   } catch (error) {
-    res.writeHead(502, {'content-type':'application/json','cache-control':'no-store'});
-    return res.end(JSON.stringify({error:error.message || 'Price feed unavailable'}));
+    return sendJson(res, 502, { error: error.message || 'OANDA price feed unavailable.' });
   }
 });
-server.listen(PORT, () => console.log(`OANDA API service listening on ${PORT}`));
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`OANDA API service listening on ${PORT}`);
+  console.log(`Allowed browser origins: ${ALLOWED_ORIGINS.join(', ') || '(none configured)'}`);
+});

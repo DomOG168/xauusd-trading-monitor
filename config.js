@@ -1,3 +1,2 @@
-// After deploying the backend on Render, paste its base URL below (no trailing slash).
-// Example: https://your-oanda-api.onrender.com
-window.OANDA_API_BASE = "https://YOUR-RENDER-SERVICE.onrender.com";
+// Public frontend setting only. Never put OANDA credentials in this file.
+window.OANDA_API_BASE = "https://oanda-xauusd-api.onrender.com";
