@@ -1,0 +1,2690 @@
+<!doctype html>
+<html lang="km" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>
+      ICT + SMC Institutional Gold Engine (4-TF Signal & Key Levels)
+    </title>
+
+    <!-- Custom App / Home Screen Icon (PNG + SVG fallback, No "I" fallback) -->
+    <link rel="icon" type="image/png" href="./icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icon.png" />
+    <link rel="apple-touch-icon" sizes="512x512" href="./icon.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="./icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="XAU SMC" />
+    <meta name="theme-color" content="#080b10" />
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+Khmer:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script
+      type="text/javascript"
+      src="https://s3.tradingview.com/tv.js"
+    ></script>
+
+    <script src="./config.js"></script>
+    <script>
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['"Noto Sans Khmer"', "Inter", "sans-serif"],
+              mono: ['"JetBrains Mono"', "monospace"],
+            },
+            colors: {
+              void: "#080b10",
+              obsidian: "#0f1520",
+              slatecard: "#131b29",
+              neoncyan: "#00f0ff",
+              instred: "#ff3b5c",
+              instgreen: "#00e676",
+              instamber: "#ffb703",
+            },
+          },
+        },
+      };
+    </script>
+
+    <style>
+      body {
+        background-color: #080b10;
+        color: #e5e7eb;
+        font-family: "Noto Sans Khmer", "Inter", sans-serif;
+        overflow-x: hidden;
+      }
+
+      .glass-panel {
+        background: linear-gradient(
+          145deg,
+          rgba(15, 21, 32, 0.92) 0%,
+          rgba(8, 11, 16, 0.97) 100%
+        );
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        box-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.8);
+      }
+
+      .neon-border {
+        border: 1px solid rgba(0, 240, 255, 0.35);
+        box-shadow: 0 0 24px rgba(0, 240, 255, 0.08);
+      }
+
+      .ai-report h3 {
+        color: #00f0ff;
+        font-weight: 700;
+        font-size: 1rem;
+        margin-top: 0.9rem;
+        margin-bottom: 0.4rem;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        padding-bottom: 0.25rem;
+      }
+      .ai-report ul {
+        list-style-type: disc;
+        padding-left: 1.25rem;
+        margin-bottom: 0.75rem;
+      }
+      .ai-report li {
+        margin-bottom: 0.35rem;
+        line-height: 1.65;
+      }
+      .ai-report strong {
+        color: #ffffff;
+      }
+      .ai-report code {
+        background: rgba(0, 240, 255, 0.12);
+        color: #00f0ff;
+        padding: 0.1rem 0.35rem;
+        border-radius: 0.25rem;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 0.9em;
+      }
+    </style>
+  </head>
+  <body
+    class="min-h-screen flex flex-col selection:bg-neoncyan selection:text-void"
+  >
+    <!-- TOP HEADER -->
+    <header
+      class="sticky top-0 z-40 glass-panel border-b border-white/10 px-3 sm:px-6 py-3"
+    >
+      <div
+        class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3"
+      >
+        <div class="flex items-center gap-3">
+          <div
+            class="w-10 h-10 rounded-xl bg-gradient-to-br from-neoncyan/20 to-emerald-500/10 border border-neoncyan/40 flex items-center justify-center shrink-0"
+          >
+            <svg
+              class="w-6 h-6 text-neoncyan"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"
+              />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1
+                class="text-sm sm:text-lg font-extrabold tracking-tight text-white"
+              >
+                ICT + SMC INSTITUTIONAL GOLD ENGINE
+              </h1>
+              <span
+                class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider rounded-full bg-neoncyan/15 text-neoncyan border border-neoncyan/30"
+                >4-TF + KEY LEVELS</span
+              >
+            </div>
+            <p class="text-[11px] sm:text-xs text-gray-400">
+              វិភាគ 4-TF Signal, រក Key Levels (1H / 4H / 1D) &amp;
+              ពិនិត្យភាពត្រឹមត្រូវនៃរូបភាព
+            </p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
+          <nav
+            aria-label="Page Navigation"
+            class="flex items-center gap-1.5 bg-void p-1 rounded-xl border border-white/10"
+          >
+            <a
+              href="./index.html"
+              class="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-neoncyan text-void transition flex items-center gap-1"
+            >
+              <span>Home Page</span>
+            </a>
+            <a
+              href="./lessons.html"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white hover:bg-white/5 transition flex items-center gap-1"
+            >
+              <span>Lesson Page</span>
+            </a>
+          </nav>
+
+          <div
+            class="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-void border border-neoncyan/30"
+          >
+            <span
+              id="liveStatusDot"
+              class="w-2.5 h-2.5 rounded-full bg-instgreen animate-ping"
+            ></span>
+            <div>
+              <div class="text-[10px] text-gray-400 leading-none">
+                XAUUSD LIVE
+              </div>
+              <div class="flex items-center gap-1.5 mt-0.5">
+                <span
+                  id="liveTickerPrice"
+                  class="font-mono font-extrabold text-sm sm:text-base text-neoncyan"
+                  >Loading...</span
+                >
+                <span
+                  id="liveSourceTag"
+                  class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-gray-400"
+                  >OANDA</span
+                >
+              </div>
+              <div id="livePriceUpdatedAt" class="text-[9px] text-gray-500 mt-0.5">Waiting for feed…</div>
+            </div>
+            <button
+              onclick="syncLivePriceToEngine()"
+              class="ml-1 px-2.5 py-1.5 rounded-lg bg-neoncyan/15 hover:bg-neoncyan text-neoncyan hover:text-void font-bold text-[11px] border border-neoncyan/40 transition"
+            >
+              Sync តម្លៃ
+            </button>
+          </div>
+
+          <div
+            class="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-void border border-white/10"
+          >
+            <div>
+              <div class="text-[10px] text-gray-400 leading-none">
+                ម៉ោងកម្ពុជា (UTC+7)
+              </div>
+              <div
+                id="cambodiaClock"
+                class="font-mono font-bold text-white text-xs mt-0.5"
+              >
+                --:--:--
+              </div>
+            </div>
+            <span
+              id="killzoneBadge"
+              class="px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-white/10 text-gray-300"
+            >
+              CHECKING...
+            </span>
+          </div>
+
+          <button
+            id="btnDisciplineRules"
+            class="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-semibold transition flex items-center gap-1.5"
+          >
+            <span>🛡️</span>
+            <span class="hidden sm:inline">ក្បួនវិន័យ</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-5">
+      <!-- LIVE TRADINGVIEW XAUUSD CHART -->
+      <section class="glass-panel rounded-2xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span
+              class="text-[11px] font-mono font-bold uppercase tracking-wider text-neoncyan"
+              >Live Market Chart • XAUUSD Spot</span
+            >
+            <h2 class="text-base sm:text-lg font-bold text-white mt-0.5">
+              ក្រាហ្វិកផ្ទាល់ XAUUSD (Interactive Chart)
+            </h2>
+          </div>
+
+          <div
+            class="flex flex-wrap items-center gap-1.5 bg-void p-1 rounded-xl border border-white/10"
+          >
+            <button
+              id="tv_tf_15"
+              onclick="setTVInterval('15')"
+              class="tv-tf-btn px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-neoncyan text-void transition"
+            >
+              15m
+            </button>
+            <button
+              id="tv_tf_30"
+              onclick="setTVInterval('30')"
+              class="tv-tf-btn px-2.5 py-1 rounded-lg text-xs font-mono font-bold text-gray-400 hover:text-white transition"
+            >
+              30m
+            </button>
+            <button
+              id="tv_tf_60"
+              onclick="setTVInterval('60')"
+              class="tv-tf-btn px-2.5 py-1 rounded-lg text-xs font-mono font-bold text-gray-400 hover:text-white transition"
+            >
+              1H
+            </button>
+            <button
+              id="tv_tf_240"
+              onclick="setTVInterval('240')"
+              class="tv-tf-btn px-2.5 py-1 rounded-lg text-xs font-mono font-bold text-gray-400 hover:text-white transition"
+            >
+              4H
+            </button>
+            <button
+              id="tv_tf_1D"
+              onclick="setTVInterval('1D')"
+              class="tv-tf-btn px-2.5 py-1 rounded-lg text-xs font-mono font-bold text-gray-400 hover:text-white transition"
+            >
+              1D
+            </button>
+          </div>
+        </div>
+
+        <div
+          id="tradingview_xauusd"
+          class="w-full h-[340px] sm:h-[400px] rounded-xl overflow-hidden border border-white/10 bg-void"
+        ></div>
+      </section>
+
+      <!-- GEMINI VISION SCREENSHOT SIGNAL & KEY LEVEL OVERLAY SECTION -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- Upload & Key Zone (5 cols) -->
+        <div
+          class="lg:col-span-5 glass-panel rounded-2xl p-5 flex flex-col gap-4"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <span
+                class="text-[11px] font-mono font-bold uppercase tracking-wider text-neoncyan"
+                >Vision Marker &amp; Pic Check</span
+              >
+              <h2
+                id="uploadHeaderTitle"
+                class="text-lg font-bold text-white mt-0.5"
+              >
+                Upload Screenshot (15m / 30m / 1H / 4H)
+              </h2>
+            </div>
+            <span
+              class="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold bg-neoncyan/15 text-neoncyan border border-neoncyan/30"
+              >MAX 4 PICS</span
+            >
+          </div>
+
+          <!-- MODE SELECTOR OPTION -->
+          <div>
+            <label class="block text-xs text-gray-400 mb-1.5"
+              >ជ្រើសរើស Option វិភាគ (Analysis Mode)</label
+            >
+            <div
+              class="grid grid-cols-2 gap-2 bg-void p-1.5 rounded-xl border border-white/10"
+            >
+              <button
+                type="button"
+                id="mode_signal"
+                onclick="setAnalysisMode('signal')"
+                class="py-2 px-2.5 rounded-lg text-xs font-bold bg-neoncyan text-void transition flex items-center justify-center gap-1.5"
+              >
+                <span>⚡</span>
+                <span>4-TF Signal</span>
+              </button>
+              <button
+                type="button"
+                id="mode_keylevels"
+                onclick="setAnalysisMode('keylevels')"
+                class="py-2 px-2.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white transition flex items-center justify-center gap-1.5"
+              >
+                <span>🎯</span>
+                <span>Key Levels</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- KEY LEVEL TF FILTER (Shown when Key Levels mode is active) -->
+          <div
+            id="keyLevelTfBox"
+            class="hidden p-3 rounded-xl bg-void/90 border border-instamber/30 space-y-2"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold text-instamber"
+                >🎯 ជ្រើសរើស Timeframe សម្រាប់រក Key Levels</span
+              >
+              <span class="text-[10px] font-mono text-gray-400">HTF ZONES</span>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5">
+              <button
+                type="button"
+                id="kl_tf_ALL"
+                onclick="setKeyLevelTF('ALL (1H, 4H, 1D)')"
+                class="kl-tf-btn py-1.5 rounded-lg text-[11px] font-mono font-bold bg-instamber text-void transition"
+              >
+                1H+4H+1D
+              </button>
+              <button
+                type="button"
+                id="kl_tf_1H"
+                onclick="setKeyLevelTF('1H')"
+                class="kl-tf-btn py-1.5 rounded-lg text-[11px] font-mono font-bold bg-white/5 text-gray-300 hover:text-white transition"
+              >
+                1H
+              </button>
+              <button
+                type="button"
+                id="kl_tf_4H"
+                onclick="setKeyLevelTF('4H')"
+                class="kl-tf-btn py-1.5 rounded-lg text-[11px] font-mono font-bold bg-white/5 text-gray-300 hover:text-white transition"
+              >
+                4H
+              </button>
+              <button
+                type="button"
+                id="kl_tf_1D"
+                onclick="setKeyLevelTF('1D')"
+                class="kl-tf-btn py-1.5 rounded-lg text-[11px] font-mono font-bold bg-white/5 text-gray-300 hover:text-white transition"
+              >
+                1D
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs text-gray-400 mb-1"
+              >Gemini API Key (រក្សាទុកក្នុង Browser ផ្ទាល់ខ្លួន)</label
+            >
+            <div class="flex gap-2">
+              <input
+                type="password"
+                id="geminiKeyInput"
+                placeholder="AIza..."
+                oninput="saveGeminiKey()"
+                class="flex-1 bg-void border border-white/15 rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-neoncyan"
+              />
+              <button
+                type="button"
+                onclick="clearGeminiKey()"
+                class="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-300"
+              >
+                លុប Key
+              </button>
+            </div>
+          </div>
+
+          <label
+            id="dropZone"
+            for="chartFileInput"
+            class="flex flex-col items-center justify-center border-2 border-dashed border-white/20 hover:border-neoncyan/60 rounded-2xl p-5 text-center cursor-pointer bg-void/60 transition min-h-[140px]"
+          >
+            <input
+              type="file"
+              id="chartFileInput"
+              accept="image/*"
+              multiple
+              class="hidden"
+            />
+            <div
+              class="w-11 h-11 rounded-2xl bg-neoncyan/10 border border-neoncyan/30 flex items-center justify-center mb-2.5 text-neoncyan"
+            >
+              <svg
+                class="w-6 h-6"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
+                />
+              </svg>
+            </div>
+            <p class="text-sm font-bold text-white">
+              ចុចជ្រើសរើសរូបភាព Chart (រហូតដល់ 4 រូប) ឬ Paste (Ctrl+V)
+            </p>
+            <p id="dropZoneHint" class="text-xs text-gray-400 mt-1">
+              វិភាគទាំង 4 Timeframe + ចាប់ Pullback Limit ឬ NO SETUP
+            </p>
+          </label>
+
+          <div
+            id="imagePreviewGrid"
+            class="grid grid-cols-2 sm:grid-cols-4 gap-2 hidden"
+          ></div>
+
+          <div>
+            <label class="block text-xs text-gray-400 mb-1"
+              >កំណត់ចំណាំ / លំដាប់ Timeframe</label
+            >
+            <input
+              type="text"
+              id="visionUserNote"
+              placeholder="ឧ. #1=15m, #2=30m, #3=1H, #4=4H — SL ~$11 (0.01 lot)"
+              class="w-full bg-void border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-neoncyan"
+            />
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <button
+              id="btnAnalyzeVision"
+              onclick="analyzeAndDrawSignalWithGemini(false)"
+              class="flex-1 py-3 px-4 rounded-xl bg-neoncyan text-void font-extrabold text-sm hover:brightness-110 transition flex items-center justify-center gap-2 shadow-lg shadow-neoncyan/20"
+            >
+              <span>⚡</span>
+              <span id="btnAnalyzeLabel">វិភាគ 4-TF &amp; Check Pic</span>
+            </button>
+            <button
+              type="button"
+              onclick="analyzeAndDrawSignalWithGemini(true)"
+              title="វិភាគរូបដដែលឡើងវិញដោយមិនប្រើ Cache"
+              class="py-3 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs text-neoncyan font-bold transition"
+            >
+              Re-Run
+            </button>
+            <button
+              type="button"
+              onclick="resetPictureState()"
+              class="py-3 px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-300 font-semibold"
+            >
+              Reset រូប
+            </button>
+          </div>
+
+          <div
+            class="p-3.5 rounded-xl bg-void/90 border border-white/10 space-y-2.5"
+          >
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-bold text-gray-300"
+                >⚖️ Advanced Risk Management</span
+              >
+              <span
+                id="riskStatusBadge"
+                class="font-mono text-instgreen font-bold"
+                >LOT + SL CALC</span
+              >
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <label class="text-[10px] text-gray-400"
+                >Lot Size
+                <input
+                  id="riskLotSize"
+                  type="number"
+                  min="0.001"
+                  max="100"
+                  step="0.001"
+                  value="0.01"
+                  class="mt-1 w-full bg-obsidian border border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-white"
+                />
+              </label>
+              <label class="text-[10px] text-gray-400"
+                >Risk Budget (USD)
+                <input
+                  id="riskMaxUsd"
+                  type="number"
+                  min="0.1"
+                  max="100000"
+                  step="0.5"
+                  value="10"
+                  class="mt-1 w-full bg-obsidian border border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-white"
+                />
+              </label>
+              <label class="text-[10px] text-gray-400"
+                >Contract (oz/lot)
+                <input
+                  id="riskContractSize"
+                  type="number"
+                  min="0.01"
+                  max="100000"
+                  step="1"
+                  value="100"
+                  placeholder="100"
+                  class="mt-1 w-full bg-obsidian border border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-white"
+                />
+              </label>
+            </div>
+            <div
+              id="riskCalcBanner"
+              class="rounded-lg bg-obsidian border border-neoncyan/20 px-2.5 py-2 text-[11px] font-mono text-gray-200 flex flex-wrap items-center justify-between gap-2"
+            >
+              <span
+                >Max SL Move:
+                <strong id="maxAllowedSlPts" class="text-neoncyan"
+                  >$10.00</strong
+                ></span
+              >
+              <span
+                >Est. SL Risk:
+                <strong id="liveEstRiskUsd" class="text-instamber"
+                  >រង់ចាំ SL</strong
+                ></span
+              >
+              <span class="flex items-center gap-1.5">
+                <span
+                  >Safe Lot:
+                  <strong id="suggestedSafeLot" class="text-instgreen"
+                    >-</strong
+                  ></span
+                >
+                <button
+                  type="button"
+                  id="btnApplySafeLot"
+                  onclick="applySuggestedSafeLot()"
+                  class="hidden px-2 py-0.5 rounded bg-instgreen/20 hover:bg-instgreen text-instgreen hover:text-void border border-instgreen/40 text-[10px] font-bold transition"
+                >
+                  Apply Safe Lot
+                </button>
+              </span>
+            </div>
+            <p class="text-[10px] text-gray-500 leading-relaxed">
+              SL កំណត់តាម Structure ជាមុន រួចគណនា Cash Risk = |Entry - SL| × Lot
+              × Contract Size។ បើហានិភ័យលើស Risk Budget គួរកាត់ Lot ឬរំលង setup
+              (មិនរាប់ Spread/Commission/Slippage)។
+            </p>
+            <div
+              class="grid grid-cols-3 gap-2 text-center font-mono text-[10px]"
+            >
+              <div class="p-2 rounded-lg bg-obsidian border border-white/5">
+                <div class="text-gray-500">Lot</div>
+                <div id="riskLotLabel" class="font-bold text-white mt-0.5">
+                  0.01
+                </div>
+              </div>
+              <div class="p-2 rounded-lg bg-obsidian border border-white/5">
+                <div class="text-gray-500">Risk Ref.</div>
+                <div id="riskCapLabel" class="font-bold text-instred mt-0.5">
+                  $10.00
+                </div>
+              </div>
+              <div class="p-2 rounded-lg bg-obsidian border border-white/5">
+                <div class="text-gray-500">Move BE</div>
+                <div class="font-bold text-neoncyan mt-0.5">1:1–1.5</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Marked Screenshot + Pic Verification + Analysis Output (7 cols) -->
+        <div
+          class="lg:col-span-7 glass-panel neon-border rounded-2xl p-5 flex flex-col justify-between min-h-[450px]"
+        >
+          <div class="space-y-4">
+            <div
+              class="flex items-center justify-between pb-3 border-b border-white/10"
+            >
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-neoncyan"></span>
+                <h3
+                  id="outputPanelTitle"
+                  class="font-bold text-sm sm:text-base text-white"
+                >
+                  រូបភាព Chart (#1) &amp; លទ្ធផលវិភាគ + Pic Check
+                </h3>
+              </div>
+              <button
+                id="btnDownloadMarked"
+                onclick="downloadMarkedChart()"
+                class="hidden px-3 py-1 rounded-lg bg-neoncyan/15 hover:bg-neoncyan text-neoncyan hover:text-void font-bold text-xs border border-neoncyan/40 transition"
+              >
+                ទាញយករូប
+              </button>
+            </div>
+
+            <div
+              id="visionLoading"
+              class="hidden py-16 flex flex-col items-center justify-center text-center space-y-3"
+            >
+              <div
+                class="w-10 h-10 border-4 border-neoncyan/20 border-t-neoncyan rounded-full animate-spin"
+              ></div>
+              <p id="visionLoadingText" class="text-sm font-bold text-neoncyan">
+                កំពុង Check Pic និងវិភាគទាំង 4 Timeframe...
+              </p>
+              <button
+                type="button"
+                onclick="cancelActiveAnalysis()"
+                class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-instred/20 border border-white/15 text-xs text-gray-300 hover:text-instred font-semibold transition"
+              >
+                បោះបង់ការរង់ចាំ (Cancel)
+              </button>
+            </div>
+
+            <div
+              id="visionEmptyState"
+              class="py-16 text-center space-y-2 text-gray-400"
+            >
+              <p class="text-sm font-semibold text-gray-300">
+                មិនទាន់មានរូបភាព Chart ត្រូវបានវិភាគនៅឡើយទេ
+              </p>
+              <p class="text-xs max-w-md mx-auto">
+                ជ្រើសរើស Mode (<strong>4-TF Signal</strong> ឬ
+                <strong>Key Levels 1H/4H/1D</strong>) រួច Upload/Paste រូបភាព
+                ហើយចុចវិភាគ។ ប្រព័ន្ធនឹងវិភាគទាំង 4 TF និងចាប់ Pullback Limit
+                Setup!
+              </p>
+            </div>
+
+            <!-- PIC CHECK ALERT BANNER -->
+            <div
+              id="picCheckBanner"
+              class="hidden rounded-xl p-3.5 text-xs"
+            ></div>
+
+            <!-- CLEAR ENTRY / SL / TP SUMMARY CARD -->
+            <div
+              id="signalSummaryCard"
+              class="hidden rounded-xl p-3.5 bg-void/95 border border-neoncyan/30 space-y-2.5"
+            ></div>
+
+            <div id="activeTradeMonitor" class="rounded-xl p-3.5 bg-void/95 border border-white/10 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-extrabold text-white">ACTIVE TRADE MONITOR</div>
+                  <div class="text-[10px] text-gray-400">OANDA:XAUUSD • Live entry / floating P&amp;L / alerts</div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span id="tradeStateBadge" class="px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-bold">NO SETUP</span>
+                  <button id="enableTradeNotifications" type="button" class="px-2.5 py-1.5 rounded-lg bg-neoncyan/15 border border-neoncyan/40 text-neoncyan text-[10px] font-bold">Enable Notifications</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-center">
+                <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">LIVE PRICE</div><div id="monitorLivePrice" class="text-sm font-extrabold text-neoncyan">--</div></div>
+                <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">ENTRY</div><div id="monitorEntry" class="text-sm font-bold text-white">--</div></div>
+                <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">FLOATING P/L</div><div id="monitorPnl" class="text-sm font-extrabold text-gray-300">$0.00</div></div>
+                <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">LOT</div><div id="monitorLot" class="text-sm font-bold text-white">--</div></div>
+              </div>
+              <div id="monitorMessage" class="text-[11px] text-gray-400">រង់ចាំ Signal ថ្មី និង OANDA price feed។</div>
+            </div>
+
+            <div
+              id="markedCanvasWrap"
+              class="hidden rounded-xl overflow-hidden border border-white/15 bg-black"
+            >
+              <canvas id="signalCanvas" class="w-full h-auto block"></canvas>
+            </div>
+
+            <div
+              id="visionOutput"
+              class="hidden ai-report text-sm text-gray-200 leading-relaxed"
+            ></div>
+          </div>
+
+          <div
+            class="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-400"
+          >
+            <span
+              >Lot Standard:
+              <strong class="text-white font-mono"
+                >User Lot / Risk Inputs</strong
+              >
+              | Risk Cap:
+              <strong class="text-white font-mono"
+                >Broker-verified only</strong
+              ></span
+            >
+            <span>4-TF Analysis + Pullback Limit • Auto Pic Check</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Toast -->
+    <div
+      id="toastBox"
+      class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none"
+    >
+      <div
+        class="glass-panel neon-border rounded-xl px-4 py-3 text-xs font-bold text-white flex items-center gap-2.5 shadow-2xl"
+      >
+        <span class="text-neoncyan text-base">✓</span>
+        <span id="toastMessage">បានធ្វើបច្ចុប្បន្នភាពរួចរាល់!</span>
+      </div>
+    </div>
+
+    <!-- Discipline Rules Modal -->
+    <div
+      id="rulesModal"
+      class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        class="glass-panel neon-border rounded-2xl max-w-lg w-full p-6 space-y-4"
+      >
+        <div
+          class="flex items-center justify-between border-b border-white/10 pb-3"
+        >
+          <h3 class="text-base font-bold text-neoncyan flex items-center gap-2">
+            <span>🛡️</span>
+            <span>វិន័យជួញដូរ Set &amp; Forget (ICT + SMC Rules)</span>
+          </h3>
+          <button
+            onclick="toggleRulesModal(false)"
+            class="text-gray-400 hover:text-white text-lg font-bold px-2"
+          >
+            &times;
+          </button>
+        </div>
+        <ul
+          class="space-y-2.5 text-xs sm:text-sm text-gray-300 leading-relaxed"
+        >
+          <li>
+            <strong class="text-white">១. ទំហំ Lot និងហានិភ័យថេរ៖</strong>
+            កំណត់ Lot Size និង Max Risk តាម Input របស់អ្នក។ ត្រូវផ្ទៀងផ្ទាត់
+            Contract Size, Tick Value, Spread និង Commission របស់ Broker
+            មុនបញ្ជាក់ហានិភ័យជា USD។
+          </li>
+          <li>
+            <strong class="text-white"
+              >២. វិភាគទាំង 4 TF + ICT/SMC Confluence៖</strong
+            >
+            វិភាគ 4H, 1H, 30m, និង 15m រួមជាមួយ Liquidity Sweep,
+            Premium/Discount, BOS/CHoCH/MSS, FVG/OB, OTE, AMD, IDM និង Session។
+            បើគ្មាន Zone ច្បាស់ នឹងចេញ
+            <code>NO SETUP</code>។
+          </li>
+          <li>
+            <strong class="text-white">៣. Pic Check Validation៖</strong>
+            ផ្ទៀងផ្ទាត់ជានិច្ចថា រូប Chart ត្រូវ Symbol (<code>XAUUSD</code>)
+            និង Timeframe មុនចូល Order។
+          </li>
+          <li>
+            <strong class="text-white">៤. Breakeven (BE)：</strong> រំកិល SL មក
+            BE នៅ <code>1:1 ឬ 1:1.5</code>។
+          </li>
+        </ul>
+        <div class="pt-2 flex justify-end">
+          <button
+            onclick="toggleRulesModal(false)"
+            class="px-4 py-2 rounded-xl bg-neoncyan text-void font-bold text-xs"
+          >
+            យល់ព្រម
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const STORAGE_KEY = "ict_smc_gemini_api_key";
+      const RESULT_CACHE_PREFIX = "ict_smc_result_v13_fast_timeout_";
+      const MAX_IMAGES = 4;
+      let liveGoldPrice = null;
+      let liveGoldBid = null;
+      let liveGoldAsk = null;
+      let activeTradeMonitorState = "NONE";
+      let activeTradeAlertFlags = { entry: false, sl: false, tp: false };
+      let currentTVInterval = "15";
+      let uploadedImages = [];
+      let currentAnalysisMode = "signal"; // 'signal' | 'keylevels'
+      let selectedKeyLevelTF = "ALL (1H, 4H, 1D)";
+      let lastParsedResult = null;
+      let activeAbortController = null;
+      let userCancelledAnalysis = false;
+
+      function setAnalysisMode(mode) {
+        currentAnalysisMode = mode;
+        const btnSignal = document.getElementById("mode_signal");
+        const btnKeyLevels = document.getElementById("mode_keylevels");
+        const klBox = document.getElementById("keyLevelTfBox");
+        const headerTitle = document.getElementById("uploadHeaderTitle");
+        const analyzeLabel = document.getElementById("btnAnalyzeLabel");
+        const noteInput = document.getElementById("visionUserNote");
+
+        if (mode === "keylevels") {
+          btnSignal.className =
+            "py-2 px-2.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white transition flex items-center justify-center gap-1.5";
+          btnKeyLevels.className =
+            "py-2 px-2.5 rounded-lg text-xs font-bold bg-instamber text-void transition flex items-center justify-center gap-1.5";
+          klBox.classList.remove("hidden");
+          headerTitle.textContent =
+            "Upload Charts (first image = Master Chart for all Key Levels)";
+          analyzeLabel.textContent = "រក Key Levels & Check Pic";
+          if (noteInput) {
+            noteInput.placeholder =
+              "ឧ. #1=1H Master Chart (ត្រូវមាន Price Scale ច្បាស់), #2=4H, #3=1D — បង្ហាញ Key Levels ទាំងអស់លើ #1";
+          }
+        } else {
+          btnSignal.className =
+            "py-2 px-2.5 rounded-lg text-xs font-bold bg-neoncyan text-void transition flex items-center justify-center gap-1.5";
+          btnKeyLevels.className =
+            "py-2 px-2.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white transition flex items-center justify-center gap-1.5";
+          klBox.classList.add("hidden");
+          headerTitle.textContent = "Upload Screenshot (15m / 30m / 1H / 4H)";
+          analyzeLabel.textContent = "វិភាគ 4-TF & Check Pic";
+          if (noteInput) {
+            noteInput.placeholder =
+              "ឧ. #1=15m, #2=30m, #3=1H, #4=4H — SL ~$11 (0.01 lot)";
+          }
+        }
+      }
+
+      function setKeyLevelTF(tfLabel) {
+        selectedKeyLevelTF = tfLabel;
+        document.querySelectorAll(".kl-tf-btn").forEach((btn) => {
+          btn.className =
+            "kl-tf-btn py-1.5 rounded-lg text-[11px] font-mono font-bold bg-white/5 text-gray-300 hover:text-white transition";
+        });
+        const mapId = {
+          "ALL (1H, 4H, 1D)": "kl_tf_ALL",
+          "1H": "kl_tf_1H",
+          "4H": "kl_tf_4H",
+          "1D": "kl_tf_1D",
+        };
+        const active = document.getElementById(mapId[tfLabel]);
+        if (active) {
+          active.className =
+            "kl-tf-btn py-1.5 rounded-lg text-[11px] font-mono font-bold bg-instamber text-void transition";
+        }
+      }
+
+      function loadSavedGeminiKey() {
+        const input = document.getElementById("geminiKeyInput");
+        if (!input) return;
+        const saved = localStorage.getItem(STORAGE_KEY) || "";
+        if (saved) input.value = saved;
+      }
+
+      function saveGeminiKey() {
+        const input = document.getElementById("geminiKeyInput");
+        if (!input) return;
+        const val = input.value.trim();
+        if (val) localStorage.setItem(STORAGE_KEY, val);
+        else localStorage.removeItem(STORAGE_KEY);
+      }
+
+      function clearGeminiKey() {
+        const input = document.getElementById("geminiKeyInput");
+        if (input) input.value = "";
+        localStorage.removeItem(STORAGE_KEY);
+        showToast("បានលុប Gemini API Key ចេញពី Browser!");
+      }
+
+      function initTradingViewWidget(interval = "15") {
+        const container = document.getElementById("tradingview_xauusd");
+        if (!container) return;
+        container.innerHTML = "";
+
+        if (typeof TradingView !== "undefined" && TradingView.widget) {
+          try {
+            new TradingView.widget({
+              autosize: true,
+              symbol: "OANDA:XAUUSD",
+              interval: interval,
+              timezone: "Asia/Phnom_Penh",
+              theme: "dark",
+              style: "1",
+              locale: "en",
+              toolbar_bg: "#080b10",
+              enable_publishing: false,
+              hide_side_toolbar: false,
+              allow_symbol_change: true,
+              save_image: true,
+              container_id: "tradingview_xauusd",
+              backgroundColor: "#080b10",
+              gridColor: "rgba(255, 255, 255, 0.05)",
+            });
+            return;
+          } catch (_) {}
+        }
+
+        container.innerHTML = `
+        <iframe
+          title="XAUUSD TradingView Chart"
+          src="https://s.tradingview.com/widgetembed/?frameElementId=tv_xauusd_frame&symbol=OANDA%3AXAUUSD&interval=${encodeURIComponent(interval)}&hidesidetoolbar=0&symboledit=1&saveimage=1&toolbarbg=080b10&theme=dark&style=1&timezone=Asia%2FPhnom_Penh&withdateranges=1&showpopupbutton=1&locale=en"
+          class="w-full h-full border-0"
+          allowtransparency="true"
+          scrolling="no"
+          allowfullscreen>
+        </iframe>
+      `;
+      }
+
+      function setTVInterval(tf) {
+        currentTVInterval = tf;
+        document.querySelectorAll(".tv-tf-btn").forEach((btn) => {
+          btn.className =
+            "tv-tf-btn px-2.5 py-1 rounded-lg text-xs font-mono font-bold text-gray-400 hover:text-white transition";
+        });
+        const activeBtn = document.getElementById(`tv_tf_${tf}`);
+        if (activeBtn) {
+          activeBtn.className =
+            "tv-tf-btn px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-neoncyan text-void transition";
+        }
+        initTradingViewWidget(tf);
+      }
+
+      function applyGoldPriceUI(priceVal, sourceLabel, isLiveFeed = true, bid = null, ask = null) {
+        const tickerEl = document.getElementById("liveTickerPrice");
+        const sourceEl = document.getElementById("liveSourceTag");
+        const dotEl = document.getElementById("liveStatusDot");
+        const parsed = Number(priceVal);
+        if (!Number.isFinite(parsed) || parsed <= 100) return false;
+        liveGoldPrice = Number(parsed.toFixed(3));
+        liveGoldBid = Number.isFinite(Number(bid)) ? Number(bid) : null;
+        liveGoldAsk = Number.isFinite(Number(ask)) ? Number(ask) : null;
+        if (tickerEl) tickerEl.textContent = liveGoldPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+        if (sourceEl) sourceEl.textContent = sourceLabel;
+        if (dotEl) dotEl.className = isLiveFeed ? "w-2.5 h-2.5 rounded-full bg-instgreen animate-ping" : "w-2.5 h-2.5 rounded-full bg-instred";
+        updateActiveTradeMonitor();
+        return true;
+      }
+
+      async function fetchWithTimeout(url, timeoutMs = 4500) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try { return await fetch(url, { signal: controller.signal, cache: "no-store" }); }
+        finally { clearTimeout(timer); }
+      }
+
+      async function fetchLiveGoldPrice(autoSyncOnFirstLoad = false) {
+        try {
+          // Same-origin backend keeps the OANDA token off the browser/client.
+          const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
+          if (!apiBase) throw new Error("OANDA API backend URL is not configured in config.js");
+          const res = await fetchWithTimeout(`${apiBase}/api/oanda-price`, 6500);
+          if (!res.ok) throw new Error(`OANDA feed HTTP ${res.status}`);
+          const data = await res.json();
+          if (!data || !applyGoldPriceUI(data.mid, "OANDA LIVE", true, data.bid, data.ask)) throw new Error("Invalid OANDA price payload");
+          const timeEl = document.getElementById("livePriceUpdatedAt");
+          if (timeEl && data.time) timeEl.textContent = new Date(data.time).toLocaleTimeString("en-GB", { timeZone: "Asia/Phnom_Penh" }) + " ICT";
+          if (autoSyncOnFirstLoad) syncLivePriceToEngine(true);
+        } catch (err) {
+          const sourceEl = document.getElementById("liveSourceTag");
+          const dotEl = document.getElementById("liveStatusDot");
+          if (sourceEl) sourceEl.textContent = "FEED OFFLINE";
+          if (dotEl) dotEl.className = "w-2.5 h-2.5 rounded-full bg-instred";
+          const msg = document.getElementById("monitorMessage");
+          if (msg && !liveGoldPrice) msg.textContent = "មិនទាន់ភ្ជាប់ OANDA feed ទេ។ សូមដំណើរការ server.js និងកំណត់ OANDA_TOKEN / OANDA_ACCOUNT_ID។";
+          console.warn("OANDA price feed unavailable:", err.message);
+        }
+      }
+
+      function notifyTradeEvent(title, body, key) {
+        if (activeTradeAlertFlags[key]) return;
+        activeTradeAlertFlags[key] = true;
+        showToast(body);
+        if ("Notification" in window && Notification.permission === "granted") {
+          try { new Notification(title, { body, tag: `xauusd-${key}` }); } catch (_) {}
+        }
+      }
+
+      async function enableTradeNotifications() {
+        if (!("Notification" in window)) { showToast("Browser នេះមិនគាំទ្រ Notification ទេ។"); return; }
+        try {
+          const permission = await Notification.requestPermission();
+          showToast(permission === "granted" ? "បានបើក Trade Notifications!" : "អ្នកមិនទាន់អនុញ្ញាត Notification ទេ។");
+        } catch (_) { showToast("មិនអាចបើក Notification បានទេ។"); }
+      }
+
+      function updateActiveTradeMonitor() {
+        const parsed = lastParsedResult;
+        const price = liveGoldPrice;
+        const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+        setText("monitorLivePrice", price ? price.toFixed(2) : "--");
+        if (!parsed || !parsed.has_setup || !price) {
+          if (activeTradeMonitorState === "NONE") setText("tradeStateBadge", parsed && !parsed.has_setup ? "NO SETUP" : "WAITING FEED");
+          return;
+        }
+        const direction = String(parsed.direction || "").toUpperCase();
+        const isBuy = direction.includes("BUY");
+        const entry = Number(String(parsed.entry_price ?? "").replace(/,/g, ""));
+        const sl = Number(String(parsed.sl_price ?? "").replace(/,/g, ""));
+        const tp = Number(String(parsed.tp_price ?? "").replace(/,/g, ""));
+        const risk = getRiskSettings();
+        const lot = Number(risk.lot);
+        const contract = Number(risk.contractSize);
+        if (![entry, sl, tp, lot, contract].every(Number.isFinite) || entry <= 0 || lot <= 0 || contract <= 0) return;
+        setText("monitorEntry", entry.toFixed(2));
+        setText("monitorLot", lot.toFixed(3));
+        const badge = document.getElementById("tradeStateBadge");
+        const message = document.getElementById("monitorMessage");
+        const setBadge = (text, cls) => { if (badge) { badge.textContent = text; badge.className = `px-2 py-1 rounded-lg text-[10px] font-bold ${cls}`; } };
+        const touchedEntry = isBuy ? price <= entry : price >= entry;
+        if (activeTradeMonitorState === "NONE") activeTradeMonitorState = "WAITING";
+        if (activeTradeMonitorState === "WAITING" && touchedEntry) {
+          activeTradeMonitorState = "ACTIVE";
+          notifyTradeEvent("XAUUSD ENTRY HIT", `${direction} Entry hit at ${price.toFixed(2)}. Trade monitor is ACTIVE.`, "entry");
+        }
+        if (activeTradeMonitorState === "WAITING") {
+          setBadge("WAITING ENTRY", "bg-instamber/15 text-instamber");
+          setText("monitorPnl", "--");
+          if (message) message.textContent = `${direction} limit setup កំពុងរង់ចាំតម្លៃប៉ះ Entry ${entry.toFixed(2)}។ Current: ${price.toFixed(2)}`;
+          return;
+        }
+        const pnl = (isBuy ? price - entry : entry - price) * lot * contract;
+        setText("monitorPnl", `${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`);
+        const pnlEl = document.getElementById("monitorPnl");
+        if (pnlEl) pnlEl.className = `text-sm font-extrabold ${pnl >= 0 ? "text-instgreen" : "text-instred"}`;
+        const hitSL = isBuy ? price <= sl : price >= sl;
+        const hitTP = isBuy ? price >= tp : price <= tp;
+        if (hitSL) {
+          activeTradeMonitorState = "STOPPED"; setBadge("STOP LOSS HIT", "bg-instred text-white");
+          notifyTradeEvent("XAUUSD STOP LOSS", `SL touched at ${price.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`, "sl");
+        } else if (hitTP) {
+          activeTradeMonitorState = "TARGET"; setBadge("TAKE PROFIT HIT", "bg-instgreen text-void");
+          notifyTradeEvent("XAUUSD TAKE PROFIT", `TP touched at ${price.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`, "tp");
+        } else if (activeTradeMonitorState === "ACTIVE") {
+          setBadge("ACTIVE TRADE", "bg-neoncyan/15 text-neoncyan");
+          if (message) message.textContent = `Live floating P/L គណនាតាម Mid Price × ${lot} lot × ${contract} oz/lot។ មិនរាប់ spread, commission ឬ swap។`;
+        }
+      }
+
+      function syncLivePriceToEngine(silent = false) {
+        if (!liveGoldPrice) {
+          fetchLiveGoldPrice(false);
+          if (!silent) showToast("កំពុងទាញតម្លៃ XAUUSD...");
+          return;
+        }
+        const noteInput = document.getElementById("visionUserNote");
+        if (noteInput) {
+          const cleaned = noteInput.value
+            .replace(/\|\s*Live XAUUSD:\s*[\d.]+/i, "")
+            .replace(/Live XAUUSD:\s*[\d.]+/i, "")
+            .trim();
+          const tag = `Live XAUUSD: ${liveGoldPrice.toFixed(2)}`;
+          noteInput.value = cleaned ? `${cleaned} | ${tag}` : tag;
+        }
+        if (!silent) showToast(`បាន Sync តម្លៃ (${liveGoldPrice.toFixed(2)})!`);
+      }
+
+      function updateCambodiaKillzoneClock() {
+        const now = new Date();
+        let hh = "00",
+          mm = "00",
+          ss = "00",
+          hour = 0;
+        try {
+          const formatter = new Intl.DateTimeFormat("en-GB", {
+            timeZone: "Asia/Phnom_Penh",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false,
+          });
+          const parts = formatter.formatToParts(now);
+          hh = parts.find((p) => p.type === "hour")?.value ?? "00";
+          mm = parts.find((p) => p.type === "minute")?.value ?? "00";
+          ss = parts.find((p) => p.type === "second")?.value ?? "00";
+          hour = parseInt(hh, 10) || 0;
+        } catch (_) {}
+
+        const clockEl = document.getElementById("cambodiaClock");
+        if (clockEl) clockEl.textContent = `${hh}:${mm}:${ss}`;
+
+        const badgeEl = document.getElementById("killzoneBadge");
+        if (!badgeEl) return;
+
+        const londonHour = Number(
+          new Intl.DateTimeFormat("en-GB", {
+            timeZone: "Europe/London",
+            hour: "2-digit",
+            hour12: false,
+          }).format(new Date()),
+        );
+        const newYorkHour = Number(
+          new Intl.DateTimeFormat("en-GB", {
+            timeZone: "America/New_York",
+            hour: "2-digit",
+            hour12: false,
+          }).format(new Date()),
+        );
+
+        if (londonHour >= 7 && londonHour < 10) {
+          badgeEl.textContent = "LONDON KILLZONE (LOCAL)";
+          badgeEl.className =
+            "px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-neoncyan/20 text-neoncyan border border-neoncyan/40";
+        } else if (newYorkHour >= 7 && newYorkHour < 10) {
+          badgeEl.textContent = "NY KILLZONE (LOCAL)";
+          badgeEl.className =
+            "px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-instgreen/20 text-instgreen border border-instgreen/40";
+        } else if (hour >= 0 && hour < 8) {
+          badgeEl.textContent = "ASIA SESSION (APPROX)";
+          badgeEl.className =
+            "px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-instamber/20 text-instamber border border-instamber/40";
+        } else {
+          badgeEl.textContent = "SESSION CHECK CHART TIME";
+          badgeEl.className =
+            "px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-white/10 text-gray-300 border border-white/10";
+        }
+      }
+
+      function toggleRulesModal(show) {
+        const modal = document.getElementById("rulesModal");
+        if (show) modal.classList.remove("hidden");
+        else modal.classList.add("hidden");
+      }
+      document
+        .getElementById("btnDisciplineRules")
+        .addEventListener("click", () => toggleRulesModal(true));
+
+      function showToast(msg) {
+        const box = document.getElementById("toastBox");
+        document.getElementById("toastMessage").textContent = msg;
+        box.classList.remove("translate-y-20", "opacity-0");
+        setTimeout(
+          () => box.classList.add("translate-y-20", "opacity-0"),
+          2600,
+        );
+      }
+
+      const chartFileInput = document.getElementById("chartFileInput");
+      const imagePreviewGrid = document.getElementById("imagePreviewGrid");
+
+      async function compressImageForFastApi(dataUrl, mimeType) {
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            const maxSide = 1400;
+            let { width, height } = img;
+            if (width > maxSide || height > maxSide) {
+              if (width >= height) {
+                height = Math.round((height * maxSide) / width);
+                width = maxSide;
+              } else {
+                width = Math.round((width * maxSide) / height);
+                height = maxSide;
+              }
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, width, height);
+            const compressedUrl = canvas.toDataURL("image/jpeg", 0.86);
+            resolve({
+              apiBase64: compressedUrl.split(",")[1],
+              apiMimeType: "image/jpeg",
+            });
+          };
+          img.onerror = () =>
+            resolve({
+              apiBase64: dataUrl.split(",")[1],
+              apiMimeType: mimeType || "image/png",
+            });
+          img.src = dataUrl;
+        });
+      }
+
+      async function handleFiles(files) {
+        const imgFiles = Array.from(files).filter((f) =>
+          f.type.startsWith("image/"),
+        );
+        if (imgFiles.length === 0) return;
+
+        for (const file of imgFiles) {
+          if (uploadedImages.length >= MAX_IMAGES) uploadedImages.shift();
+          try {
+            const dataUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = (ev) => resolve(ev.target.result);
+              reader.onerror = () => reject(new Error("មិនអាចអានរូបភាពបាន"));
+              reader.readAsDataURL(file);
+            });
+            const compressed = await compressImageForFastApi(
+              dataUrl,
+              file.type,
+            );
+            uploadedImages.push({
+              dataUrl,
+              base64: dataUrl.split(",")[1],
+              mimeType: file.type,
+              apiBase64: compressed.apiBase64,
+              apiMimeType: compressed.apiMimeType,
+              fileName: file.name,
+            });
+            if (uploadedImages.length > MAX_IMAGES) {
+              uploadedImages = uploadedImages.slice(-MAX_IMAGES);
+            }
+            renderImagePreviews();
+          } catch (err) {
+            showToast(err.message || "មានបញ្ហាក្នុងការអានរូបភាព");
+          }
+        }
+      }
+
+      chartFileInput.addEventListener("change", (e) =>
+        handleFiles(e.target.files),
+      );
+      window.addEventListener("paste", (e) => {
+        if (e.clipboardData && e.clipboardData.files.length > 0) {
+          const pastedImgs = Array.from(e.clipboardData.files).filter((f) =>
+            f.type.startsWith("image/"),
+          );
+          if (pastedImgs.length > 0) {
+            handleFiles(pastedImgs);
+            const actualCount = Math.min(
+              MAX_IMAGES,
+              uploadedImages.length + pastedImgs.length,
+            );
+            showToast(`បានបន្ថែមរូបភាព Chart (${actualCount}/${MAX_IMAGES})!`);
+          }
+        }
+      });
+
+      function renderImagePreviews() {
+        if (uploadedImages.length === 0) {
+          imagePreviewGrid.classList.add("hidden");
+          imagePreviewGrid.innerHTML = "";
+          return;
+        }
+        imagePreviewGrid.classList.remove("hidden");
+        imagePreviewGrid.innerHTML = uploadedImages
+          .map(
+            (img, i) => `
+        <div class="relative rounded-xl overflow-hidden border border-white/15 aspect-video bg-black group">
+          <img src="${img.dataUrl}" class="w-full h-full object-cover" alt="Chart ${i + 1}" />
+          <span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/85 text-[10px] font-mono text-neoncyan">#${i + 1}</span>
+          <button type="button" onclick="deleteSingleImage(${i})" title="លុបរូបភាពនេះ" aria-label="Delete image ${i + 1}" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/85 hover:bg-instred text-white text-xs font-bold flex items-center justify-center border border-white/20 transition">&times;</button>
+        </div>
+      `,
+          )
+          .join("");
+      }
+
+      function resetOverlayAndOutput() {
+        lastParsedResult = null;
+        const canvas = document.getElementById("signalCanvas");
+        if (canvas) {
+          const ctx = canvas.getContext("2d");
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        document.getElementById("markedCanvasWrap").classList.add("hidden");
+        document.getElementById("btnDownloadMarked").classList.add("hidden");
+        document.getElementById("picCheckBanner").classList.add("hidden");
+        document.getElementById("picCheckBanner").innerHTML = "";
+        document.getElementById("signalSummaryCard").classList.add("hidden");
+        document.getElementById("signalSummaryCard").innerHTML = "";
+        document.getElementById("visionOutput").classList.add("hidden");
+        document.getElementById("visionOutput").innerHTML = "";
+        document.getElementById("visionEmptyState").classList.remove("hidden");
+        updateRiskSettingsUI();
+      }
+
+      function deleteSingleImage(index) {
+        if (index < 0 || index >= uploadedImages.length) return;
+        uploadedImages.splice(index, 1);
+        chartFileInput.value = "";
+        renderImagePreviews();
+        resetOverlayAndOutput();
+        showToast("បានលុបរូបភាពរួចរាល់!");
+      }
+
+      function resetPictureState() {
+        cancelActiveAnalysis(true);
+        uploadedImages = [];
+        chartFileInput.value = "";
+        renderImagePreviews();
+        resetOverlayAndOutput();
+        showToast("បាន Reset រូបភាព និងលទ្ធផល!");
+      }
+
+      function cancelActiveAnalysis(silent = false) {
+        userCancelledAnalysis = true;
+        if (activeAbortController) {
+          try {
+            activeAbortController.abort();
+          } catch (_) {}
+          activeAbortController = null;
+        }
+        document.getElementById("visionLoading")?.classList.add("hidden");
+        const btn = document.getElementById("btnAnalyzeVision");
+        if (btn) {
+          btn.disabled = false;
+          btn.classList.remove("opacity-60");
+        }
+        if (!silent) showToast("បានបោះបង់ការរង់ចាំ!");
+      }
+
+      function getRiskSettings() {
+        const lotRaw = Number(document.getElementById("riskLotSize")?.value);
+        const maxUsdRaw = Number(document.getElementById("riskMaxUsd")?.value);
+        const contractRaw = Number(
+          document.getElementById("riskContractSize")?.value,
+        );
+        const lot = Number.isFinite(lotRaw) && lotRaw > 0 ? lotRaw : 0.01;
+        const maxUsd =
+          Number.isFinite(maxUsdRaw) && maxUsdRaw > 0 ? maxUsdRaw : 10;
+        const contractSize =
+          Number.isFinite(contractRaw) && contractRaw > 0 ? contractRaw : 100;
+        const maxAllowedSlMove = maxUsd / (lot * contractSize);
+        return {
+          lot,
+          maxUsd,
+          contractSize,
+          maxAllowedSlMove: Number.isFinite(maxAllowedSlMove)
+            ? maxAllowedSlMove
+            : 0,
+        };
+      }
+
+      function updateRiskSettingsUI() {
+        const risk = getRiskSettings();
+        const lotLabel = document.getElementById("riskLotLabel");
+        const capLabel = document.getElementById("riskCapLabel");
+        const maxSlEl = document.getElementById("maxAllowedSlPts");
+        const estRiskEl = document.getElementById("liveEstRiskUsd");
+        const safeLotEl = document.getElementById("suggestedSafeLot");
+        const badgeEl = document.getElementById("riskStatusBadge");
+
+        if (lotLabel) lotLabel.textContent = String(risk.lot);
+        if (capLabel) capLabel.textContent = `$${risk.maxUsd.toFixed(2)}`;
+        if (maxSlEl) {
+          maxSlEl.textContent = `$${risk.maxAllowedSlMove.toFixed(2)}`;
+        }
+
+        const contractInput = document.getElementById("riskContractSize");
+        if (contractInput) {
+          contractInput.setAttribute(
+            "aria-label",
+            "Broker contract size in ounces per 1.00 lot",
+          );
+        }
+
+        const entry = Number(
+          String(lastParsedResult?.entry_price ?? "").replace(/,/g, ""),
+        );
+        const sl = Number(
+          String(lastParsedResult?.sl_price ?? "").replace(/,/g, ""),
+        );
+        const hasActiveSl =
+          lastParsedResult?.has_setup &&
+          Number.isFinite(entry) &&
+          Number.isFinite(sl) &&
+          Math.abs(entry - sl) > 0;
+
+        const applySafeBtn = document.getElementById("btnApplySafeLot");
+        if (!hasActiveSl) {
+          if (estRiskEl) {
+            estRiskEl.textContent = "រង់ចាំ SL";
+            estRiskEl.className = "text-instamber";
+          }
+          if (safeLotEl) safeLotEl.textContent = "-";
+          if (applySafeBtn) applySafeBtn.classList.add("hidden");
+          if (badgeEl) {
+            badgeEl.textContent = "LOT + SL CALC";
+            badgeEl.className = "font-mono text-instgreen font-bold";
+          }
+          return;
+        }
+
+        const slDistance = Math.abs(entry - sl);
+        const estRiskUsd = slDistance * risk.lot * risk.contractSize;
+        const safeLot = Math.max(
+          0.001,
+          Math.floor((risk.maxUsd / (slDistance * risk.contractSize)) * 1000) /
+            1000,
+        );
+        const overCap = estRiskUsd > risk.maxUsd + 0.0001;
+
+        if (estRiskEl) {
+          estRiskEl.textContent = `$${estRiskUsd.toFixed(2)} (${slDistance.toFixed(2)}pt)`;
+          estRiskEl.className = overCap ? "text-instred" : "text-instgreen";
+        }
+        if (safeLotEl) {
+          safeLotEl.textContent = `${safeLot.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")} lot`;
+        }
+        if (applySafeBtn) {
+          if (overCap) applySafeBtn.classList.remove("hidden");
+          else applySafeBtn.classList.add("hidden");
+        }
+        if (badgeEl) {
+          badgeEl.textContent = overCap ? "OVER RISK REF" : "WITHIN RISK REF";
+          badgeEl.className = overCap
+            ? "font-mono text-instred font-bold"
+            : "font-mono text-instgreen font-bold";
+        }
+      }
+
+      function applySuggestedSafeLot() {
+        const entry = Number(
+          String(lastParsedResult?.entry_price ?? "").replace(/,/g, ""),
+        );
+        const sl = Number(
+          String(lastParsedResult?.sl_price ?? "").replace(/,/g, ""),
+        );
+        if (
+          !lastParsedResult?.has_setup ||
+          !Number.isFinite(entry) ||
+          !Number.isFinite(sl) ||
+          Math.abs(entry - sl) <= 0
+        ) {
+          return;
+        }
+        const risk = getRiskSettings();
+        const slDistance = Math.abs(entry - sl);
+        const safeLot = Math.max(
+          0.001,
+          Math.floor((risk.maxUsd / (slDistance * risk.contractSize)) * 1000) /
+            1000,
+        );
+        const lotInput = document.getElementById("riskLotSize");
+        if (lotInput) {
+          lotInput.value = String(safeLot);
+        }
+        updateRiskSettingsUI();
+        renderSignalSummaryCard(lastParsedResult);
+        if (uploadedImages[0]?.dataUrl) {
+          drawOverlayOnCanvas(uploadedImages[0].dataUrl, lastParsedResult);
+        }
+        showToast(`បានកែ Lot ទៅ ${safeLot} ដើម្បីរក្សា Risk ក្នុង budget!`);
+      }
+
+      document.getElementById("riskLotSize")?.addEventListener("input", () => {
+        updateRiskSettingsUI();
+        if (lastParsedResult) renderSignalSummaryCard(lastParsedResult);
+      });
+      document.getElementById("riskMaxUsd")?.addEventListener("input", () => {
+        updateRiskSettingsUI();
+        if (lastParsedResult) renderSignalSummaryCard(lastParsedResult);
+      });
+      document
+        .getElementById("riskContractSize")
+        ?.addEventListener("input", () => {
+          updateRiskSettingsUI();
+          if (lastParsedResult) renderSignalSummaryCard(lastParsedResult);
+        });
+
+      function computeAnalysisCacheKey(userNote) {
+        const normalizedNote = (userNote || "")
+          .replace(/\|\s*Live XAUUSD:\s*[\d.]+/i, "")
+          .replace(/Live XAUUSD:\s*[\d.]+/i, "")
+          .trim()
+          .toLowerCase();
+        const imgSignatures = uploadedImages
+          .slice(0, MAX_IMAGES)
+          .map(
+            (img) =>
+              `${img.mimeType}:${img.base64.length}:${img.base64.slice(0, 48)}:${img.base64.slice(-48)}`,
+          )
+          .join("||");
+        return `${RESULT_CACHE_PREFIX}${currentAnalysisMode}|${selectedKeyLevelTF}|${normalizedNote}|${imgSignatures}`;
+      }
+
+      function validateSetupBeforeDisplay(parsed) {
+        if (!parsed) return parsed;
+        if (currentAnalysisMode === "keylevels") {
+          const pic = parsed.pic_check;
+          const picCheckPassed =
+            !!pic &&
+            pic.is_valid_chart === true &&
+            pic.has_mismatch === false &&
+            Array.isArray(pic.detected_timeframes);
+          if (!picCheckPassed) {
+            parsed.key_levels = [];
+            parsed.key_levels_blocked = true;
+            parsed.khmer_summary_markdown =
+              "### មិនអាចបង្ហាញ Key Levels បាន\nPic Check មិនបានបញ្ជាក់ថា Chart ត្រឹមត្រូវទាំងអស់ទេ ឬរកឃើញភាពមិនត្រូវគ្នា។ សូមពិនិត្យ Symbol, Timeframe និង Price Scale រួច Upload ម្តងទៀត។\n\n" +
+              (parsed.khmer_summary_markdown || "");
+          }
+          return parsed;
+        }
+
+        const fail = (reasonKm) => {
+          parsed.has_setup = false;
+          parsed.direction = "NONE";
+          parsed.setup_quality = "NONE";
+          parsed.no_setup_reason_km = reasonKm;
+          parsed.entry_y_ratio = 0.5;
+          parsed.sl_y_ratio = 0.5;
+          parsed.tp_y_ratio = 0.5;
+          return parsed;
+        };
+
+        if (
+          parsed.pic_check?.is_valid_chart === false ||
+          parsed.pic_check?.has_mismatch
+        ) {
+          return fail(
+            "Pic Check រកឃើញ Chart មិនត្រឹមត្រូវ ឬតម្លៃ/Timeframe មិនត្រូវគ្នា។ សូម Upload Chart ថ្មី ហើយវិភាគម្ដងទៀត។",
+          );
+        }
+        if (
+          !parsed.has_setup ||
+          !parsed.direction ||
+          parsed.direction === "NONE"
+        ) {
+          if (!parsed.no_setup_reason_km) {
+            parsed.no_setup_reason_km =
+              "មិនទាន់មាន liquidity sweep, displacement/MSS ឬ POI confluence គ្រប់គ្រាន់តាម ICT + SMC នៅលើ 4-TF នេះទេ។";
+          }
+          return parsed;
+        }
+
+        const entry = Number(
+          String(parsed.entry_price ?? "").replace(/,/g, ""),
+        );
+        const sl = Number(String(parsed.sl_price ?? "").replace(/,/g, ""));
+        const tp = Number(String(parsed.tp_price ?? "").replace(/,/g, ""));
+        if (
+          ![entry, sl, tp].every(Number.isFinite) ||
+          entry <= 0 ||
+          sl <= 0 ||
+          tp <= 0
+        ) {
+          return fail(
+            "តម្លៃ Entry / SL / TP មិនច្បាស់លើ Chart ដូច្នេះមិនអាចបង្ហាញ Signal បានទេ (NO SETUP)។",
+          );
+        }
+
+        const isBuy = String(parsed.direction).toUpperCase().includes("BUY");
+        const validOrder = isBuy
+          ? sl < entry && tp > entry
+          : sl > entry && tp < entry;
+        if (!validOrder) {
+          return fail(
+            "លំដាប់តម្លៃ Entry, SL និង TP ផ្ទុយពីទិសដៅ Setup ដូច្នេះត្រូវចាត់ទុកជា NO SETUP។",
+          );
+        }
+
+        const riskDistance = Math.abs(entry - sl);
+        const rewardDistance = Math.abs(tp - entry);
+        const rr = riskDistance > 0 ? rewardDistance / riskDistance : NaN;
+        if (!Number.isFinite(rr) || riskDistance <= 0) {
+          return fail(
+            "គម្លាត Entry និង SL មិនត្រឹមត្រូវតាមរចនាសម្ព័ន្ធ Chart (NO SETUP)។",
+          );
+        }
+        if (rr < 1.2) {
+          return fail(
+            `R:R ទាបពេក (1:${rr.toFixed(2)}) — តម្រូវឱ្យមាន R:R យ៉ាងហោចណាស់ 1:1.2 ឡើងទៅ (NO SETUP)។`,
+          );
+        }
+
+        if (liveGoldPrice && isBuy && entry >= liveGoldPrice) {
+          return fail(
+            "BUY LIMIT ត្រូវនៅក្រោមតម្លៃបច្ចុប្បន្ន ដើម្បីរង់ចាំ pullback ពិតប្រាកដ (NO SETUP)។",
+          );
+        }
+        if (liveGoldPrice && !isBuy && entry <= liveGoldPrice) {
+          return fail(
+            "SELL LIMIT ត្រូវនៅលើសតម្លៃបច្ចុប្បន្ន ដើម្បីរង់ចាំ pullback ពិតប្រាកដ (NO SETUP)។",
+          );
+        }
+
+        const risk = getRiskSettings();
+        const estimatedGrossRisk = riskDistance * risk.lot * risk.contractSize;
+        if (estimatedGrossRisk > risk.maxUsd * 2.5) {
+          return fail(
+            `ហានិភ័យប៉ាន់ស្មាន $${estimatedGrossRisk.toFixed(2)} ធំហួសពី Risk Budget $${risk.maxUsd.toFixed(2)} ពេក (SL ឆ្ងាយ ${riskDistance.toFixed(2)}pt) — រំលង Setup នេះ (NO SETUP)។`,
+          );
+        }
+        parsed.risk_distance_price = Number(riskDistance.toFixed(2));
+        parsed.reward_distance_price = Number(rewardDistance.toFixed(2));
+        parsed.risk_reward_ratio = Number(rr.toFixed(2));
+        parsed.risk_reference_usd = risk.maxUsd;
+        parsed.estimated_gross_risk_usd = Number(estimatedGrossRisk.toFixed(2));
+        parsed.risk_reference_exceeded = estimatedGrossRisk > risk.maxUsd;
+        parsed.suggested_safe_lot = Number(
+          Math.max(
+            0.001,
+            Math.floor(
+              (risk.maxUsd / (riskDistance * risk.contractSize)) * 1000,
+            ) / 1000,
+          ).toFixed(3),
+        );
+        return parsed;
+      }
+
+      function parseJsonSafely(rawText) {
+        const cleaned = (rawText || "")
+          .replace(/^```json\s*/i, "")
+          .replace(/^```\s*/i, "")
+          .replace(/\s*```$/i, "")
+          .trim();
+
+        const firstBrace = cleaned.indexOf("{");
+        const candidate =
+          firstBrace !== -1 ? cleaned.slice(firstBrace) : cleaned;
+
+        try {
+          return JSON.parse(candidate);
+        } catch (_) {}
+
+        let repaired = candidate;
+        let inString = false;
+        let escaped = false;
+        for (let i = 0; i < repaired.length; i++) {
+          const ch = repaired[i];
+          if (escaped) {
+            escaped = false;
+            continue;
+          }
+          if (ch === "\\") {
+            escaped = true;
+            continue;
+          }
+          if (ch === '"') {
+            inString = !inString;
+          }
+        }
+        if (inString) {
+          repaired += '"';
+        }
+
+        const stack = [];
+        inString = false;
+        escaped = false;
+        for (let i = 0; i < repaired.length; i++) {
+          const ch = repaired[i];
+          if (escaped) {
+            escaped = false;
+            continue;
+          }
+          if (ch === "\\") {
+            escaped = true;
+            continue;
+          }
+          if (ch === '"') {
+            inString = !inString;
+            continue;
+          }
+          if (!inString) {
+            if (ch === "{") stack.push("}");
+            else if (ch === "[") stack.push("]");
+            else if ((ch === "}" || ch === "]") && stack.length > 0) {
+              stack.pop();
+            }
+          }
+        }
+
+        while (stack.length > 0) {
+          repaired += stack.pop();
+        }
+
+        try {
+          return JSON.parse(repaired);
+        } catch (_) {
+          const mdMatch = candidate.match(
+            /"khmer_summary_markdown"\s*:\s*"([\s\S]*)/,
+          );
+          if (mdMatch && mdMatch[1]) {
+            const extractedMd = mdMatch[1]
+              .replace(/"\s*,?\s*"[^"]*"\s*:[\s\S]*$/, "")
+              .replace(/"\s*\}\s*$/, "")
+              .replace(/\\n/g, "\n")
+              .replace(/\\"/g, '"');
+            return {
+              pic_check: {
+                is_valid_chart: false,
+                has_mismatch: true,
+                detected_timeframes: [],
+                message_km:
+                  "មិនអាចផ្ទៀងផ្ទាត់ Pic Check បាន ព្រោះទម្រង់ JSON របស់ AI មិនពេញលេញ។",
+              },
+              htf_bias: "PULLBACK",
+              mtf_alignment: "PULLBACK ZONE",
+              has_setup: false,
+              direction: "NONE",
+              setup_quality: "NONE",
+              no_setup_reason_km: "សូមពិនិត្យលម្អិតក្នុងសេចក្តីវិភាគខាងក្រោម។",
+              khmer_summary_markdown: extractedMd,
+            };
+          }
+          throw new Error("មិនអាចអានទិន្នន័យ JSON ពី AI បានត្រឹមត្រូវ។");
+        }
+      }
+
+      function renderPicCheckBanner(picCheck) {
+        const banner = document.getElementById("picCheckBanner");
+        if (!banner || !picCheck) return;
+
+        const isValid = picCheck.is_valid_chart !== false;
+        const hasMismatch = Boolean(picCheck.has_mismatch);
+        const messageKm =
+          picCheck.message_km ||
+          (isValid && !hasMismatch
+            ? "រូបភាពត្រឹមត្រូវតាមលក្ខខណ្ឌ Chart XAUUSD និង Timeframe។"
+            : "រកឃើញភាពខុសគ្នានៅលើរូបភាព Chart សូមពិនិត្យមើលខាងក្រោម!");
+        const detectedList = Array.isArray(picCheck.detected_timeframes)
+          ? picCheck.detected_timeframes.join(" | ")
+          : "";
+
+        banner.classList.remove("hidden");
+
+        if (!isValid || hasMismatch) {
+          banner.className =
+            "rounded-xl p-3.5 text-xs bg-instamber/15 border border-instamber/50 text-amber-200 space-y-1.5";
+          banner.innerHTML = `
+            <div class="flex items-center gap-2 font-bold text-instamber text-sm">
+              <span>⚠️</span>
+              <span>បញ្ជាក់ការពិនិត្យរូបភាព (Pic Check Warning)</span>
+            </div>
+            <p class="leading-relaxed">${messageKm}</p>
+            ${detectedList ? `<div class="font-mono text-[11px] text-white/90 bg-black/40 px-2.5 py-1 rounded-lg">Timeframes ដែលរកឃើញលើរូប៖ ${detectedList}</div>` : ""}
+          `;
+        } else {
+          banner.className =
+            "rounded-xl p-3 text-xs bg-instgreen/10 border border-instgreen/35 text-emerald-200 flex flex-wrap items-center justify-between gap-2";
+          banner.innerHTML = `
+            <div class="flex items-center gap-2">
+              <span class="text-instgreen font-bold">✓ Pic Check ត្រឹមត្រូវ៖</span>
+              <span>${messageKm}</span>
+            </div>
+            ${detectedList ? `<span class="font-mono text-[11px] px-2 py-0.5 rounded bg-black/40 text-neoncyan">${detectedList}</span>` : ""}
+          `;
+        }
+      }
+
+      function renderSignalSummaryCard(parsed) {
+        const card = document.getElementById("signalSummaryCard");
+        if (!card || currentAnalysisMode === "keylevels") {
+          if (card) card.classList.add("hidden");
+          return;
+        }
+
+        const hasSignal =
+          parsed &&
+          parsed.has_setup &&
+          parsed.direction &&
+          parsed.direction !== "NONE";
+
+        card.classList.remove("hidden");
+        const risk = getRiskSettings();
+
+        if (!hasSignal) {
+          card.className =
+            "rounded-xl p-3.5 bg-instred/10 border border-instred/40 space-y-1.5";
+          card.innerHTML = `
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="px-2.5 py-1 rounded-lg bg-instred text-white font-mono font-extrabold text-xs">NO SETUP</span>
+                ${
+                  parsed?.mtf_alignment
+                    ? `<span class="px-2 py-0.5 rounded bg-black/40 border border-white/15 text-[10px] font-mono text-instamber">${parsed.mtf_alignment}</span>`
+                    : ""
+                }
+                <span class="text-xs text-red-200 font-bold">លក្ខខណ្ឌ ICT/SMC មិនទាន់គ្រប់ — រង់ចាំ Setup ច្បាស់សិន</span>
+              </div>
+              <span class="font-mono text-[11px] text-gray-300">Lot ${risk.lot} • Budget $${risk.maxUsd.toFixed(2)} • Max SL $${risk.maxAllowedSlMove.toFixed(2)}</span>
+            </div>
+            ${
+              parsed?.no_setup_reason_km
+                ? `<p class="text-[11px] text-red-200/85 leading-relaxed">${parsed.no_setup_reason_km}</p>`
+                : ""
+            }
+          `;
+          return;
+        }
+
+        const entry = Number(
+          String(parsed.entry_price ?? "").replace(/,/g, ""),
+        );
+        const sl = Number(String(parsed.sl_price ?? "").replace(/,/g, ""));
+        const tp = Number(String(parsed.tp_price ?? "").replace(/,/g, ""));
+        const slDist =
+          Number.isFinite(entry) && Number.isFinite(sl)
+            ? Math.abs(entry - sl)
+            : Number(parsed.risk_distance_price || 0);
+        const tpDist =
+          Number.isFinite(entry) && Number.isFinite(tp)
+            ? Math.abs(tp - entry)
+            : Number(parsed.reward_distance_price || 0);
+        const rrVal =
+          slDist > 0 && tpDist > 0
+            ? tpDist / slDist
+            : Number(parsed.risk_reward_ratio || 0);
+        const estCashRisk = slDist * risk.lot * risk.contractSize;
+        const overRiskRef = estCashRisk > risk.maxUsd + 0.0001;
+        const safeLot =
+          slDist > 0
+            ? Math.max(
+                0.001,
+                Math.floor(
+                  (risk.maxUsd / (slDist * risk.contractSize)) * 1000,
+                ) / 1000,
+              )
+            : risk.lot;
+
+        const isBuy = String(parsed.direction).toUpperCase().includes("BUY");
+        const dirBadgeClass = isBuy
+          ? "bg-instgreen/20 text-instgreen border border-instgreen/40"
+          : "bg-instred/20 text-instred border border-instred/40";
+
+        card.className =
+          "rounded-xl p-3.5 bg-void/95 border border-neoncyan/35 space-y-2.5";
+        card.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="px-2.5 py-1 rounded-lg font-mono font-extrabold text-xs ${dirBadgeClass}">${parsed.direction}</span>
+              <span class="text-xs font-bold text-white">HTF Bias: <span class="text-neoncyan">${parsed.htf_bias || "LOCKED"}</span></span>
+              ${
+                parsed.mtf_alignment
+                  ? `<span class="px-2 py-0.5 rounded bg-neoncyan/10 border border-neoncyan/30 text-[10px] font-mono text-neoncyan">${parsed.mtf_alignment}</span>`
+                  : ""
+              }
+              ${
+                parsed.setup_quality
+                  ? `<span class="px-2 py-0.5 rounded bg-white/10 text-[10px] font-mono text-instamber">QUALITY: ${parsed.setup_quality}</span>`
+                  : ""
+              }
+            </div>
+            <span class="text-[11px] font-mono ${overRiskRef ? "text-instred font-bold" : "text-instgreen"}">${risk.lot} Lot • Est. Risk $${estCashRisk.toFixed(2)} (${slDist.toFixed(2)}pt) • R:R 1:${rrVal.toFixed(2)} • BE @ ${parsed.be_target || "1R+"}</span>
+          </div>
+          ${
+            overRiskRef
+              ? `<div class="rounded-lg bg-instred/15 border border-instred/40 px-3 py-2 text-[11px] text-red-200 font-semibold">
+                  ⚠️ SL នេះមានហានិភ័យប៉ាន់ស្មាន <strong>$${estCashRisk.toFixed(2)}</strong> លើស Risk Budget <strong>$${risk.maxUsd.toFixed(2)}</strong> (Max SL លើ ${risk.lot} lot គឺ <strong>$${risk.maxAllowedSlMove.toFixed(2)}</strong>)។ ប្រសិនបើចង់រក្សា Risk ក្នុង budget សូមប្រើ Lot ~<strong>${safeLot}</strong> ឬរំលង setup នេះ។
+                </div>`
+              : ""
+          }
+          <div class="grid grid-cols-3 gap-2 font-mono text-center">
+            <div class="p-2 rounded-lg bg-obsidian border border-neoncyan/25">
+              <div class="text-[10px] text-gray-400">ENTRY PRICE</div>
+              <div class="text-sm font-extrabold text-neoncyan mt-0.5">${parsed.entry_price || "N/A"}</div>
+            </div>
+            <div class="p-2 rounded-lg bg-obsidian border border-instred/25">
+              <div class="text-[10px] text-gray-400">STOP LOSS (-${slDist.toFixed(2)})</div>
+              <div class="text-sm font-extrabold text-instred mt-0.5">${parsed.sl_price || "N/A"}</div>
+            </div>
+            <div class="p-2 rounded-lg bg-obsidian border border-instgreen/25">
+              <div class="text-[10px] text-gray-400">TAKE PROFIT (+${tpDist.toFixed(2)})</div>
+              <div class="text-sm font-extrabold text-instgreen mt-0.5">${parsed.tp_price || "N/A"}</div>
+            </div>
+          </div>
+          ${
+            parsed.selection_reason_km
+              ? `<p class="text-[11px] text-gray-300 leading-relaxed"><strong class="text-neoncyan">មូលហេតុរើស Pullback Limit Setup នេះ៖</strong> ${parsed.selection_reason_km}</p>`
+              : ""
+          }
+          ${
+            parsed.ict_validation
+              ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[10px] text-gray-300">
+            ${[
+              ["Liquidity Sweep", "liquidity_sweep"],
+              ["Premium / Discount", "premium_discount"],
+              ["BOS / CHoCH / MSS", "structure"],
+              ["FVG + Order Block", "fvg_order_block"],
+              ["OTE", "ote"],
+              ["AMD / Power of 3", "amd_power_of_three"],
+              ["Inducement / IDM", "inducement"],
+              ["Killzone + Session", "killzone_session"],
+              ["MTF Confluence", "mtf_confluence"],
+              ["Risk Management", "risk_management"],
+            ]
+              .map(
+                ([label, key]) =>
+                  `<div class="rounded-lg bg-obsidian border border-white/5 p-2"><strong class="text-neoncyan">${label}:</strong> ${parsed.ict_validation[key] || "មិនមានទិន្នន័យ"}</div>`,
+              )
+              .join("")}
+          </div>`
+              : ""
+          }
+        `;
+      }
+
+      function drawOverlayOnCanvas(dataUrl, parsedData) {
+        const canvas = document.getElementById("signalCanvas");
+        const wrap = document.getElementById("markedCanvasWrap");
+        const dlBtn = document.getElementById("btnDownloadMarked");
+        if (!canvas || !wrap) return;
+
+        const img = new Image();
+        img.onload = () => {
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0);
+
+          const h = canvas.height;
+          const w = canvas.width;
+
+          const clampY = (ratio) => {
+            const r = Number.isFinite(ratio)
+              ? Math.min(0.92, Math.max(0.08, ratio))
+              : 0.5;
+            return Math.round(r * h);
+          };
+
+          const drawPriceLine = (y, color, label, alignLeft = false) => {
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = Math.max(2, Math.round(w * 0.0028));
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(w, y);
+            ctx.stroke();
+
+            ctx.font = `bold ${Math.max(13, Math.round(w * 0.017))}px monospace`;
+            const textWidth = ctx.measureText(label).width;
+            const padX = 9;
+            const boxH = Math.max(22, Math.round(w * 0.025));
+            const boxX = alignLeft
+              ? 12
+              : Math.max(10, w - textWidth - padX * 2 - 14);
+            const boxY = Math.max(6, y - boxH - 3);
+
+            ctx.fillStyle = "rgba(8, 11, 16, 0.9)";
+            ctx.fillRect(boxX, boxY, textWidth + padX * 2, boxH);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(boxX, boxY, textWidth + padX * 2, boxH);
+
+            ctx.fillStyle = color;
+            ctx.fillText(label, boxX + padX, boxY + boxH - 6);
+            ctx.restore();
+          };
+
+          // MODE 2: KEY LEVELS (1H / 4H / 1D)
+          if (currentAnalysisMode === "keylevels") {
+            const levels = Array.isArray(parsedData.key_levels)
+              ? parsedData.key_levels
+              : [];
+            if (levels.length === 0) {
+              ctx.fillStyle = "rgba(255, 183, 3, 0.22)";
+              ctx.fillRect(0, h * 0.12, w, h * 0.09);
+              ctx.fillStyle = "#ffb703";
+              ctx.font = `bold ${Math.max(16, Math.round(w * 0.022))}px sans-serif`;
+              ctx.fillText(
+                "NO CLEAR KEY LEVELS DETECTED",
+                Math.round(w * 0.04),
+                Math.round(h * 0.18),
+              );
+            } else {
+              const levelFamily = (lvl) => {
+                const s = `${lvl.type || ""} ${lvl.label || ""}`.toUpperCase();
+                if (/FVG|FAIR VALUE GAP/.test(s)) return "FVG";
+                if (/ORDER BLOCK| OB /.test(s)) return "OB";
+                if (/PDH|PDL|PWH|PWL|BSL|SSL|EQH|EQL|LIQUIDITY/.test(s))
+                  return "LIQUIDITY";
+                if (/PREMIUM|DISCOUNT|EQUILIBRIUM|50%/.test(s))
+                  return "DEALING_RANGE";
+                return s.replace(/\s+/g, " ").trim();
+              };
+              const dedupedLevels = [];
+              for (const candidate of levels) {
+                const price = Number(
+                  String(candidate.price || "").replace(/,/g, ""),
+                );
+                const family = levelFamily(candidate);
+                const duplicate = dedupedLevels.find((existing) => {
+                  const existingPrice = Number(
+                    String(existing.price || "").replace(/,/g, ""),
+                  );
+                  return (
+                    family === levelFamily(existing) &&
+                    Number.isFinite(price) &&
+                    Number.isFinite(existingPrice) &&
+                    Math.abs(price - existingPrice) <=
+                      Math.max(0.05, Math.abs(price) * 0.00002)
+                  );
+                });
+                if (duplicate) {
+                  const tfs = new Set(
+                    `${duplicate.timeframe || ""} + ${candidate.timeframe || ""}`
+                      .split("+")
+                      .map((v) => v.trim())
+                      .filter(Boolean),
+                  );
+                  duplicate.timeframe = Array.from(tfs).join(" + ");
+                  duplicate.label = `${duplicate.label || duplicate.type} / ${candidate.label || candidate.type}`;
+                } else {
+                  dedupedLevels.push({ ...candidate });
+                }
+              }
+
+              const hasValidRatio = (value) => {
+                const n = Number(value);
+                return Number.isFinite(n) && n >= 0.08 && n <= 0.92;
+              };
+              const hasValidZone = (lvl) =>
+                hasValidRatio(lvl.upper_y_ratio) &&
+                hasValidRatio(lvl.lower_y_ratio) &&
+                Math.abs(
+                  Number(lvl.lower_y_ratio) - Number(lvl.upper_y_ratio),
+                ) > 0.002;
+
+              const visibleLevels = dedupedLevels
+                .filter(
+                  (lvl) => hasValidRatio(lvl.y_ratio) || hasValidZone(lvl),
+                )
+                .sort((a, b) => {
+                  const aRatio = hasValidRatio(a.y_ratio)
+                    ? Number(a.y_ratio)
+                    : (Number(a.upper_y_ratio) + Number(a.lower_y_ratio)) / 2;
+                  const bRatio = hasValidRatio(b.y_ratio)
+                    ? Number(b.y_ratio)
+                    : (Number(b.upper_y_ratio) + Number(b.lower_y_ratio)) / 2;
+                  return aRatio - bRatio;
+                });
+
+              visibleLevels.forEach((lvl, idx) => {
+                const upperRatio = Number(lvl.upper_y_ratio);
+                const lowerRatio = Number(lvl.lower_y_ratio);
+                const zoneIsValid = hasValidZone(lvl);
+                const lineRatio = hasValidRatio(lvl.y_ratio)
+                  ? Number(lvl.y_ratio)
+                  : zoneIsValid
+                    ? (upperRatio + lowerRatio) / 2
+                    : NaN;
+                const y = clampY(lineRatio);
+                const typeUpper =
+                  `${lvl.type || ""} ${lvl.label || ""}`.toUpperCase();
+                let color = "#ffb703";
+
+                if (
+                  /BEARISH|SELL|BSL|EQH|PDH|PWH|RESISTANCE|SUPPLY|BEARISH OB/.test(
+                    typeUpper,
+                  )
+                ) {
+                  color = "#ff3b5c";
+                } else if (
+                  /BULLISH|BUY|SSL|EQL|PDL|PWL|SUPPORT|DEMAND|BULLISH OB/.test(
+                    typeUpper,
+                  )
+                ) {
+                  color = "#00e676";
+                } else if (/FVG|FAIR VALUE GAP/.test(typeUpper)) {
+                  color = /BEARISH|SELL/.test(typeUpper)
+                    ? "#ff8a65"
+                    : "#00f0ff";
+                } else if (/OB|ORDER BLOCK/.test(typeUpper)) {
+                  color = "#b388ff";
+                } else if (/EQUILIBRIUM|50%|MIDPOINT/.test(typeUpper)) {
+                  color = "#ffffff";
+                }
+
+                const tfTag = lvl.timeframe ? `[${lvl.timeframe}] ` : "";
+                const statusTag = lvl.status ? ` (${lvl.status})` : "";
+                const labelText = `${tfTag}${lvl.label || lvl.type || "KEY LEVEL"}: ${lvl.price || ""}${statusTag}`;
+                if (zoneIsValid) {
+                  const y1 = clampY(Math.min(upperRatio, lowerRatio));
+                  const y2 = clampY(Math.max(upperRatio, lowerRatio));
+                  ctx.save();
+                  ctx.fillStyle = color + "24";
+                  ctx.fillRect(0, y1, w, Math.max(3, y2 - y1));
+                  ctx.strokeStyle = color;
+                  ctx.lineWidth = Math.max(1, Math.round(w * 0.0015));
+                  ctx.strokeRect(0, y1, w, Math.max(3, y2 - y1));
+                  ctx.restore();
+                }
+                if (hasValidRatio(lvl.y_ratio)) {
+                  drawPriceLine(y, color, labelText, idx % 2 === 1);
+                } else if (zoneIsValid) {
+                  drawPriceLine(
+                    y,
+                    color,
+                    `${labelText} (ZONE MID)`,
+                    idx % 2 === 1,
+                  );
+                }
+              });
+
+              const hiddenCount = dedupedLevels.length - visibleLevels.length;
+              if (hiddenCount > 0) {
+                ctx.save();
+                ctx.fillStyle = "rgba(8,11,16,0.88)";
+                ctx.fillRect(10, h - 34, Math.min(w - 20, 620), 25);
+                ctx.fillStyle = "#ffb703";
+                ctx.font = `bold ${Math.max(11, Math.round(w * 0.012))}px sans-serif`;
+                ctx.fillText(
+                  `${hiddenCount} level(s) outside master chart visible price range — not plotted`,
+                  18,
+                  h - 17,
+                );
+                ctx.restore();
+              }
+            }
+            wrap.classList.remove("hidden");
+            dlBtn.classList.remove("hidden");
+            return;
+          }
+
+          // MODE 1: 4-TF SIGNAL OVERLAY
+          const hasSignal =
+            parsedData &&
+            parsedData.has_setup &&
+            parsedData.direction &&
+            parsedData.direction !== "NONE";
+          if (!hasSignal) {
+            ctx.fillStyle = "rgba(255, 59, 92, 0.22)";
+            ctx.fillRect(0, h * 0.12, w, h * 0.1);
+            ctx.fillStyle = "#ff3b5c";
+            ctx.font = `bold ${Math.max(18, Math.round(w * 0.024))}px sans-serif`;
+            ctx.fillText(
+              "NO SETUP (SIDEWAY / NO CLEAR ZONE)",
+              Math.round(w * 0.04),
+              Math.round(h * 0.18),
+            );
+            wrap.classList.remove("hidden");
+            dlBtn.classList.remove("hidden");
+            return;
+          }
+
+          const entryY = clampY(parsedData.entry_y_ratio);
+          const slY = clampY(parsedData.sl_y_ratio);
+          const tpY = clampY(parsedData.tp_y_ratio);
+
+          ctx.fillStyle = "rgba(255, 59, 92, 0.22)";
+          ctx.fillRect(
+            0,
+            Math.min(entryY, slY),
+            w,
+            Math.max(12, Math.abs(slY - entryY)),
+          );
+
+          ctx.fillStyle = "rgba(0, 230, 118, 0.16)";
+          ctx.fillRect(
+            0,
+            Math.min(entryY, tpY),
+            w,
+            Math.max(12, Math.abs(tpY - entryY)),
+          );
+
+          drawPriceLine(
+            entryY,
+            "#00f0ff",
+            `${parsedData.direction} ENTRY: ${parsedData.entry_price || "N/A"} (${getRiskSettings().lot} lot)`,
+          );
+          drawPriceLine(slY, "#ff3b5c", `SL: ${parsedData.sl_price || "N/A"}`);
+          drawPriceLine(tpY, "#00e676", `TP: ${parsedData.tp_price || "N/A"}`);
+
+          wrap.classList.remove("hidden");
+          dlBtn.classList.remove("hidden");
+        };
+        img.src = dataUrl;
+      }
+
+      function downloadMarkedChart() {
+        const canvas = document.getElementById("signalCanvas");
+        if (!canvas) return;
+        const link = document.createElement("a");
+        link.download =
+          currentAnalysisMode === "keylevels"
+            ? "xauusd-key-levels.png"
+            : "xauusd-signal-chart.png";
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+      }
+
+      function sleep(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+      }
+
+      function buildConsistentMarkdown(parsed) {
+        let md = parsed.khmer_summary_markdown || "គ្មានសេចក្តីសង្ខេប";
+        if (currentAnalysisMode !== "keylevels" && parsed.has_setup) {
+          const risk = getRiskSettings();
+          const entry = Number(
+            String(parsed.entry_price ?? "").replace(/,/g, ""),
+          );
+          const sl = Number(String(parsed.sl_price ?? "").replace(/,/g, ""));
+          if (
+            Number.isFinite(entry) &&
+            Number.isFinite(sl) &&
+            Math.abs(entry - sl) > 0
+          ) {
+            const slDist = Math.abs(entry - sl);
+            const estRisk = slDist * risk.lot * risk.contractSize;
+            const safeLot = Math.max(
+              0.001,
+              Math.floor((risk.maxUsd / (slDist * risk.contractSize)) * 1000) /
+                1000,
+            );
+            if (estRisk > risk.maxUsd + 0.0001) {
+              md = md.replace(
+                /សមស្រប|ត្រឹមត្រូវតាមថវិកា|ស្ថិតក្នុងកម្រិតហានិភ័យដែលកំណត់/g,
+                "លើស Risk Budget ដែលបានកំណត់",
+              );
+              const warningBlock = `\n\n### ការព្រមានហានិភ័យ (Risk Budget Warning)\n* SL មានគម្លាត **${slDist.toFixed(2)}** ពិន្ទុ ស្មើហានិភ័យប៉ាន់ស្មាន **$${estRisk.toFixed(2)}** លើ **${risk.lot} lot** (Contract **${risk.contractSize}**) ដែលលើស Risk Budget **$${risk.maxUsd.toFixed(2)}**។\n* ដើម្បីរក្សាហានិភ័យមិនឱ្យលើស **$${risk.maxUsd.toFixed(2)}** លើ SL គម្លាត **${slDist.toFixed(2)}** ពិន្ទុ សូមពិចារណា Lot ប្រមាណ **${safeLot}** ឬរំលង Setup នេះ។`;
+              if (!md.includes("លើស Risk Budget")) {
+                md += warningBlock;
+              }
+            }
+          }
+        }
+        return md;
+      }
+
+      function displayParsedResult(parsed) {
+        lastParsedResult = parsed;
+        activeTradeMonitorState = parsed && parsed.has_setup ? "WAITING" : "NONE";
+        activeTradeAlertFlags = { entry: false, sl: false, tp: false };
+        updateRiskSettingsUI();
+        updateActiveTradeMonitor();
+        const loadingEl = document.getElementById("visionLoading");
+        const outputEl = document.getElementById("visionOutput");
+        renderPicCheckBanner(parsed.pic_check);
+        renderSignalSummaryCard(parsed);
+        drawOverlayOnCanvas(uploadedImages[0].dataUrl, parsed);
+        outputEl.innerHTML = marked.parse(buildConsistentMarkdown(parsed));
+        loadingEl.classList.add("hidden");
+        outputEl.classList.remove("hidden");
+      }
+
+      async function callGeminiModelWithRetry(
+        apiKey,
+        modelName,
+        parts,
+        responseSchema,
+        maxRetries = 1,
+      ) {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const loadingText = document.getElementById("visionLoadingText");
+
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          if (userCancelledAnalysis) {
+            throw new Error("អ្នកប្រើប្រាស់បានបោះបង់ការវិភាគ។");
+          }
+
+          if (loadingText) {
+            loadingText.textContent =
+              attempt === 0
+                ? `កំពុង Check Pic និងវិភាគជាមួយ ${modelName} (Max 20s)...`
+                : `Server រវល់ (${modelName}) — សាកម្តងទៀត (${attempt}/${maxRetries})...`;
+          }
+
+          const controller = new AbortController();
+          activeAbortController = controller;
+          const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+          try {
+            const res = await fetch(endpoint, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: controller.signal,
+              body: JSON.stringify({
+                contents: [{ role: "user", parts }],
+                generationConfig: {
+                  temperature: 0.0,
+                  maxOutputTokens: 4096,
+                  responseMimeType: "application/json",
+                  responseSchema,
+                },
+              }),
+            });
+
+            const data = await res.json();
+            if (res.ok) {
+              return data;
+            }
+
+            const errMsg = data?.error?.message || `Gemini API ${res.status}`;
+            const isHighDemand =
+              res.status === 503 ||
+              res.status === 429 ||
+              /high demand|overloaded|unavailable|quota|rate/i.test(errMsg);
+
+            if (isHighDemand && attempt < maxRetries) {
+              await sleep(600 * (attempt + 1));
+              continue;
+            }
+            throw new Error(errMsg);
+          } catch (err) {
+            if (userCancelledAnalysis) {
+              throw new Error("អ្នកប្រើប្រាស់បានបោះបង់ការវិភាគ។");
+            }
+            if (err?.name === "AbortError") {
+              if (attempt < maxRetries) {
+                await sleep(500);
+                continue;
+              }
+              throw new Error(
+                `${modelName} ឆ្លើយតបយឺតលើស 20 វិនាទី (Timeout)។`,
+              );
+            }
+            throw err;
+          } finally {
+            clearTimeout(timeoutId);
+            if (activeAbortController === controller) {
+              activeAbortController = null;
+            }
+          }
+        }
+      }
+
+      async function analyzeAndDrawSignalWithGemini(forceFresh = false) {
+        const apiKey = (
+          document.getElementById("geminiKeyInput")?.value || ""
+        ).trim();
+        if (!apiKey) {
+          showToast("សូមបញ្ចូល Gemini API Key ជាមុនសិន!");
+          return;
+        }
+        if (uploadedImages.length === 0) {
+          showToast("សូម Upload ឬ Paste រូបភាព Chart ជាមុនសិន!");
+          return;
+        }
+
+        userCancelledAnalysis = false;
+        const loadingEl = document.getElementById("visionLoading");
+        const emptyEl = document.getElementById("visionEmptyState");
+        const outputEl = document.getElementById("visionOutput");
+        const bannerEl = document.getElementById("picCheckBanner");
+        const summaryCardEl = document.getElementById("signalSummaryCard");
+        const btn = document.getElementById("btnAnalyzeVision");
+        const userNote = document.getElementById("visionUserNote").value.trim();
+
+        const cacheKey = computeAnalysisCacheKey(userNote);
+        if (!forceFresh) {
+          try {
+            const cachedRaw = sessionStorage.getItem(cacheKey);
+            if (cachedRaw) {
+              const cachedParsed = validateSetupBeforeDisplay(
+                JSON.parse(cachedRaw),
+              );
+              emptyEl.classList.add("hidden");
+              displayParsedResult(cachedParsed);
+              showToast("បង្ហាញលទ្ធផលដើមដែលថេរសម្រាប់រូបភាពនេះ!");
+              return;
+            }
+          } catch (_) {}
+        }
+
+        emptyEl.classList.add("hidden");
+        outputEl.classList.add("hidden");
+        bannerEl.classList.add("hidden");
+        summaryCardEl.classList.add("hidden");
+        document.getElementById("markedCanvasWrap").classList.add("hidden");
+        loadingEl.classList.remove("hidden");
+        btn.disabled = true;
+        btn.classList.add("opacity-60");
+
+        const liveText = liveGoldPrice
+          ? `Live XAUUSD reference price is ~${liveGoldPrice.toFixed(2)}.`
+          : "";
+
+        const picCheckInstruction = `
+MANDATORY IMAGE VERIFICATION ("pic_check"):
+1. Check every uploaded image (#1 to #${uploadedImages.length}) to verify:
+   - Is it actually a financial candlestick/trading chart (specifically XAUUSD / Gold)?
+   - What exact timeframe(s) are visible on each image (e.g., 15m, 30m, 1H, 4H, 1D)?
+   - Does the uploaded image match the user's note/expected timeframes, and is the chart price consistent with ${liveText || "current market price"}?
+2. If ANY image is NOT a trading chart, is the wrong symbol, has duplicate/wrong timeframes compared to what was requested or noted, or shows an outdated/mismatched price, set "has_mismatch": true (and "is_valid_chart": false if not a chart) and clearly explain in Khmer in "message_km" what is wrong or mismatched!`;
+
+        let promptText = "";
+        let responseSchema = null;
+
+        if (currentAnalysisMode === "keylevels") {
+          promptText = `You are an institutional ICT + SMC XAUUSD Key Levels analyst.
+GOAL: Consolidate the valid 1H, 4H and 1D Key Levels onto ONE chart overlay: uploaded image #1 is the MASTER CHART and the only canvas where lines will be drawn. Images #2 onward are source/reference charts for their stated timeframes.
+Selected source timeframes: ${selectedKeyLevelTF}.
+${liveText} User note: "${userNote}".
+${picCheckInstruction}
+
+MASTER-CHART RULES (CRITICAL):
+1) Read and identify the visible XAUUSD price scale on image #1 (top price, bottom price, and vertical chart plot area). Use image #1 as the only coordinate system for y_ratio.
+2) Extract real level PRICE values from all supplied 1H/4H/1D source charts. For every level from any timeframe, project its numeric price onto the price scale of MASTER image #1, then calculate y_ratio from the MASTER chart: 0.08 at top to 0.92 at bottom. Never copy a y coordinate from image #2/#3 to image #1.
+3) Only return a y_ratio for a level if its price is within the visible price range of image #1 and its price-axis mapping is clear. If a valid HTF level is outside image #1's visible price range, still include it in the written summary as OUTSIDE MASTER RANGE, but set y_ratio to -1 so the overlay will not draw it. Do not clamp out-of-range levels to the chart edge.
+4) If image #1's price scale is cropped, hidden, unreadable, or inconsistent with the source charts, do not guess coordinates. Set y_ratio=-1 and explain the limitation. Recommend using a wider-range master chart.
+5) Consolidate duplicate/nearly identical levels from different timeframes into one level with all source timeframes listed, e.g. "1H + 4H". Keep distinct levels separate. Return all meaningful non-duplicate levels; do not arbitrarily limit to six.
+6) Before returning any y_ratio, read at least two visible numeric price-axis ticks on master image #1 and map the level price against those ticks. The plot area's top/bottom must exclude chart headers, indicator panels and time axis. If the scale cannot be calibrated reliably, set y_ratio=-1; never estimate from candle position alone.
+7) For OB/FVG zones, return upper_price, lower_price, upper_y_ratio and lower_y_ratio. Both boundary ratios must be calibrated against the MASTER chart price scale. If either boundary cannot be mapped reliably, set both ratios to -1 and report the zone in text only.
+8) Never treat AI confidence as proof. Explain visible evidence and mark confidence LOW when axis/candles are unclear.
+
+FIND AND CLASSIFY:
+- Liquidity: PDH, PDL, PWH, PWL, BSL, SSL, EQH, EQL, swing highs/lows.
+- Institutional POIs: 1D/4H/1H bullish and bearish Order Blocks; bullish and bearish FVGs; breaker blocks when clearly evidenced.
+- Dealing range: Premium, Equilibrium 50%, Discount and major swing high/low.
+- For OB/FVG state whether UNMITIGATED, PARTIALLY MITIGATED, MITIGATED, INVALIDATED, or UNKNOWN. Do not claim unmitigated without checking subsequent price interaction on the supplied chart.
+- Every level must include timeframe, exact price, category/type, short evidence note and confidence. Never invent a price or infer PDH/PDL/PWH/PWL if the necessary historical candles are not visible.
+- For zones with upper/lower bounds, include both bounds; if the app can only draw one line, use the proximal edge for the line and state the full zone in the summary.
+
+Return concise Khmer markdown. Explicitly distinguish levels plotted on the master chart from valid levels outside its visible range. Add a compact legend and group levels by liquidity / OB-FVG / dealing-range.`;
+
+          responseSchema = {
+            type: "OBJECT",
+            properties: {
+              pic_check: {
+                type: "OBJECT",
+                properties: {
+                  is_valid_chart: { type: "BOOLEAN" },
+                  has_mismatch: { type: "BOOLEAN" },
+                  detected_timeframes: {
+                    type: "ARRAY",
+                    items: { type: "STRING" },
+                  },
+                  message_km: { type: "STRING" },
+                },
+                required: [
+                  "is_valid_chart",
+                  "has_mismatch",
+                  "detected_timeframes",
+                  "message_km",
+                ],
+              },
+              key_levels: {
+                type: "ARRAY",
+                items: {
+                  type: "OBJECT",
+                  properties: {
+                    timeframe: { type: "STRING" },
+                    type: { type: "STRING" },
+                    label: { type: "STRING" },
+                    price: { type: "STRING" },
+                    y_ratio: { type: "NUMBER" },
+                    status: { type: "STRING" },
+                    evidence: { type: "STRING" },
+                    confidence: { type: "STRING" },
+                    upper_price: { type: "STRING" },
+                    lower_price: { type: "STRING" },
+                    upper_y_ratio: { type: "NUMBER" },
+                    lower_y_ratio: { type: "NUMBER" },
+                  },
+                  required: ["timeframe", "type", "label", "price", "y_ratio"],
+                },
+              },
+              khmer_summary_markdown: { type: "STRING" },
+            },
+            required: ["pic_check", "key_levels", "khmer_summary_markdown"],
+          };
+        } else {
+          const riskSettings = getRiskSettings();
+          promptText = `You are an advanced, disciplined ICT + SMC Gold (XAUUSD) analyst. Perform evidence-based visual chart analysis only; do not invent candle prices, levels, sweeps, or confirmations that are not visible.
+Analyze the provided charts in 4H, 1H, 30m, and 15m. Respect the uploaded timeframe labels and explain uncertainty whenever a chart is cropped, unclear, or missing.
+
+ADVANCED ICT + SMC FRAMEWORK — evaluate every item:
+A) MARKET STRUCTURE: Mark external and internal swing highs/lows; distinguish BOS (continuation close beyond a meaningful swing), CHoCH (first meaningful shift against prior structure), and MSS (structure shift supported by displacement). Do not label a wick-only breach as confirmed BOS/MSS without explaining it.
+B) LIQUIDITY: Identify BSL/SSL, EQH/EQL, obvious resting liquidity, previous day/week highs/lows when visible, and whether a sweep actually occurred. A sweep requires taking liquidity and a meaningful rejection/close back; distinguish sweep from a clean breakout. Record the swept level and timeframe.
+C) PREMIUM / DISCOUNT: Define the relevant dealing range from a defensible swing low to swing high; calculate/estimate 50% equilibrium. State whether current price and proposed entry are in Premium, Discount, or near Equilibrium. Do not invent range boundaries.
+D) FVG + ORDER BLOCK: Locate bullish/bearish FVGs and OBs, note timeframe, bounds, mitigation/invalidity, and whether displacement created the imbalance. Prefer confluence; do not treat every candle as an OB.
+E) OTE: If a valid impulse leg is identifiable, map the 62%-79% retracement (include 70.5% when useful), state anchor swing points and whether OTE overlaps FVG/OB and premium/discount. If anchors are unclear, report OTE unavailable rather than guessing.
+F) AMD / POWER OF 3: Assess Accumulation, Manipulation (liquidity raid), and Distribution sequence. Identify the evidence and phase; do not force an AMD label if the sequence is not visible.
+G) INDUCEMENT (IDM): Identify a plausible inducement swing/liquidity point before the intended POI. Explain what liquidity may be taken before price reaches the true POI; mark uncertain IDM as unconfirmed.
+H) KILLZONE + SESSION: Assess Asian range, London, and New York session context. Use chart timestamps if visible. The app clock is Cambodia time (UTC+7); do not equate fixed Cambodia hours with London/New York killzones because DST shifts. If chart time or date is unavailable, say session confirmation is unavailable.
+I) MULTI-TIMEFRAME CONFLUENCE: Use 4H for external bias/dealing range, 1H for structure and POIs, 30m for setup development, and 15m for trigger. State alignment/conflict per timeframe. A lower-TF signal must not override a clearly opposing HTF context without an explicit countertrend warning.
+
+STRICT SETUP SEQUENCE:
+Require a coherent narrative where applicable: HTF bias + Premium/Discount -> liquidity sweep (BSL for shorts / SSL for longs) -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Inducement and AMD are supporting context, not mandatory labels. Give ONE best pullback/limit setup only when evidence is sufficient; otherwise return NO SETUP. Never chase price. Distinguish confirmed evidence from anticipated/conditional evidence.
+TOP-DOWN & REACTION GUARD: If price on 15m/30m/1H is pushing into a major 4H/1H supply/resistance zone, prior swing high/low liquidity pool, or extended impulse leg without a clear pullback to a valid structure POI, flag "NEAR HTF REACTION / DO NOT CHASE" clearly and avoid forcing a weak setup.
+IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a concept exists on the current chart. For every concept explicitly state CONFIRMED / NOT_CONFIRMED / NOT_VISIBLE / NOT_APPLICABLE and cite the timeframe plus the visible swing/zone evidence.
+STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
+RISK CONSISTENCY RULE: In the Khmer markdown summary (especially the Risk Management section), always stay 100% consistent with the calculated SL distance, estimated cash risk (|Entry - SL| * lot * contractSize), and the user's risk budget. Never say a risk is "appropriate" or "acceptable" in the text if estimated cash risk exceeds the user's risk budget.
+
+STRUCTURE-LED STOP LOSS & TAKE PROFIT (HIGHEST PRIORITY):
+Do NOT use a fixed dollar distance, fixed point count, user's $10 risk reference, lot size, or a forced R:R target to choose SL/TP. Determine levels from the chart's ICT + SMC structure:
+1) STOP LOSS: For BUY, place SL below the actual sell-side liquidity sweep low / protected swing low / bullish OB invalidation boundary, with a small volatility-appropriate buffer. For SELL, place SL above the buy-side liquidity sweep high / protected swing high / bearish OB invalidation boundary, with a small volatility-appropriate buffer. Prefer the true structural invalidation level; do not put SL inside the FVG/OB or directly on an obvious liquidity pool. If no defensible invalidation point is visible, return NO SETUP rather than inventing a price.
+2) TAKE PROFIT: Target the next opposing liquidity pool and meaningful draw on liquidity. For BUY, consider internal BSL/EQH first, then external BSL, PDH/PWH or a clear HTF resistance/OB; for SELL, consider SSL/EQL first, then external SSL, PDL/PWL or a clear HTF support/OB. Use the nearest realistic target as TP1 and a farther external-liquidity target as TP2 when the schema permits. Do not place TP at an arbitrary fixed distance or beyond a major opposing barrier without evidence.
+3) ENTRY/SL/TP must align with dealing range, Premium/Discount, OTE, FVG/OB, sweep and HTF draw on liquidity. Explain the exact structural reason and timeframe for each price.
+4) Calculate and report price-distance risk, estimated cash risk = |Entry - SL| * lot * contractSize, and the resulting R:R. USER INPUTS (informational only): lot ${riskSettings.lot}; risk budget USD ${riskSettings.maxUsd}; contract size ${riskSettings.contractSize} oz per 1.00 lot. Never use these values to move structural SL/TP or suppress an otherwise valid ICT/SMC setup. If cash risk exceeds the user's budget, warn clearly in BOTH the summary card and the Khmer markdown text, state the suggested lot size (${riskSettings.maxUsd} / (|Entry - SL| * ${riskSettings.contractSize})) or advise skipping the trade, and NEVER call the trade risk appropriate/within budget when it exceeds USD ${riskSettings.maxUsd}; do NOT distort SL to fit the budget.
+5) A low R:R is a warning to disclose, NOT an automatic NO SETUP condition, provided the setup is structurally valid. Return NO SETUP only when the chart evidence/structure/entry is invalid, unclear, or contradictory. BE only after meaningful price delivery (e.g. 1R or a new confirming structure shift), not automatically at a fixed level.
+
+OUTPUT:
+- Return has_setup=false and direction=NONE if there is no complete, defensible ICT/SMC setup, chart mismatch, unclear key prices, conflicting/invalid structure, R:R below 1.2, or SL distance that is excessively wide relative to structure and the user's risk budget.
+- A BUY LIMIT must be below current/live price; a SELL LIMIT must be above current/live price. If the proposed limit is on the wrong side, return NO SETUP.
+- Do not call a pullback zone a confirmed entry trigger. Separate a pending limit idea from a confirmed trigger; do not issue an actionable setup if the required sweep/displacement/structure shift is not evidenced.
+- In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and risk caveat; alternative scenario and NO-TRADE conditions.
+- Provide entry_y_ratio, sl_y_ratio, tp_y_ratio only when levels are clearly visible on image #1; ratios run top-to-bottom from 0.08 to 0.92. If no valid setup, use 0.5 for all ratios.
+- Avoid certainty language. This is chart interpretation, not a guaranteed signal or financial advice. Never claim a concept is confirmed if the image does not support it.
+
+${liveText} User note: "${userNote}".
+${picCheckInstruction}`;
+
+          responseSchema = {
+            type: "OBJECT",
+            properties: {
+              pic_check: {
+                type: "OBJECT",
+                properties: {
+                  is_valid_chart: { type: "BOOLEAN" },
+                  has_mismatch: { type: "BOOLEAN" },
+                  detected_timeframes: {
+                    type: "ARRAY",
+                    items: { type: "STRING" },
+                  },
+                  message_km: { type: "STRING" },
+                },
+                required: [
+                  "is_valid_chart",
+                  "has_mismatch",
+                  "detected_timeframes",
+                  "message_km",
+                ],
+              },
+              htf_bias: { type: "STRING" },
+              mtf_alignment: { type: "STRING" },
+              has_setup: { type: "BOOLEAN" },
+              direction: { type: "STRING" },
+              setup_quality: { type: "STRING" },
+              selection_reason_km: { type: "STRING" },
+              no_setup_reason_km: { type: "STRING" },
+              entry_price: { type: "STRING" },
+              sl_price: { type: "STRING" },
+              tp_price: { type: "STRING" },
+              be_target: { type: "STRING" },
+              entry_y_ratio: { type: "NUMBER" },
+              sl_y_ratio: { type: "NUMBER" },
+              tp_y_ratio: { type: "NUMBER" },
+              ict_validation: {
+                type: "OBJECT",
+                properties: {
+                  liquidity_sweep: { type: "STRING" },
+                  premium_discount: { type: "STRING" },
+                  structure: { type: "STRING" },
+                  fvg_order_block: { type: "STRING" },
+                  ote: { type: "STRING" },
+                  amd_power_of_three: { type: "STRING" },
+                  inducement: { type: "STRING" },
+                  killzone_session: { type: "STRING" },
+                  mtf_confluence: { type: "STRING" },
+                  risk_management: { type: "STRING" },
+                },
+                required: [
+                  "liquidity_sweep",
+                  "premium_discount",
+                  "structure",
+                  "fvg_order_block",
+                  "ote",
+                  "amd_power_of_three",
+                  "inducement",
+                  "killzone_session",
+                  "mtf_confluence",
+                  "risk_management",
+                ],
+              },
+              khmer_summary_markdown: { type: "STRING" },
+            },
+            required: [
+              "pic_check",
+              "htf_bias",
+              "mtf_alignment",
+              "has_setup",
+              "direction",
+              "setup_quality",
+              "selection_reason_km",
+              "no_setup_reason_km",
+              "entry_price",
+              "sl_price",
+              "tp_price",
+              "be_target",
+              "entry_y_ratio",
+              "sl_y_ratio",
+              "tp_y_ratio",
+              "ict_validation",
+              "khmer_summary_markdown",
+            ],
+          };
+        }
+
+        const parts = [
+          { text: promptText },
+          ...uploadedImages.slice(0, MAX_IMAGES).map((img) => ({
+            inlineData: {
+              mimeType: img.apiMimeType || img.mimeType,
+              data: img.apiBase64 || img.base64,
+            },
+          })),
+        ];
+
+        const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+
+        try {
+          let data = null;
+          let lastError = null;
+
+          for (const modelName of modelsToTry) {
+            if (userCancelledAnalysis) break;
+            try {
+              data = await callGeminiModelWithRetry(
+                apiKey,
+                modelName,
+                parts,
+                responseSchema,
+                1,
+              );
+              break;
+            } catch (err) {
+              lastError = err;
+            }
+          }
+
+          if (!data) {
+            throw (
+              lastError || new Error("Gemini models are currently unavailable.")
+            );
+          }
+
+          const rawContent =
+            data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          const parsed = validateSetupBeforeDisplay(
+            parseJsonSafely(rawContent),
+          );
+
+          try {
+            sessionStorage.setItem(cacheKey, JSON.stringify(parsed));
+          } catch (_) {}
+
+          displayParsedResult(parsed);
+        } catch (err) {
+          loadingEl.classList.add("hidden");
+          outputEl.innerHTML = `<div class="p-4 rounded-xl bg-instred/15 border border-instred/40 text-instred text-xs">
+          <strong>បញ្ហាវិភាគ / Check Pic៖</strong> ${err.message}
+        </div>`;
+          outputEl.classList.remove("hidden");
+        } finally {
+          btn.disabled = false;
+          btn.classList.remove("opacity-60");
+        }
+      }
+
+      function startEngineApp() {
+        loadSavedGeminiKey();
+        updateRiskSettingsUI();
+        updateCambodiaKillzoneClock();
+        fetchLiveGoldPrice(true);
+        initTradingViewWidget(currentTVInterval);
+      }
+
+      const notifyBtn = document.getElementById("enableTradeNotifications");
+      if (notifyBtn) notifyBtn.addEventListener("click", enableTradeNotifications);
+      startEngineApp();
+      setInterval(updateCambodiaKillzoneClock, 1000);
+      setInterval(() => fetchLiveGoldPrice(false), 2000);
+      window.addEventListener("load", () => {
+        updateCambodiaKillzoneClock();
+        initTradingViewWidget(currentTVInterval);
+      });
+    </script>
+  </body>
+</html>

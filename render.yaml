@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: oanda-xauusd-api
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: OANDA_TOKEN
+        sync: false
+      - key: OANDA_ACCOUNT_ID
+        sync: false
+      - key: OANDA_ENV
+        value: demo
+      - key: ALLOWED_ORIGIN
+        sync: false

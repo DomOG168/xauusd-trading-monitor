@@ -1,0 +1,9 @@
+{
+  "name": "oanda-xauusd-active-monitor-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Secure OANDA XAUUSD price proxy for the GitHub Pages trading monitor",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
