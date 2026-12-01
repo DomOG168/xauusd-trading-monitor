@@ -823,7 +823,7 @@
 
     <script>
       const STORAGE_KEY = "ict_smc_gemini_api_key";
-      const RESULT_CACHE_PREFIX = "ict_smc_result_v13_fast_timeout_";
+      const RESULT_CACHE_PREFIX = "ict_smc_result_v14_";
       const MAX_IMAGES = 4;
       const LEGACY_TRADE_KEY = "xauusd_active_trade_v2";
       let liveGoldPrice = null;
@@ -1702,20 +1702,70 @@
           if (lastParsedResult) renderSignalSummaryCard(lastParsedResult);
         });
 
-      function computeAnalysisCacheKey(userNote) {
-        const normalizedNote = (userNote || "")
-          .replace(/\|\s*Live XAUUSD:\s*[\d.]+/i, "")
-          .replace(/Live XAUUSD:\s*[\d.]+/i, "")
-          .trim()
-          .toLowerCase();
-        const imgSignatures = uploadedImages
+      // Same pictures + same mode/TF/note  =>  same result, even after Reset or reopening
+      // the app. The key is a SHA-256 of the full image data (not a weak prefix/suffix
+      // signature) and ignores the moving "Live XAUUSD" tag, so price ticks never change it.
+      const RESULT_CACHE_INDEX = "ict_smc_result_index_v14";
+      const RESULT_CACHE_MAX = 40;
+      const RESULT_CACHE_TTL = 30 * 86400000;
+
+      function stripLiveTag(text) {
+        return String(text || "")
+          .replace(/\|?\s*Live XAUUSD:\s*[\d.,]+/gi, "")
+          .replace(/\s+\|\s*$/, "")
+          .trim();
+      }
+
+      async function sha256Hex(text) {
+        try {
+          if (window.crypto?.subtle) {
+            const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+            return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+          }
+        } catch (_) {}
+        let h1 = 5381, h2 = 52711;
+        for (let i = 0; i < text.length; i++) {
+          const c = text.charCodeAt(i);
+          h1 = (h1 * 33) ^ c; h2 = (h2 * 33) ^ c;
+        }
+        return `${text.length}_${(h1 >>> 0).toString(16)}${(h2 >>> 0).toString(16)}`;
+      }
+
+      async function computeAnalysisCacheKey(userNote) {
+        const normalizedNote = stripLiveTag(userNote).toLowerCase().replace(/\s+/g, " ");
+        const imgs = uploadedImages
           .slice(0, MAX_IMAGES)
-          .map(
-            (img) =>
-              `${img.mimeType}:${img.base64.length}:${img.base64.slice(0, 48)}:${img.base64.slice(-48)}`,
-          )
+          .map((img) => `${img.mimeType}:${img.apiBase64 || img.base64}`)
           .join("||");
-        return `${RESULT_CACHE_PREFIX}${currentAnalysisMode}|${selectedKeyLevelTF}|${normalizedNote}|${imgSignatures}`;
+        const digest = await sha256Hex(`${currentAnalysisMode}|${selectedKeyLevelTF}|${normalizedNote}|${imgs}`);
+        return `${RESULT_CACHE_PREFIX}${digest}`;
+      }
+
+      function readCachedResult(key) {
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) return null;
+          const entry = JSON.parse(raw);
+          if (!entry || !entry.parsed || Date.now() - (entry.at || 0) > RESULT_CACHE_TTL) {
+            localStorage.removeItem(key);
+            return null;
+          }
+          return entry.parsed;
+        } catch (_) { return null; }
+      }
+
+      function writeCachedResult(key, parsed) {
+        try {
+          let index = [];
+          try { index = JSON.parse(localStorage.getItem(RESULT_CACHE_INDEX) || "[]"); } catch (_) {}
+          index = index.filter((k) => k !== key);
+          index.push(key);
+          while (index.length > RESULT_CACHE_MAX) localStorage.removeItem(index.shift());
+          localStorage.setItem(key, JSON.stringify({ at: Date.now(), parsed }));
+          localStorage.setItem(RESULT_CACHE_INDEX, JSON.stringify(index));
+        } catch (err) {
+          console.warn("Could not cache analysis result:", err);
+        }
       }
 
       function validateSetupBeforeDisplay(parsed) {
@@ -2567,6 +2617,9 @@
                 contents: [{ role: "user", parts }],
                 generationConfig: {
                   temperature: 0.0,
+                  topK: 1,
+                  topP: 0,
+                  seed: 42,
                   maxOutputTokens: 4096,
                   responseMimeType: "application/json",
                   responseSchema,
@@ -2637,22 +2690,21 @@
         const bannerEl = document.getElementById("picCheckBanner");
         const summaryCardEl = document.getElementById("signalSummaryCard");
         const btn = document.getElementById("btnAnalyzeVision");
-        const userNote = document.getElementById("visionUserNote").value.trim();
+        const rawNote = document.getElementById("visionUserNote").value.trim();
+        // The model must never see the moving live price tag inside the note.
+        const userNote = stripLiveTag(rawNote);
 
-        const cacheKey = computeAnalysisCacheKey(userNote);
+        const cacheKey = await computeAnalysisCacheKey(userNote);
         if (!forceFresh) {
-          try {
-            const cachedRaw = sessionStorage.getItem(cacheKey);
-            if (cachedRaw) {
-              const cachedParsed = validateSetupBeforeDisplay(
-                JSON.parse(cachedRaw),
-              );
+          const cachedRaw = readCachedResult(cacheKey);
+          if (cachedRaw) {
+            try {
               emptyEl.classList.add("hidden");
-              displayParsedResult(cachedParsed);
+              displayParsedResult(validateSetupBeforeDisplay(JSON.parse(JSON.stringify(cachedRaw))));
               showToast("បង្ហាញលទ្ធផលដើមដែលថេរសម្រាប់រូបភាពនេះ!");
               return;
-            }
-          } catch (_) {}
+            } catch (_) {}
+          }
         }
 
         emptyEl.classList.add("hidden");
@@ -2664,8 +2716,10 @@
         btn.disabled = true;
         btn.classList.add("opacity-60");
 
+        // Coarse ($10 steps) so the prompt is identical between runs; the exact side-of-price
+        // check is done in code by validateSetupBeforeDisplay() with the real live price.
         const liveText = liveGoldPrice
-          ? `Live XAUUSD reference price is ~${liveGoldPrice.toFixed(2)}.`
+          ? `Live XAUUSD reference price is approximately ${Math.round(liveGoldPrice / 10) * 10}.`
           : "";
 
         const picCheckInstruction = `
@@ -2940,13 +2994,9 @@ ${picCheckInstruction}`;
 
           const rawContent =
             data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-          const parsed = validateSetupBeforeDisplay(
-            parseJsonSafely(rawContent),
-          );
-
-          try {
-            sessionStorage.setItem(cacheKey, JSON.stringify(parsed));
-          } catch (_) {}
+          const rawParsed = parseJsonSafely(rawContent);
+          writeCachedResult(cacheKey, JSON.parse(JSON.stringify(rawParsed)));
+          const parsed = validateSetupBeforeDisplay(rawParsed);
 
           displayParsedResult(parsed);
         } catch (err) {
