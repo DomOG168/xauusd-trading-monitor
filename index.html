@@ -1714,13 +1714,28 @@
         }
 
         const warn = [];
-        if (riskDistance > entry * 0.015) {
-          warn.push(`SL ឆ្ងាយ (${riskDistance.toFixed(2)} ពិន្ទុ ≈ ${((riskDistance / entry) * 100).toFixed(2)}% នៃតម្លៃ) ពិនិត្យថាជា Invalidation ពិតឬទេ។`);
+        // Advisory only: this does NOT move the structural SL or impose a fixed cash-risk cap.
+        // A wide stop must be justified by visible structure; never tighten it arbitrarily.
+        const slPct = riskDistance / entry;
+        if (slPct > 0.004) {
+          warn.push(`SL WIDE REVIEW: គម្លាត ${riskDistance.toFixed(2)} points (${(slPct * 100).toFixed(2)}%) ធំគួរឱ្យពិនិត្យ។ ត្រូវប្រៀបធៀបជាមួយ protected swing / OB invalidation ដែលនៅជិតជាង។ កុំបង្រួម SL ដោយចៃដន្យ; បើគ្មាន invalidation ជិតដែលមានភស្តុតាងច្បាស់ សូមបោះបង់ Setup (NO SETUP)។`);
         }
         const tp2 = Number(String(parsed.tp2_price ?? "").replace(/,/g, ""));
         const tp2Ok = Number.isFinite(tp2) && tp2 > 0 && (isBuy ? tp2 > tp : tp2 < tp);
         const rr2 = tp2Ok ? Math.abs(tp2 - entry) / riskDistance : null;
-        if (!tp2Ok) parsed.tp2_price = "";
+        if (!tp2Ok) {
+          parsed.tp2_price = "";
+          parsed.tp2_feasibility_score = null;
+        }
+        const clampScore = (v) => Number.isFinite(Number(v)) ? Math.max(0, Math.min(100, Math.round(Number(v)))) : null;
+        parsed.tp1_feasibility_score = clampScore(parsed.tp1_feasibility_score);
+        parsed.tp2_feasibility_score = tp2Ok ? clampScore(parsed.tp2_feasibility_score) : null;
+        if (parsed.tp1_feasibility_score === null) {
+          return fail("មិនមាន TP Feasibility Score ដែលមានភស្តុតាងគ្រប់គ្រាន់។ សូម NO SETUP រហូតដល់អាចកំណត់ Target បានច្បាស់។");
+        }
+        if (parsed.tp1_feasibility_score < 60) {
+          return fail(`TP1 Feasibility Score ត្រឹម ${parsed.tp1_feasibility_score}% ទាបជាងកម្រិត 60។ រង់ចាំគោលដៅ Liquidity ដែលមានផ្លូវច្បាស់ជាងនេះ (NO SETUP)។`);
+        }
         const ey = Number(parsed.entry_y_ratio), sy = Number(parsed.sl_y_ratio), ty = Number(parsed.tp_y_ratio);
         if ([ey, sy, ty].every(Number.isFinite)) {
           const okOrder = isBuy ? sy > ey && ey > ty : sy < ey && ey < ty;
@@ -1994,6 +2009,17 @@
               <div class="text-sm font-extrabold text-instgreen mt-0.5">${parsed.tp_price || "N/A"}</div>
             </div>
           </div>
+          ${
+            parsed.tp1_feasibility_score !== undefined && parsed.tp1_feasibility_score !== null
+              ? `<div class="rounded-lg border border-neoncyan/20 bg-neoncyan/5 p-2.5 space-y-1">
+                  <div class="flex items-center justify-between gap-2 text-[11px]"><strong class="text-neoncyan">TP1 FEASIBILITY SCORE</strong><strong class="font-mono text-white">${Math.max(0, Math.min(100, Math.round(Number(parsed.tp1_feasibility_score))))}%</strong></div>
+                  <div class="h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full rounded-full bg-neoncyan" style="width:${Math.max(0, Math.min(100, Number(parsed.tp1_feasibility_score)))}%"></div></div>
+                  ${parsed.tp2_feasibility_score !== undefined && parsed.tp2_feasibility_score !== null && parsed.tp2_feasibility_score !== "" ? `<div class="flex justify-between text-[10px] text-gray-300"><span>TP2 feasibility</span><strong>${Math.max(0, Math.min(100, Math.round(Number(parsed.tp2_feasibility_score))))}%</strong></div>` : ""}
+                  <p class="text-[10px] text-gray-400">${parsed.tp_feasibility_reason || "ពិន្ទុតាម Liquidity, HTF barriers, volatility និង MTF confluence។"}</p>
+                  <p class="text-[9px] text-gray-500">ពិន្ទុនេះជាការវាយតម្លៃតាមច្បាប់ មិនមែនជា probability ឬ Win Rate ដែលបាន Backtest ទេ។</p>
+                </div>`
+              : ""
+          }
           ${
             parsed.selection_reason_km
               ? `<p class="text-[11px] text-gray-300 leading-relaxed"><strong class="text-neoncyan">មូលហេតុជ្រើសរើស Setup នេះ៖</strong> ${parsed.selection_reason_km}</p>`
@@ -2614,22 +2640,36 @@ STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct
 FIXED LOT RULE: The trading lot is permanently fixed at 0.01. Do not ask for, infer, or change the lot size. Do not use a user risk budget or a maximum cash-risk threshold to reject a valid setup. Report estimated gross cash loss from structural SL using |Entry - SL| * 0.01 * 100, clearly excluding spread, commission, swap and slippage.
 
 STRUCTURE-LED STOP LOSS & TAKE PROFIT (HIGHEST PRIORITY):
-Do NOT use a fixed dollar distance, fixed point count, user's $10 risk reference, lot size, or a forced R:R target to choose SL/TP. Determine levels from the chart's ICT + SMC structure:
-1) STOP LOSS: For BUY, place SL below the actual sell-side liquidity sweep low / protected swing low / bullish OB invalidation boundary, with a small volatility-appropriate buffer. For SELL, place SL above the buy-side liquidity sweep high / protected swing high / bearish OB invalidation boundary, with a small volatility-appropriate buffer. Prefer the true structural invalidation level; do not put SL inside the FVG/OB or directly on an obvious liquidity pool. If no defensible invalidation point is visible, return NO SETUP rather than inventing a price.
-2) TAKE PROFIT: Target the next opposing liquidity pool and meaningful draw on liquidity. For BUY, consider internal BSL/EQH first, then external BSL, PDH/PWH or a clear HTF resistance/OB; for SELL, consider SSL/EQL first, then external SSL, PDL/PWL or a clear HTF support/OB. Use the nearest realistic target as tp_price (TP1) and a farther external-liquidity target as tp2_price (empty string if none). Do not place TP at an arbitrary fixed distance or beyond a major opposing barrier without evidence.
-3) ENTRY/SL/TP must align with dealing range, Premium/Discount, OTE, FVG/OB, sweep and HTF draw on liquidity. Explain the exact structural reason and timeframe for each price.
-4) Calculate and report price-distance risk using the permanently fixed lot 0.01 and contract size 100 oz per 1.00 lot: estimated gross cash risk = |Entry - SL| * 0.01 * 100. This is informational only and must never move structural SL/TP or suppress an otherwise valid ICT/SMC setup. Do not suggest changing lot size. Clearly state that spread, commission, swap and slippage are excluded.
-5) R:R must be at least 1:1.2 (below that is NO SETUP; never move the structural SL/TP to fix it). Return NO SETUP also when the chart evidence/structure/entry is invalid, unclear, or contradictory. Breakeven: advise moving SL to BE when price delivers 1R (1:1), or 1.5R (1:1.5) if a new confirming structure shift supports it; state this in be_target.
+Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentages, lot size, or forced R:R to choose SL/TP. Derive both from visible ICT + SMC structure and current market context.
+1) SAFE STRUCTURAL STOP LOSS:
+- BUY: SL beyond the true protected swing low / sell-side sweep extreme / lower invalidation edge of the actual bullish OB/FVG supporting entry. SELL: mirror this above protected swing high / buy-side sweep extreme / upper invalidation edge of bearish OB/FVG.
+- Compare post-sweep protected 15m/30m swing, actual entry POI invalidation edge, and sweep extreme. Choose the nearest candidate ONLY if a candle close beyond it genuinely invalidates the setup; otherwise use the next valid farther anchor or return NO_SETUP.
+- Add a volatility-aware buffer outside the anchor, informed by visible wick/ATR when available and live spread. No universal fixed buffer. Never put SL inside the POI, directly on obvious liquidity, or so close that ordinary spread/noise invalidates it.
+- sl_reason must state exact anchor, timeframe, buffer and why nearer candidates are invalid. If chart resolution cannot support reliable price, return NO_SETUP.
+- "Safe" is relative to setup invalidation; no SL is guaranteed safe. Do not arbitrarily widen/tighten an active trade. Post-entry adjustment must be justified by new structure; BE guidance at 1R, or 1.5R only with a confirming structure shift.
+- If SL >0.40% of entry, mark WIDE REVIEW and compare nearer valid structure. 0.40% is advisory only, not a hard cap. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
+2) MARKET-REACHABLE TAKE PROFIT:
+- BUY target nearest unswept opposing BSL/EQH/internal swing high first, then external BSL / PDH / PWH / 1H-4H resistance or bearish POI. SELL target nearest unswept opposing SSL/EQL/internal swing low first, then external SSL / PDL / PWL / 1H-4H support or bullish POI.
+- TP1 is the nearest realistic liquidity objective reachable BEFORE a major opposing 4H/1H OB/FVG/supply-demand barrier. Put TP slightly BEFORE that pool for fill likelihood. Do not choose a distant target just to inflate R:R.
+- TP2 is optional: next major external liquidity only when there is clear room beyond TP1 and no unmitigated opposing HTF barrier in between. Otherwise tp2_price="".
+- Score target feasibility using five factors: (a) alignment with 4H/1H draw on liquidity (25 points), (b) clearly visible unswept target liquidity (25), (c) no opposing HTF POI before target (20), (d) distance reasonable relative to visible recent volatility/ATR and session range (15), (e) 15m/30m displacement and MTF/session support (15). Give integer 0-100 for TP1 and, if valid, TP2. Explain factors adding/reducing score; if a factor cannot be assessed, do not award its points.
+- These are RULE-BASED FEASIBILITY SCORES, NOT statistical probabilities, win rates, or guarantees. Never say "80% chance to hit" or imply backtested probability. Label "TP Feasibility Score (%)" only.
+- Prefer TP1 score >=60 for actionable setup. If score <60 or unavailable, return NO_SETUP / wait for a closer, better-supported liquidity objective. Do not inflate scores.
+3) Entry/SL/TP must align with dealing range, Premium/Discount, OTE where visible, FVG/OB, sweep and HTF draw on liquidity. Explain exact level type, timeframe, price and any opposing barrier.
+4) Estimated gross cash risk remains informational only at fixed lot 0.01 and contract-size assumption 100 oz per 1.00 lot; exclude spread, commission, swap and slippage. Do not alter structural SL/TP to fit cash risk.
+5) R:R to TP1 must be at least 1:1.2; below that is NO_SETUP. Never move structural SL/TP to fix R:R. BE guidance: 1R, or 1.5R only with a new confirming structure shift.
 
-PRECISE SL/TP PROTOCOL (mandatory, XAUUSD):
-a) Read at least two numeric price-axis ticks on the 15m/30m chart and quote prices to 2 decimals. Never round to whole numbers or psychological levels without chart evidence.
-b) SL anchor = ONE structural invalidation level. BUY: the lowest low of the sell-side sweep leg or the far (lower) edge of the entry OB/FVG, whichever truly invalidates the idea. SELL: mirrored. Add a small buffer of about 0.5-1.0x the recent 15m candle range and state it in dollars in sl_buffer. SL must lie beyond the sweep extreme, never inside the entry zone and never exactly on an equal-high/low pool.
-c) sl_reason must state: level type + timeframe + exact anchor price + buffer. If two invalidation levels are plausible, choose the one that fully invalidates the idea and say why.
-d) TP anchor = nearest unswept opposing liquidity or draw (PDH/PDL, EQH/EQL, swing, 1H/4H OB/FVG edge). Put tp_price slightly BEFORE that level so a touch fills. tp2_price = next major external liquidity beyond a clear barrier, or "" if none. tp_reason must state level type + timeframe + exact price + any opposing HTF zone between entry and TP.
-e) Never place TP beyond a major unmitigated opposing 4H/1H POI; if the only target is behind one, set TP at that POI edge.
-f) Report R:R to tp_price and to tp2_price. If R:R to tp_price is below 1.2, return NO SETUP.
-g) Prices in schema fields, markdown and y_ratios must be mutually consistent.
-h) Set tp2_y_ratio (same scale as the other ratios, 0.08-0.92) only when tp2_price is visible within the master chart price range; otherwise return 0.
+PRECISE XAUUSD SL/TP PROTOCOL:
+a) Read at least two numeric price-axis ticks on 15m/30m; quote prices to 2 decimals. Never invent prices or round to psychological levels without chart evidence.
+b) SL anchor = nearest valid structural invalidation that genuinely invalidates setup, not automatically farthest external swing. Use volatility-aware buffer and state it.
+c) TP1 = nearest unswept opposing liquidity before next major opposing 4H/1H POI; TP2 = next external liquidity only if clear room. Put target slightly before the pool.
+d) If a major opposing HTF POI blocks the path, TP must be before/at its near edge; never project through it.
+e) Report R:R for TP1 and TP2 separately. If TP1 R:R <1.2 or TP1 feasibility score <60, return NO_SETUP.
+f) Prices in schema fields, markdown and y_ratios must be mutually consistent.
+g) Provide tp2_y_ratio only when TP2 is visible within master chart range; otherwise 0.
+
+OUTPUT FORMAT:
+- Do NOT create a long standalone section titled "Risk Management" or repeat generic fixed-lot instructions. Replace it with a concise "Trade Quality & Execution Monitor" containing: setup status (WAIT / PENDING / CONFIRMED), exact missing condition, nearest valid structural invalidation level, SL width classification (NORMAL / WIDE REVIEW), and the next action. Keep fixed lot 0.01 and estimated gross risk as a small informational line only; do not use it to choose or move SL.
 
 OUTPUT:
 - Return has_setup=false and direction=NONE if there is no complete, defensible ICT/SMC setup, chart mismatch, unclear key prices, conflicting/invalid structure, R:R below 1.2, invalid structural SL, or unclear market structure. Fixed lot is 0.01 and estimated gross cash loss is informational only; never alter structural SL/TP to fit a cash-risk amount.
@@ -2680,6 +2720,9 @@ ${picCheckInstruction}`;
               tp_price: { type: "STRING" },
               tp2_price: { type: "STRING" },
               tp2_y_ratio: { type: "NUMBER" },
+              tp1_feasibility_score: { type: "NUMBER" },
+              tp2_feasibility_score: { type: "NUMBER" },
+              tp_feasibility_reason: { type: "STRING" },
               sl_reason: { type: "STRING" },
               tp_reason: { type: "STRING" },
               sl_buffer: { type: "STRING" },
@@ -2739,6 +2782,9 @@ ${picCheckInstruction}`;
               "entry_price",
               "sl_price",
               "tp_price",
+              "tp1_feasibility_score",
+              "tp2_feasibility_score",
+              "tp_feasibility_reason",
               "sl_reason",
               "tp_reason",
               "be_target",
