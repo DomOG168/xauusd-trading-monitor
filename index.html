@@ -1042,18 +1042,117 @@
         } catch (_) { showToast("មិនអាចបើក Notification បានទេ។"); }
       }
 
-      // The signal/entry is NOT kept across app restarts: the chart + report are not
-      // restored, so a restored monitor would show an orphan entry. Always start clean.
-      function saveActiveTradeMonitor() {
+      // ---- Session persistence (IndexedDB) -------------------------------------
+      // Keeps signal + chart images + report + active trade monitor across closing /
+      // clearing the app. Only an explicit Reset / delete-image wipes it.
+      const SESSION_DB = "xauusd_engine_db";
+      const SESSION_STORE = "session";
+      const SESSION_KEY = "current";
+      const SESSION_MAX_AGE = 7 * 86400000;
+
+      function sessionDb() {
+        return new Promise((resolve, reject) => {
+          if (!window.indexedDB) return reject(new Error("no indexedDB"));
+          const req = indexedDB.open(SESSION_DB, 1);
+          req.onupgradeneeded = () => req.result.createObjectStore(SESSION_STORE);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+      async function sessionIdb(mode, fn) {
+        const db = await sessionDb();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(SESSION_STORE, mode);
+          const req = fn(tx.objectStore(SESSION_STORE));
+          tx.oncomplete = () => { db.close(); resolve(req ? req.result : undefined); };
+          tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+        });
+      }
+      function clearSavedSession() {
         try { localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY); } catch (_) {}
+        return sessionIdb("readwrite", (st) => st.delete(SESSION_KEY)).catch(() => {});
       }
 
-      function restoreActiveTradeMonitor() {
+      // Called from every place that changes the trade/signal state.
+      function saveActiveTradeMonitor() {
+        if (!lastParsedResult) return;
+        try {
+          const snapshot = {
+            savedAt: Date.now(),
+            parsed: lastParsedResult,
+            state: activeTradeMonitorState,
+            finalPnl: activeTradeFinalPnl,
+            alertFlags: activeTradeAlertFlags,
+            mode: currentAnalysisMode,
+            note: document.getElementById("visionUserNote")?.value || "",
+            risk: {
+              lot: document.getElementById("riskLotSize")?.value,
+              maxUsd: document.getElementById("riskMaxUsd")?.value,
+              contract: document.getElementById("riskContractSize")?.value,
+            },
+            images: uploadedImages.map((i) => ({
+              dataUrl: i.dataUrl, mimeType: i.mimeType, apiBase64: i.apiBase64,
+              apiMimeType: i.apiMimeType, fileName: i.fileName,
+            })),
+          };
+          sessionIdb("readwrite", (st) => st.put(snapshot, SESSION_KEY))
+            .catch((err) => console.warn("Could not persist session:", err));
+        } catch (err) {
+          console.warn("Could not persist session:", err);
+        }
+      }
+
+      async function restoreActiveTradeMonitor() {
         try { localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY); } catch (_) {}
-        lastParsedResult = null;
-        activeTradeMonitorState = "NONE";
-        activeTradeFinalPnl = null;
-        activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
+        let saved = null;
+        try { saved = await sessionIdb("readonly", (st) => st.get(SESSION_KEY)); } catch (_) { return; }
+        if (!saved || !saved.parsed || !saved.savedAt || Date.now() - saved.savedAt > SESSION_MAX_AGE) {
+          if (saved) clearSavedSession();
+          return;
+        }
+        // Don't overwrite anything the user already started doing this session.
+        if (lastParsedResult || uploadedImages.length) return;
+
+        uploadedImages = (saved.images || []).filter((i) => i && i.dataUrl).map((i) => ({
+          dataUrl: i.dataUrl,
+          base64: String(i.dataUrl).split(",")[1],
+          mimeType: i.mimeType,
+          apiBase64: i.apiBase64,
+          apiMimeType: i.apiMimeType,
+          fileName: i.fileName,
+        }));
+        if (saved.mode && saved.mode !== currentAnalysisMode) setAnalysisMode(saved.mode);
+        const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null && v !== "") el.value = v; };
+        setVal("riskLotSize", saved.risk?.lot);
+        setVal("riskMaxUsd", saved.risk?.maxUsd);
+        setVal("riskContractSize", saved.risk?.contract);
+        setVal("visionUserNote", saved.note);
+
+        lastParsedResult = saved.parsed;
+        const hasSetup = !!saved.parsed.has_setup;
+        activeTradeMonitorState = hasSetup && ["WAITING", "ACTIVE", "STOPPED", "TARGET"].includes(saved.state)
+          ? saved.state : (hasSetup ? "WAITING" : "NONE");
+        activeTradeFinalPnl = Number.isFinite(Number(saved.finalPnl)) ? Number(saved.finalPnl) : null;
+        activeTradeAlertFlags = {
+          entry: !!saved.alertFlags?.entry, sl: !!saved.alertFlags?.sl,
+          tp: !!saved.alertFlags?.tp, be: !!saved.alertFlags?.be,
+        };
+
+        renderImagePreviews();
+        updateRiskSettingsUI();
+        try {
+          document.getElementById("visionEmptyState")?.classList.add("hidden");
+          renderPicCheckBanner(saved.parsed.pic_check);
+          renderSignalSummaryCard(saved.parsed);
+          if (uploadedImages[0]?.dataUrl) drawOverlayOnCanvas(uploadedImages[0].dataUrl, saved.parsed);
+          const outputEl = document.getElementById("visionOutput");
+          const html = marked.parse(buildConsistentMarkdown(saved.parsed));
+          if (window.DOMPurify) outputEl.innerHTML = DOMPurify.sanitize(html); else outputEl.textContent = html;
+          outputEl.classList.remove("hidden");
+        } catch (err) {
+          console.warn("Could not re-render restored session:", err);
+        }
+        updateActiveTradeMonitor();
       }
 
       function resetActiveTradeMonitorUI() {
@@ -1376,7 +1475,7 @@
         activeTradeMonitorState = "NONE";
         activeTradeFinalPnl = null;
         activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
-        try { localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY); } catch (_) {}
+        clearSavedSession();
         resetActiveTradeMonitorUI();
         const canvas = document.getElementById("signalCanvas");
         if (canvas) {
@@ -1566,7 +1665,7 @@
 
       document.getElementById("riskLotSize")?.addEventListener("input", () => {
         updateRiskSettingsUI();
-        if (lastParsedResult) renderSignalSummaryCard(lastParsedResult);
+        if (lastParsedResult) { renderSignalSummaryCard(lastParsedResult); saveActiveTradeMonitor(); }
       });
       document.getElementById("riskMaxUsd")?.addEventListener("input", () => {
         updateRiskSettingsUI();
@@ -2839,9 +2938,9 @@ ${picCheckInstruction}`;
 
       function startEngineApp() {
         loadSavedGeminiKey();
-        restoreActiveTradeMonitor();
         updateRiskSettingsUI();
         updateActiveTradeMonitor();
+        restoreActiveTradeMonitor();
         updateCambodiaKillzoneClock();
         fetchLiveGoldPrice(true);
         initTradingViewWidget(currentTVInterval);
