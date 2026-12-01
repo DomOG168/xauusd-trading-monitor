@@ -55,3 +55,10 @@ V3 update (2026-12-01)
 - index.html: 4 TF required, setup needs Sweep + Structure CONFIRMED, symbol/TF check, R:R >= 1.2 in prompt and code, BE alert at 1R, market-closed/stale feed handling, killzone badge uses New York time (DST-safe) and shows weekend closure, DOMPurify + pinned CDN versions, Gemini key sent in header (not URL).
 - lessons.html: DST note, Sweep vs Breakout, CHoCH vs MSS, BE, R:R, status keywords, extended checklist; Thai typo fixed.
 - index_oanda_active.html (duplicate of index.html) was removed.
+
+
+PATCH V3.4 — PERSISTENT SIGNAL / TRADE STATE
+- Reset Picture ឬលុបរូបភាព មិនលុប Signal/Active Trade ដែលបានបង្កើតរួចទៀតទេ។
+- Analysis result ត្រូវបានរក្សាទុកក្នុង IndexedDB ដើម្បីប្រើឡើងវិញពេល Upload រូបភាពដដែល។
+- ពេលបង្ហាញ Cache ដែលមាន Signal ដូចគ្នា Trade State (WAITING/ACTIVE/STOPPED/TARGET) និង Alert Flags មិនត្រូវ Reset។
+- ការធ្វើ Clear Browser Site Data / Clear Storage ដោយដៃ អាចលុប IndexedDB ទាំងអស់បាន។ កំណែនេះការពារការចុច Reset Picture និង Refresh ប៉ុណ្ណោះ មិនអាចរក្សាទុកក្រោយអ្នកលុប Browser Storage ទាំងស្រុងបានទេ។

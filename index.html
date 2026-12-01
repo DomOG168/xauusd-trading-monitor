@@ -823,7 +823,7 @@
 
     <script>
       const STORAGE_KEY = "ict_smc_gemini_api_key";
-      const RESULT_CACHE_PREFIX = "ict_smc_result_v13_fast_timeout_";
+      const RESULT_CACHE_PREFIX = "ict_smc_result_v14_persistent_signal_";
       const MAX_IMAGES = 4;
       const ACTIVE_TRADE_STORAGE_KEY = "xauusd_active_trade_v2";
       let liveGoldPrice = null;
@@ -1471,12 +1471,10 @@
       }
 
       function resetOverlayAndOutput() {
-        lastParsedResult = null;
-        activeTradeMonitorState = "NONE";
-        activeTradeFinalPnl = null;
-        activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
-        clearSavedSession();
-        resetActiveTradeMonitorUI();
+        // Clearing/replacing chart pictures must NOT erase an already generated
+        // signal or reset a trade that has entered. Keep the trade snapshot.
+        saveActiveTradeMonitor();
+        updateActiveTradeMonitor();
         const canvas = document.getElementById("signalCanvas");
         if (canvas) {
           const ctx = canvas.getContext("2d");
@@ -1500,7 +1498,8 @@
         chartFileInput.value = "";
         renderImagePreviews();
         resetOverlayAndOutput();
-        showToast("បានលុបរូបភាពរួចរាល់!");
+        saveActiveTradeMonitor();
+        showToast("បានលុបរូបភាពរួចរាល់! Signal/Trade ចាស់នៅតែរក្សាទុក។");
       }
 
       function resetPictureState() {
@@ -1509,7 +1508,8 @@
         chartFileInput.value = "";
         renderImagePreviews();
         resetOverlayAndOutput();
-        showToast("បាន Reset រូបភាព និងលទ្ធផល!");
+        saveActiveTradeMonitor();
+        showToast("បាន Reset រូបភាព ប៉ុន្តែ Signal/Active Trade នៅតែរក្សាទុក!");
       }
 
       function cancelActiveAnalysis(silent = false) {
@@ -1692,6 +1692,30 @@
           )
           .join("||");
         return `${RESULT_CACHE_PREFIX}${currentAnalysisMode}|${selectedKeyLevelTF}|${normalizedNote}|${imgSignatures}`;
+      }
+
+      function sameSignalIdentity(a, b) {
+        if (!a || !b || !a.has_setup || !b.has_setup) return false;
+        const norm = (v) => String(v ?? "").replace(/,/g, "").trim().toUpperCase();
+        return norm(a.direction) === norm(b.direction) &&
+          norm(a.entry_price) === norm(b.entry_price) &&
+          norm(a.sl_price) === norm(b.sl_price) &&
+          norm(a.tp_price) === norm(b.tp_price);
+      }
+
+      async function getPersistentAnalysisCache(cacheKey) {
+        try {
+          const saved = await sessionIdb("readonly", (st) => st.get(cacheKey));
+          return saved && saved.parsed ? saved.parsed : null;
+        } catch (_) { return null; }
+      }
+
+      function putPersistentAnalysisCache(cacheKey, parsed) {
+        try {
+          sessionIdb("readwrite", (st) => st.put({
+            savedAt: Date.now(), parsed
+          }, cacheKey)).catch((err) => console.warn("Could not save analysis cache:", err));
+        } catch (_) {}
       }
 
       function validateSetupBeforeDisplay(parsed) {
@@ -2489,11 +2513,15 @@
         return md;
       }
 
-      function displayParsedResult(parsed) {
+      function displayParsedResult(parsed, options = {}) {
+        const preserveTradeState = options.preserveTradeState === true &&
+          sameSignalIdentity(parsed, lastParsedResult);
         lastParsedResult = parsed;
-        activeTradeMonitorState = parsed && parsed.has_setup ? "WAITING" : "NONE";
-        activeTradeFinalPnl = null;
-        activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
+        if (!preserveTradeState) {
+          activeTradeMonitorState = parsed && parsed.has_setup ? "WAITING" : "NONE";
+          activeTradeFinalPnl = null;
+          activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
+        }
         saveActiveTradeMonitor();
         updateRiskSettingsUI();
         updateActiveTradeMonitor();
@@ -2617,17 +2645,22 @@
         const cacheKey = computeAnalysisCacheKey(userNote);
         if (!forceFresh) {
           try {
+            let cachedParsed = null;
             const cachedRaw = sessionStorage.getItem(cacheKey);
-            if (cachedRaw) {
-              const cachedParsed = validateSetupBeforeDisplay(
-                JSON.parse(cachedRaw),
-              );
+            if (cachedRaw) cachedParsed = JSON.parse(cachedRaw);
+            if (!cachedParsed) cachedParsed = await getPersistentAnalysisCache(cacheKey);
+            if (cachedParsed) {
+              cachedParsed = validateSetupBeforeDisplay(cachedParsed);
               emptyEl.classList.add("hidden");
-              displayParsedResult(cachedParsed);
-              showToast("បង្ហាញលទ្ធផលដើមដែលថេរសម្រាប់រូបភាពនេះ!");
+              displayParsedResult(cachedParsed, {
+                preserveTradeState: sameSignalIdentity(cachedParsed, lastParsedResult)
+              });
+              showToast("បានយក Signal ដើមពី Cache — មិនវិភាគបង្កើត Signal ថ្មីទេ!");
               return;
             }
-          } catch (_) {}
+          } catch (cacheErr) {
+            console.warn("Analysis cache read failed:", cacheErr);
+          }
         }
 
         emptyEl.classList.add("hidden");
@@ -2922,6 +2955,7 @@ ${picCheckInstruction}`;
           try {
             sessionStorage.setItem(cacheKey, JSON.stringify(parsed));
           } catch (_) {}
+          putPersistentAnalysisCache(cacheKey, parsed);
 
           displayParsedResult(parsed);
         } catch (err) {
