@@ -1042,48 +1042,33 @@
         } catch (_) { showToast("មិនអាចបើក Notification បានទេ។"); }
       }
 
+      // The signal/entry is NOT kept across app restarts: the chart + report are not
+      // restored, so a restored monitor would show an orphan entry. Always start clean.
       function saveActiveTradeMonitor() {
-        try {
-          if (!lastParsedResult || !lastParsedResult.has_setup) {
-            localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY);
-            return;
-          }
-          localStorage.setItem(ACTIVE_TRADE_STORAGE_KEY, JSON.stringify({
-            savedAt: Date.now(),
-            parsed: lastParsedResult,
-            state: activeTradeMonitorState,
-            finalPnl: activeTradeFinalPnl,
-            alertFlags: activeTradeAlertFlags,
-          }));
-        } catch (err) {
-          console.warn("Could not persist active trade monitor:", err);
-        }
+        try { localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY); } catch (_) {}
       }
 
       function restoreActiveTradeMonitor() {
-        try {
-          const raw = localStorage.getItem(ACTIVE_TRADE_STORAGE_KEY);
-          if (!raw) return;
-          const saved = JSON.parse(raw);
-          // Expire old pending/active monitors after 7 days to avoid stale signals.
-          if (!saved || !saved.parsed || !saved.parsed.has_setup ||
-              !saved.savedAt || Date.now() - saved.savedAt > 7 * 86400000) {
-            localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY);
-            return;
-          }
-          lastParsedResult = saved.parsed;
-          activeTradeMonitorState = ["WAITING", "ACTIVE", "STOPPED", "TARGET"].includes(saved.state)
-            ? saved.state : "WAITING";
-          activeTradeFinalPnl = Number.isFinite(Number(saved.finalPnl)) ? Number(saved.finalPnl) : null;
-          activeTradeAlertFlags = {
-            entry: !!saved.alertFlags?.entry,
-            sl: !!saved.alertFlags?.sl,
-            tp: !!saved.alertFlags?.tp,
-            be: !!saved.alertFlags?.be,
-          };
-        } catch (_) {
-          localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY);
+        try { localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY); } catch (_) {}
+        lastParsedResult = null;
+        activeTradeMonitorState = "NONE";
+        activeTradeFinalPnl = null;
+        activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
+      }
+
+      function resetActiveTradeMonitorUI() {
+        const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+        setText("monitorEntry", "--");
+        setText("monitorLot", "--");
+        setText("monitorPnl", "$0.00");
+        const pnlEl = document.getElementById("monitorPnl");
+        if (pnlEl) pnlEl.className = "text-sm font-extrabold text-gray-300";
+        const badge = document.getElementById("tradeStateBadge");
+        if (badge) {
+          badge.textContent = "NO SETUP";
+          badge.className = "px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-bold";
         }
+        setText("monitorMessage", "រង់ចាំ Signal ថ្មី និង OANDA price feed។");
       }
 
       function updateActiveTradeMonitor() {
@@ -1091,8 +1076,15 @@
         const price = liveGoldPrice;
         const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
         setText("monitorLivePrice", price ? price.toFixed(2) : "--");
-        if (!parsed || !parsed.has_setup || !price) {
-          if (activeTradeMonitorState === "NONE") setText("tradeStateBadge", parsed && !parsed.has_setup ? "NO SETUP" : "WAITING FEED");
+        if (!parsed || !parsed.has_setup) {
+          // No signal on screen -> monitor must be empty too.
+          activeTradeMonitorState = "NONE";
+          resetActiveTradeMonitorUI();
+          if (parsed && !parsed.has_setup) setText("tradeStateBadge", "NO SETUP");
+          return;
+        }
+        if (!price) {
+          if (activeTradeMonitorState === "NONE") setText("tradeStateBadge", "WAITING FEED");
           return;
         }
         const direction = String(parsed.direction || "").toUpperCase();
@@ -1385,6 +1377,7 @@
         activeTradeFinalPnl = null;
         activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
         try { localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY); } catch (_) {}
+        resetActiveTradeMonitorUI();
         const canvas = document.getElementById("signalCanvas");
         if (canvas) {
           const ctx = canvas.getContext("2d");
