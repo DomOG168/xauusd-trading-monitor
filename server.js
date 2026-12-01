@@ -94,29 +94,6 @@ async function getPrice() {
   return inflight;
 }
 
-// Candles for the Auto engine (mid prices), cached 15 s.
-const TFS = { H4: 150, H1: 250, M30: 200, M15: 300 };
-let cCache = { at: 0, data: null };
-let cInflight = null;
-async function loadCandles() {
-  const out = {};
-  await Promise.all(Object.entries(TFS).map(async ([g, count]) => {
-    const r = await fetch(`${HOST}/v3/instruments/XAU_USD/candles?price=M&granularity=${g}&count=${count}`, {
-      headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' },
-      signal: AbortSignal.timeout(10000)
-    });
-    const b = await r.json().catch(() => ({}));
-    if (!r.ok) { const e = new Error(b.errorMessage || `OANDA candles HTTP ${r.status}`); e.status = r.status; throw e; }
-    out[g] = (b.candles || []).map(c => ({ t: c.time, o: +c.mid.o, h: +c.mid.h, l: +c.mid.l, c: +c.mid.c, complete: !!c.complete }));
-  }));
-  return out;
-}
-async function getCandles() {
-  if (cCache.data && Date.now() - cCache.at < 15000) return cCache.data;
-  if (!cInflight) cInflight = loadCandles().then(d => { cCache = { at: Date.now(), data: d }; return d; }).finally(() => { cInflight = null; });
-  return cInflight;
-}
-
 const server = http.createServer(async (req, res) => {
   const origin = (req.headers.origin || '').replace(/\/$/, '');
   const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
@@ -154,14 +131,6 @@ const server = http.createServer(async (req, res) => {
       credentialsConfigured: Boolean(TOKEN && ACCOUNT_ID),
       environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo'
     });
-  }
-
-  if (pathname === '/api/oanda-candles' && req.method === 'GET') {
-    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
-    if (rateLimited(req)) return sendJson(res, 429, { error: 'Too many requests. Please slow down.' }, { 'Retry-After': '30' });
-    if (!TOKEN) return sendJson(res, 503, { error: 'OANDA_TOKEN is not configured.' });
-    try { return sendJson(res, 200, await getCandles()); }
-    catch (error) { return sendJson(res, error.status || 502, { error: error.message || 'OANDA candle feed unavailable.' }); }
   }
 
   if (pathname !== '/api/oanda-price' || req.method !== 'GET') {

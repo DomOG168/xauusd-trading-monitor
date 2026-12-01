@@ -55,6 +55,3 @@ V3 update (2026-12-01)
 - index.html: 4 TF required, setup needs Sweep + Structure CONFIRMED, symbol/TF check, R:R >= 1.2 in prompt and code, BE alert at 1R, market-closed/stale feed handling, killzone badge uses New York time (DST-safe) and shows weekend closure, DOMPurify + pinned CDN versions, Gemini key sent in header (not URL).
 - lessons.html: DST note, Sweep vs Breakout, CHoCH vs MSS, BE, R:R, status keywords, extended checklist; Thai typo fixed.
 - index_oanda_active.html (duplicate of index.html) was removed.
-
-V3.3 update
-- New "Auto" mode (button before 4-TF Signal): server.js endpoint /api/oanda-candles gives real H4/H1/M30/M15 candles; the browser engine looks for Sweep -> Displacement/MSS -> FVG/OB retest and raises an alert with Entry/SL/TP1/TP2. Runs when a 15m candle closes (30 s check). No orders are placed. Keep the tab open.
