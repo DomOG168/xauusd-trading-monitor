@@ -825,7 +825,7 @@
       const STORAGE_KEY = "ict_smc_gemini_api_key";
       const RESULT_CACHE_PREFIX = "ict_smc_result_v13_fast_timeout_";
       const MAX_IMAGES = 4;
-      const ACTIVE_TRADE_STORAGE_KEY = "xauusd_active_trade_v2";
+      const LEGACY_TRADE_KEY = "xauusd_active_trade_v2";
       let liveGoldPrice = null;
       let liveGoldBid = null;
       let liveGoldAsk = null;
@@ -834,6 +834,7 @@
       let activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
       let currentTVInterval = "15";
       let uploadedImages = [];
+      let lastParsedImages = []; // images that produced lastParsedResult (not later uploads)
       let currentAnalysisMode = "signal"; // 'signal' | 'keylevels'
       let selectedKeyLevelTF = "ALL (1H, 4H, 1D)";
       let lastParsedResult = null;
@@ -1069,12 +1070,20 @@
         });
       }
       function clearSavedSession() {
-        try { localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY); } catch (_) {}
+        clearTimeout(saveSessionTimer);
+        try { localStorage.removeItem(LEGACY_TRADE_KEY); } catch (_) {}
         return sessionIdb("readwrite", (st) => st.delete(SESSION_KEY)).catch(() => {});
       }
 
-      // Called from every place that changes the trade/signal state.
-      function saveActiveTradeMonitor() {
+      // Called from every place that changes the trade/signal state (debounced: the
+      // snapshot contains the chart images, so avoid rewriting it on every keystroke).
+      let saveSessionTimer = null;
+      function saveSession() {
+        if (!lastParsedResult) return;
+        clearTimeout(saveSessionTimer);
+        saveSessionTimer = setTimeout(saveSessionNow, 400);
+      }
+      function saveSessionNow() {
         if (!lastParsedResult) return;
         try {
           const snapshot = {
@@ -1090,7 +1099,7 @@
               maxUsd: document.getElementById("riskMaxUsd")?.value,
               contract: document.getElementById("riskContractSize")?.value,
             },
-            images: uploadedImages.map((i) => ({
+            images: (lastParsedImages.length ? lastParsedImages : uploadedImages).map((i) => ({
               dataUrl: i.dataUrl, mimeType: i.mimeType, apiBase64: i.apiBase64,
               apiMimeType: i.apiMimeType, fileName: i.fileName,
             })),
@@ -1102,8 +1111,16 @@
         }
       }
 
-      async function restoreActiveTradeMonitor() {
-        try { localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY); } catch (_) {}
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden" && lastParsedResult) {
+          clearTimeout(saveSessionTimer);
+          saveSessionNow();
+        }
+      });
+
+      async function restoreSession() {
+        try { localStorage.removeItem(LEGACY_TRADE_KEY); } catch (_) {}
+        try { navigator.storage?.persist?.(); } catch (_) {}
         let saved = null;
         try { saved = await sessionIdb("readonly", (st) => st.get(SESSION_KEY)); } catch (_) { return; }
         if (!saved || !saved.parsed || !saved.savedAt || Date.now() - saved.savedAt > SESSION_MAX_AGE) {
@@ -1121,6 +1138,7 @@
           apiMimeType: i.apiMimeType,
           fileName: i.fileName,
         }));
+        lastParsedImages = uploadedImages.slice();
         if (saved.mode && saved.mode !== currentAnalysisMode) setAnalysisMode(saved.mode);
         const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null && v !== "") el.value = v; };
         setVal("riskLotSize", saved.risk?.lot);
@@ -1153,6 +1171,10 @@
           console.warn("Could not re-render restored session:", err);
         }
         updateActiveTradeMonitor();
+        if (hasSetup && (activeTradeMonitorState === "WAITING" || activeTradeMonitorState === "ACTIVE")) {
+          const mins = Math.max(1, Math.round((Date.now() - saved.savedAt) / 60000));
+          showToast(`បាន restore signal ពី ${mins} នាទីមុន — សូមផ្ទៀងផ្ទាត់ Entry/SL/TP ជាមួយ Broker`);
+        }
       }
 
       function resetActiveTradeMonitorUI() {
@@ -1209,7 +1231,7 @@
         if (activeTradeMonitorState === "WAITING" && touchedEntry) {
           activeTradeMonitorState = "ACTIVE";
           notifyTradeEvent("XAUUSD ENTRY HIT", `${direction} Entry hit at ${entryTriggerPrice.toFixed(2)}. Trade monitor is ACTIVE.`, "entry");
-          saveActiveTradeMonitor();
+          saveSession();
         }
         if (activeTradeMonitorState === "WAITING") {
           setBadge("WAITING ENTRY", "bg-instamber/15 text-instamber");
@@ -1234,16 +1256,16 @@
           activeTradeFinalPnl = pnl;
           activeTradeMonitorState = "STOPPED"; setBadge("STOP LOSS HIT", "bg-instred text-white");
           notifyTradeEvent("XAUUSD STOP LOSS", `SL touched at ${closePrice.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`, "sl");
-          saveActiveTradeMonitor();
+          saveSession();
         } else if (hitTP) {
           activeTradeFinalPnl = pnl;
           activeTradeMonitorState = "TARGET"; setBadge("TAKE PROFIT HIT", "bg-instgreen text-void");
           notifyTradeEvent("XAUUSD TAKE PROFIT", `TP touched at ${closePrice.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`, "tp");
-          saveActiveTradeMonitor();
+          saveSession();
         } else if (activeTradeMonitorState === "ACTIVE") {
           if ((isBuy ? closePrice - entry : entry - closePrice) >= Math.abs(entry - sl)) {
             notifyTradeEvent("XAUUSD MOVE TO BE", `ដល់ 1R ហើយ៖ ពិចារណារំកិល SL មក Breakeven (${entry.toFixed(2)})។`, "be");
-            saveActiveTradeMonitor();
+            saveSession();
           }
           setBadge("ACTIVE TRADE", "bg-neoncyan/15 text-neoncyan");
           if (message) message.textContent = `Live floating P/L គណនាតាម ${isBuy ? "Bid" : "Ask"} × ${lot} lot × ${contract} oz/lot។ រួមបញ្ចូល Spread តាម Bid/Ask ប៉ុន្តែមិនរាប់ commission ឬ swap។`;
@@ -1472,6 +1494,7 @@
 
       function resetOverlayAndOutput() {
         lastParsedResult = null;
+        lastParsedImages = [];
         activeTradeMonitorState = "NONE";
         activeTradeFinalPnl = null;
         activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
@@ -1657,15 +1680,16 @@
         }
         updateRiskSettingsUI();
         renderSignalSummaryCard(lastParsedResult);
-        if (uploadedImages[0]?.dataUrl) {
-          drawOverlayOnCanvas(uploadedImages[0].dataUrl, lastParsedResult);
+        const markedSrc = (lastParsedImages[0] || uploadedImages[0])?.dataUrl;
+        if (markedSrc) {
+          drawOverlayOnCanvas(markedSrc, lastParsedResult);
         }
         showToast(`បានកែ Lot ទៅ ${safeLot} ដើម្បីរក្សា Risk ក្នុង budget!`);
       }
 
       document.getElementById("riskLotSize")?.addEventListener("input", () => {
         updateRiskSettingsUI();
-        if (lastParsedResult) { renderSignalSummaryCard(lastParsedResult); saveActiveTradeMonitor(); }
+        if (lastParsedResult) { renderSignalSummaryCard(lastParsedResult); saveSession(); }
       });
       document.getElementById("riskMaxUsd")?.addEventListener("input", () => {
         updateRiskSettingsUI();
@@ -2491,10 +2515,11 @@
 
       function displayParsedResult(parsed) {
         lastParsedResult = parsed;
+        lastParsedImages = uploadedImages.slice();
         activeTradeMonitorState = parsed && parsed.has_setup ? "WAITING" : "NONE";
         activeTradeFinalPnl = null;
         activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
-        saveActiveTradeMonitor();
+        saveSession();
         updateRiskSettingsUI();
         updateActiveTradeMonitor();
         const loadingEl = document.getElementById("visionLoading");
@@ -2940,7 +2965,7 @@ ${picCheckInstruction}`;
         loadSavedGeminiKey();
         updateRiskSettingsUI();
         updateActiveTradeMonitor();
-        restoreActiveTradeMonitor();
+        restoreSession();
         updateCambodiaKillzoneClock();
         fetchLiveGoldPrice(true);
         initTradingViewWidget(currentTVInterval);
