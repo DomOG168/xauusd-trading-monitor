@@ -459,7 +459,7 @@
               ចុចជ្រើសរើសរូបភាព Chart (រហូតដល់ 4 រូប) ឬ Paste (Ctrl+V)
             </p>
             <p id="dropZoneHint" class="text-xs text-gray-400 mt-1">
-              វិភាគទាំង 4 Timeframe + ចាប់ Pullback Limit ឬ NO SETUP
+              វិភាគ 4 TF + BUY/SELL LIMIT, MARKET ឬ NO SETUP
             </p>
           </label>
 
@@ -487,7 +487,7 @@
               class="flex-1 py-3 px-4 rounded-xl bg-neoncyan text-void font-extrabold text-sm hover:brightness-110 transition flex items-center justify-center gap-2 shadow-lg shadow-neoncyan/20"
             >
               <span>⚡</span>
-              <span id="btnAnalyzeLabel">វិភាគ 4-TF &amp; Check Pic</span>
+              <span id="btnAnalyzeLabel">វិភាគ 4-TF &amp; Confirm Signal</span>
             </button>
             <button
               type="button"
@@ -506,116 +506,25 @@
             </button>
           </div>
 
-          <div
-            class="p-3.5 rounded-xl bg-void/90 border border-white/10 space-y-2.5"
-          >
-            <div class="flex items-center justify-between text-[11px]">
-              <span class="font-bold text-gray-300"
-                >⚖️ Advanced Risk Management</span
-              >
-              <span
-                id="riskStatusBadge"
-                class="font-mono text-instgreen font-bold"
-                >LOT + SL CALC</span
-              >
+          <div class="p-3.5 rounded-xl bg-void/90 border border-neoncyan/25 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-bold text-gray-200 text-sm">🎯 Trade Quality &amp; Execution Monitor</span>
+              <span id="executionStatus" class="text-[10px] font-mono font-bold text-instamber">WAITING FOR ANALYSIS</span>
             </div>
-            <div class="grid grid-cols-3 gap-2">
-              <label class="text-[10px] text-gray-400"
-                >Lot Size
-                <input
-                  id="riskLotSize"
-                  type="number"
-                  min="0.001"
-                  max="100"
-                  step="0.001"
-                  value="0.01"
-                  class="mt-1 w-full bg-obsidian border border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-white"
-                />
-              </label>
-              <label class="text-[10px] text-gray-400"
-                >Risk Budget (USD)
-                <input
-                  id="riskMaxUsd"
-                  type="number"
-                  min="0.1"
-                  max="100000"
-                  step="0.5"
-                  value="10"
-                  class="mt-1 w-full bg-obsidian border border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-white"
-                />
-              </label>
-              <label class="text-[10px] text-gray-400"
-                >Contract (oz/lot)
-                <input
-                  id="riskContractSize"
-                  type="number"
-                  min="0.01"
-                  max="100000"
-                  step="1"
-                  value="100"
-                  placeholder="100"
-                  class="mt-1 w-full bg-obsidian border border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-white"
-                />
-              </label>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-center font-mono">
+              <div class="p-2 rounded-lg bg-obsidian border border-white/5"><div class="text-[10px] text-gray-500">FIXED LOT</div><div class="text-base font-extrabold text-neoncyan">0.01</div></div>
+              <div class="p-2 rounded-lg bg-obsidian border border-white/5"><div class="text-[10px] text-gray-500">DIRECTION</div><div id="executionDirection" class="text-sm font-bold text-white">—</div></div>
+              <div class="p-2 rounded-lg bg-obsidian border border-white/5"><div class="text-[10px] text-gray-500">R:R</div><div id="executionRR" class="text-sm font-bold text-neoncyan">—</div></div>
+              <div class="p-2 rounded-lg bg-obsidian border border-white/5"><div class="text-[10px] text-gray-500">ENTRY</div><div id="executionEntry" class="text-sm font-bold text-white">—</div></div>
+              <div class="p-2 rounded-lg bg-obsidian border border-white/5"><div class="text-[10px] text-gray-500">STRUCTURAL SL</div><div id="executionSL" class="text-sm font-bold text-instred">—</div></div>
+              <div class="p-2 rounded-lg bg-obsidian border border-white/5"><div class="text-[10px] text-gray-500">TP1</div><div id="executionTP" class="text-sm font-bold text-instgreen">—</div></div>
             </div>
-            <div
-              id="riskCalcBanner"
-              class="rounded-lg bg-obsidian border border-neoncyan/20 px-2.5 py-2 text-[11px] font-mono text-gray-200 flex flex-wrap items-center justify-between gap-2"
-            >
-              <span
-                >Max SL Move:
-                <strong id="maxAllowedSlPts" class="text-neoncyan"
-                  >$10.00</strong
-                ></span
-              >
-              <span
-                >Est. SL Risk:
-                <strong id="liveEstRiskUsd" class="text-instamber"
-                  >រង់ចាំ SL</strong
-                ></span
-              >
-              <span class="flex items-center gap-1.5">
-                <span
-                  >Safe Lot:
-                  <strong id="suggestedSafeLot" class="text-instgreen"
-                    >-</strong
-                  ></span
-                >
-                <button
-                  type="button"
-                  id="btnApplySafeLot"
-                  onclick="applySuggestedSafeLot()"
-                  class="hidden px-2 py-0.5 rounded bg-instgreen/20 hover:bg-instgreen text-instgreen hover:text-void border border-instgreen/40 text-[10px] font-bold transition"
-                >
-                  Apply Safe Lot
-                </button>
-              </span>
+            <div class="rounded-lg bg-obsidian border border-white/10 p-3 space-y-1.5 text-xs">
+              <div class="flex justify-between gap-3"><span class="text-gray-400">Estimated SL loss @ 0.01 lot</span><strong id="executionRisk" class="font-mono text-instamber">Waiting for valid setup</strong></div>
+              <div class="flex justify-between gap-3"><span class="text-gray-400">Entry-to-SL distance</span><strong id="executionDistance" class="font-mono text-white">—</strong></div>
+              <div class="flex justify-between gap-3"><span class="text-gray-400">Live spread</span><strong id="executionSpread" class="font-mono text-white">Waiting for OANDA</strong></div>
             </div>
-            <p class="text-[10px] text-gray-500 leading-relaxed">
-              SL កំណត់តាម Structure ជាមុន រួចគណនា Cash Risk = |Entry - SL| × Lot
-              × Contract Size។ បើហានិភ័យលើស Risk Budget គួរកាត់ Lot ឬរំលង setup
-              (មិនរាប់ Spread/Commission/Slippage)។
-            </p>
-            <div
-              class="grid grid-cols-3 gap-2 text-center font-mono text-[10px]"
-            >
-              <div class="p-2 rounded-lg bg-obsidian border border-white/5">
-                <div class="text-gray-500">Lot</div>
-                <div id="riskLotLabel" class="font-bold text-white mt-0.5">
-                  0.01
-                </div>
-              </div>
-              <div class="p-2 rounded-lg bg-obsidian border border-white/5">
-                <div class="text-gray-500">Risk Ref.</div>
-                <div id="riskCapLabel" class="font-bold text-instred mt-0.5">
-                  $10.00
-                </div>
-              </div>
-              <div class="p-2 rounded-lg bg-obsidian border border-white/5">
-                <div class="text-gray-500">Move BE</div>
-                <div class="font-bold text-neoncyan mt-0.5">1:1–1.5</div>
-              </div>
-            </div>
+            <p class="text-[10px] text-gray-500 leading-relaxed">Lot ត្រូវបានចាក់សោ 0.01 ជានិច្ច។ ផ្ទាំងនេះបង្ហាញគុណភាព Setup និងការប៉ាន់ស្មានហានិភ័យតាម Structural SL ប៉ុណ្ណោះ។ មិនកំណត់ SL/TP ដើម្បីសម្របតាមថវិកាទេ។ ការប៉ាន់ស្មានមិនរាប់ Commission, Swap និង Slippage។</p>
           </div>
         </div>
 
@@ -709,6 +618,25 @@
                 <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">LOT</div><div id="monitorLot" class="text-sm font-bold text-white">--</div></div>
               </div>
               <div id="monitorMessage" class="text-[11px] text-gray-400">រង់ចាំ Signal ថ្មី និង OANDA price feed។</div>
+            </div>
+
+            <div id="autoScannerPanel" class="rounded-xl p-3.5 bg-void/95 border border-neoncyan/25 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-extrabold text-white">AUTO MARKET SCANNER</div>
+                  <div class="text-[10px] text-gray-400">OANDA candles • M15 / M30 / H1 / H4 • SMC/ICT watch conditions</div>
+                </div>
+                <span id="scannerStatusBadge" class="px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-bold">STARTING</span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">M15</div><div id="scanM15" class="text-xs font-bold text-gray-300">--</div></div>
+                <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">M30</div><div id="scanM30" class="text-xs font-bold text-gray-300">--</div></div>
+                <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">H1</div><div id="scanH1" class="text-xs font-bold text-gray-300">--</div></div>
+                <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">H4</div><div id="scanH4" class="text-xs font-bold text-gray-300">--</div></div>
+              </div>
+              <div id="scannerGuidance" class="text-[11px] text-gray-300">កំពុងទាញយក Candles ពី OANDA...</div>
+              <div id="scannerLastUpdate" class="text-[10px] text-gray-500">Last scan: --</div>
+              <div class="text-[10px] text-gray-500">Scanner នេះរកតែសញ្ញាបច្ចេកទេសសម្រាប់ WATCH ប៉ុណ្ណោះ។ វាមិនមែនជា BUY/SELL signal ឬការបញ្ជាក់ Trade ទេ។ ពេលមាន WATCH សូមថត Chart 4 TF ផ្ញើឱ្យ AI ពិនិត្យមុនចូល Order។</div>
             </div>
 
             <div
@@ -823,7 +751,7 @@
 
     <script>
       const STORAGE_KEY = "ict_smc_gemini_api_key";
-      const RESULT_CACHE_PREFIX = "ict_smc_result_v14_persistent_signal_";
+      const RESULT_CACHE_PREFIX = "ict_smc_result_v15_strict_signal_types_";
       const MAX_IMAGES = 4;
       const ACTIVE_TRADE_STORAGE_KEY = "xauusd_active_trade_v2";
       let liveGoldPrice = null;
@@ -984,6 +912,7 @@
         if (tickerEl) tickerEl.textContent = liveGoldPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
         if (sourceEl) sourceEl.textContent = sourceLabel;
         if (dotEl) dotEl.className = isLiveFeed ? "w-2.5 h-2.5 rounded-full bg-instgreen animate-ping" : "w-2.5 h-2.5 rounded-full bg-instred";
+        updateRiskSettingsUI();
         updateActiveTradeMonitor();
         return true;
       }
@@ -1085,11 +1014,6 @@
             alertFlags: activeTradeAlertFlags,
             mode: currentAnalysisMode,
             note: document.getElementById("visionUserNote")?.value || "",
-            risk: {
-              lot: document.getElementById("riskLotSize")?.value,
-              maxUsd: document.getElementById("riskMaxUsd")?.value,
-              contract: document.getElementById("riskContractSize")?.value,
-            },
             images: uploadedImages.map((i) => ({
               dataUrl: i.dataUrl, mimeType: i.mimeType, apiBase64: i.apiBase64,
               apiMimeType: i.apiMimeType, fileName: i.fileName,
@@ -1123,9 +1047,6 @@
         }));
         if (saved.mode && saved.mode !== currentAnalysisMode) setAnalysisMode(saved.mode);
         const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null && v !== "") el.value = v; };
-        setVal("riskLotSize", saved.risk?.lot);
-        setVal("riskMaxUsd", saved.risk?.maxUsd);
-        setVal("riskContractSize", saved.risk?.contract);
         setVal("visionUserNote", saved.note);
 
         lastParsedResult = saved.parsed;
@@ -1170,6 +1091,17 @@
         setText("monitorMessage", "រង់ចាំ Signal ថ្មី និង OANDA price feed។");
       }
 
+      function confirmManualMarketEntry() {
+        const parsed = lastParsedResult;
+        if (!parsed || !parsed.has_setup || !String(parsed.setup_type || "").endsWith("_MARKET")) return;
+        if (activeTradeMonitorState === "ACTIVE") return;
+        activeTradeMonitorState = "ACTIVE";
+        notifyTradeEvent("XAUUSD MARKET ENTRY CONFIRMED", `${parsed.direction} MARKET entry manually confirmed by user at ${liveGoldPrice ? liveGoldPrice.toFixed(2) : parsed.entry_price}.`, "entry");
+        saveActiveTradeMonitor();
+        updateActiveTradeMonitor();
+        showToast("បានកត់ត្រាថាអ្នកបានចូល Market Trade ហើយ។");
+      }
+
       function updateActiveTradeMonitor() {
         const parsed = lastParsedResult;
         const price = liveGoldPrice;
@@ -1204,17 +1136,21 @@
         // Open positions are marked to the executable close side: Bid for BUY, Ask for SELL.
         const entryTriggerPrice = isBuy ? (liveGoldAsk ?? price) : (liveGoldBid ?? price);
         const closePrice = isBuy ? (liveGoldBid ?? price) : (liveGoldAsk ?? price);
+        const setupType = String(parsed.setup_type || (isBuy ? "BUY_LIMIT" : "SELL_LIMIT")).toUpperCase();
+        const isMarketSetup = setupType.endsWith("_MARKET");
         const touchedEntry = isBuy ? entryTriggerPrice <= entry : entryTriggerPrice >= entry;
         if (activeTradeMonitorState === "NONE") activeTradeMonitorState = "WAITING";
-        if (activeTradeMonitorState === "WAITING" && touchedEntry) {
+        if (activeTradeMonitorState === "WAITING" && !isMarketSetup && touchedEntry) {
           activeTradeMonitorState = "ACTIVE";
           notifyTradeEvent("XAUUSD ENTRY HIT", `${direction} Entry hit at ${entryTriggerPrice.toFixed(2)}. Trade monitor is ACTIVE.`, "entry");
           saveActiveTradeMonitor();
         }
         if (activeTradeMonitorState === "WAITING") {
-          setBadge("WAITING ENTRY", "bg-instamber/15 text-instamber");
+          setBadge(isMarketSetup ? "READY — CONFIRM MANUAL ENTRY" : "WAITING ENTRY", "bg-instamber/15 text-instamber");
           setText("monitorPnl", "--");
-          if (message) message.textContent = `${direction} limit setup កំពុងរង់ចាំតម្លៃប៉ះ Entry ${entry.toFixed(2)}។ Current: ${price.toFixed(2)}`;
+          if (message) message.textContent = isMarketSetup
+            ? `${direction} MARKET បានបញ្ជាក់តាមប្រព័ន្ធ។ សូមអនុវត្ត Order នៅ Broker ជាមុន រួចចុច “I ENTERED” លើ Signal Card ដើម្បីចាប់ផ្តើម P/L Monitor។`
+            : `${direction} LIMIT setup កំពុងរង់ចាំតម្លៃប៉ះ Entry ${entry.toFixed(2)}។ Current: ${price.toFixed(2)}`;
           return;
         }
         const pnl = (isBuy ? closePrice - entry : entry - closePrice) * lot * contract;
@@ -1530,153 +1466,55 @@
       }
 
       function getRiskSettings() {
-        const lotRaw = Number(document.getElementById("riskLotSize")?.value);
-        const maxUsdRaw = Number(document.getElementById("riskMaxUsd")?.value);
-        const contractRaw = Number(
-          document.getElementById("riskContractSize")?.value,
-        );
-        const lot = Number.isFinite(lotRaw) && lotRaw > 0 ? lotRaw : 0.01;
-        const maxUsd =
-          Number.isFinite(maxUsdRaw) && maxUsdRaw > 0 ? maxUsdRaw : 10;
-        const contractSize =
-          Number.isFinite(contractRaw) && contractRaw > 0 ? contractRaw : 100;
-        const maxAllowedSlMove = maxUsd / (lot * contractSize);
-        return {
-          lot,
-          maxUsd,
-          contractSize,
-          maxAllowedSlMove: Number.isFinite(maxAllowedSlMove)
-            ? maxAllowedSlMove
-            : 0,
-        };
+        // XAUUSD lot is intentionally fixed; users cannot change it in the UI.
+        return { lot: 0.01, maxUsd: null, contractSize: 100, maxAllowedSlMove: null };
       }
 
       function updateRiskSettingsUI() {
-        const risk = getRiskSettings();
-        const lotLabel = document.getElementById("riskLotLabel");
-        const capLabel = document.getElementById("riskCapLabel");
-        const maxSlEl = document.getElementById("maxAllowedSlPts");
-        const estRiskEl = document.getElementById("liveEstRiskUsd");
-        const safeLotEl = document.getElementById("suggestedSafeLot");
-        const badgeEl = document.getElementById("riskStatusBadge");
-
-        if (lotLabel) lotLabel.textContent = String(risk.lot);
-        if (capLabel) capLabel.textContent = `$${risk.maxUsd.toFixed(2)}`;
-        if (maxSlEl) {
-          maxSlEl.textContent = `$${risk.maxAllowedSlMove.toFixed(2)}`;
-        }
-
-        const contractInput = document.getElementById("riskContractSize");
-        if (contractInput) {
-          contractInput.setAttribute(
-            "aria-label",
-            "Broker contract size in ounces per 1.00 lot",
-          );
-        }
-
-        const entry = Number(
-          String(lastParsedResult?.entry_price ?? "").replace(/,/g, ""),
-        );
-        const sl = Number(
-          String(lastParsedResult?.sl_price ?? "").replace(/,/g, ""),
-        );
-        const hasActiveSl =
-          lastParsedResult?.has_setup &&
-          Number.isFinite(entry) &&
-          Number.isFinite(sl) &&
-          Math.abs(entry - sl) > 0;
-
-        const applySafeBtn = document.getElementById("btnApplySafeLot");
-        if (!hasActiveSl) {
-          if (estRiskEl) {
-            estRiskEl.textContent = "រង់ចាំ SL";
-            estRiskEl.className = "text-instamber";
-          }
-          if (safeLotEl) safeLotEl.textContent = "-";
-          if (applySafeBtn) applySafeBtn.classList.add("hidden");
-          if (badgeEl) {
-            badgeEl.textContent = "LOT + SL CALC";
-            badgeEl.className = "font-mono text-instgreen font-bold";
-          }
-          return;
-        }
-
-        const slDistance = Math.abs(entry - sl);
-        const estRiskUsd = slDistance * risk.lot * risk.contractSize;
-        const safeLot = Math.max(
-          0.001,
-          Math.floor((risk.maxUsd / (slDistance * risk.contractSize)) * 1000) /
-            1000,
-        );
-        const overCap = estRiskUsd > risk.maxUsd + 0.0001;
-
-        if (estRiskEl) {
-          estRiskEl.textContent = `$${estRiskUsd.toFixed(2)} (${slDistance.toFixed(2)}pt)`;
-          estRiskEl.className = overCap ? "text-instred" : "text-instgreen";
-        }
-        if (safeLotEl) {
-          safeLotEl.textContent = `${safeLot.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")} lot`;
-        }
-        if (applySafeBtn) {
-          if (overCap) applySafeBtn.classList.remove("hidden");
-          else applySafeBtn.classList.add("hidden");
-        }
-        if (badgeEl) {
-          badgeEl.textContent = overCap ? "OVER RISK REF" : "WITHIN RISK REF";
-          badgeEl.className = overCap
-            ? "font-mono text-instred font-bold"
-            : "font-mono text-instgreen font-bold";
-        }
-      }
-
-      function applySuggestedSafeLot() {
-        const entry = Number(
-          String(lastParsedResult?.entry_price ?? "").replace(/,/g, ""),
-        );
-        const sl = Number(
-          String(lastParsedResult?.sl_price ?? "").replace(/,/g, ""),
-        );
-        if (
-          !lastParsedResult?.has_setup ||
-          !Number.isFinite(entry) ||
-          !Number.isFinite(sl) ||
-          Math.abs(entry - sl) <= 0
-        ) {
-          return;
-        }
-        const risk = getRiskSettings();
-        const slDistance = Math.abs(entry - sl);
-        const safeLot = Math.max(
-          0.001,
-          Math.floor((risk.maxUsd / (slDistance * risk.contractSize)) * 1000) /
-            1000,
-        );
-        const lotInput = document.getElementById("riskLotSize");
-        if (lotInput) {
-          lotInput.value = String(safeLot);
-        }
-        updateRiskSettingsUI();
-        renderSignalSummaryCard(lastParsedResult);
-        if (uploadedImages[0]?.dataUrl) {
-          drawOverlayOnCanvas(uploadedImages[0].dataUrl, lastParsedResult);
-        }
-        showToast(`បានកែ Lot ទៅ ${safeLot} ដើម្បីរក្សា Risk ក្នុង budget!`);
-      }
-
-      document.getElementById("riskLotSize")?.addEventListener("input", () => {
-        updateRiskSettingsUI();
-        if (lastParsedResult) { renderSignalSummaryCard(lastParsedResult); saveActiveTradeMonitor(); }
-      });
-      document.getElementById("riskMaxUsd")?.addEventListener("input", () => {
-        updateRiskSettingsUI();
-        if (lastParsedResult) renderSignalSummaryCard(lastParsedResult);
-      });
-      document
-        .getElementById("riskContractSize")
-        ?.addEventListener("input", () => {
-          updateRiskSettingsUI();
-          if (lastParsedResult) renderSignalSummaryCard(lastParsedResult);
+        const fields = {
+          executionStatus: "WAITING FOR ANALYSIS", executionDirection: "—",
+          executionRR: "—", executionEntry: "—", executionSL: "—", executionTP: "—",
+          executionRisk: "Waiting for valid setup", executionDistance: "—"
+        };
+        Object.entries(fields).forEach(([id, value]) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = value;
         });
+        const spreadEl = document.getElementById("executionSpread");
+        if (spreadEl) {
+          spreadEl.textContent = Number.isFinite(liveGoldBid) && Number.isFinite(liveGoldAsk)
+            ? `$${(liveGoldAsk - liveGoldBid).toFixed(2)}` : "Waiting for OANDA";
+        }
+        const parsed = lastParsedResult;
+        if (!parsed || !parsed.has_setup || currentAnalysisMode === "keylevels") return;
+        const entry = Number(String(parsed.entry_price ?? "").replace(/,/g, ""));
+        const sl = Number(String(parsed.sl_price ?? "").replace(/,/g, ""));
+        const tp = Number(String(parsed.tp_price ?? "").replace(/,/g, ""));
+        const valid = [entry, sl, tp].every(Number.isFinite) && entry > 0 && sl > 0 && tp > 0 && entry !== sl;
+        if (!valid) {
+          const status = document.getElementById("executionStatus");
+          if (status) status.textContent = "CHECK LEVELS";
+          return;
+        }
+        const distance = Math.abs(entry - sl);
+        const reward = Math.abs(tp - entry);
+        const rr = reward / distance;
+        const cashRisk = distance * 0.01 * 100;
+        const isBuy = String(parsed.direction || "").toUpperCase().includes("BUY");
+        const set = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+        set("executionStatus", `${parsed.setup_type || "LIMIT SETUP"} • ${rr >= 1.2 ? "VALIDATION PASSED" : "CHECK R:R"}`);
+        set("executionDirection", parsed.direction || "—");
+        set("executionRR", `1:${rr.toFixed(2)}`);
+        set("executionEntry", entry.toFixed(2));
+        set("executionSL", sl.toFixed(2));
+        set("executionTP", tp.toFixed(2));
+        set("executionRisk", `≈ $${cashRisk.toFixed(2)} (gross)`);
+        set("executionDistance", `$${distance.toFixed(2)}`);
+        const status = document.getElementById("executionStatus");
+        if (status) status.className = `text-[10px] font-mono font-bold ${rr >= 1.2 ? "text-instgreen" : "text-instamber"}`;
+        const spread = document.getElementById("executionSpread");
+        if (spread && Number.isFinite(liveGoldBid) && Number.isFinite(liveGoldAsk)) spread.textContent = `$${(liveGoldAsk-liveGoldBid).toFixed(2)}`;
+      }
 
       function computeAnalysisCacheKey(userNote) {
         const normalizedNote = (userNote || "")
@@ -1779,16 +1617,26 @@
           return fail(`Pic Check រកមិនឃើញ Timeframe៖ ${missingTf.join(", ")} ។ សូម Upload ទាំង 4 TF (4H/1H/30m/15m) ហើយវិភាគម្ដងទៀត។`);
         }
         const detSym = String(parsed.pic_check?.detected_symbol || "");
-        if (detSym && !/XAU|GOLD/i.test(detSym)) {
-          return fail(`Chart មិនមែន XAUUSD (${detSym}) ដូច្នេះមិនអាចបង្ហាញ Signal បានទេ (NO SETUP)។`);
+        if (!detSym || !/XAU|GOLD/i.test(detSym)) {
+          return fail(`មិនអាចបញ្ជាក់ Symbol ជា XAUUSD/Gold បានច្បាស់ (${detSym || "មិនបានរកឃើញ"}) ដូច្នេះ NO SETUP។`);
         }
         const okStatus = (v) => {
           const u = String(v || "").toUpperCase();
           if (/NOT[_ ]?(CONFIRMED|VISIBLE|APPLICABLE)/.test(u)) return false;
           return /\bCONFIRMED\b/.test(u);
         };
-        if (!okStatus(parsed.ict_validation?.liquidity_sweep) || !okStatus(parsed.ict_validation?.structure)) {
-          return fail("Liquidity Sweep ឬ Structure (BOS/MSS) មិនទាន់ត្រូវបាន CONFIRMED លើ Chart ទេ (NO SETUP)។");
+        const validation = parsed.ict_validation || {};
+        const coreChecks = [
+          ["liquidity_sweep", "Liquidity Sweep"],
+          ["displacement", "Displacement"],
+          ["mss_confirmation", "MSS / CHoCH Candle Close"],
+          ["structure", "Market Structure"],
+          ["fvg_order_block", "FVG / Order Block POI"],
+          ["htf_bias_confirmation", "4H / 1H HTF Bias"],
+        ];
+        const missingCore = coreChecks.filter(([key]) => !okStatus(validation[key])).map(([, label]) => label);
+        if (missingCore.length) {
+          return fail(`មិនទាន់មាន Confirmation គ្រប់គ្រាន់៖ ${missingCore.join(", ")}។ សូមរង់ចាំ មិនត្រូវបង្ខំ Signal ទេ (NO SETUP)។`);
         }
         const entry = Number(
           String(parsed.entry_price ?? "").replace(/,/g, ""),
@@ -1806,7 +1654,12 @@
           );
         }
 
-        const isBuy = String(parsed.direction).toUpperCase().includes("BUY");
+        const normalizedDirection = String(parsed.direction || "").trim().toUpperCase();
+        if (!["BUY", "SELL"].includes(normalizedDirection)) {
+          return fail("Direction ត្រូវតែជា BUY ឬ SELL ច្បាស់លាស់។ NO SETUP។");
+        }
+        parsed.direction = normalizedDirection;
+        const isBuy = normalizedDirection === "BUY";
         const validOrder = isBuy
           ? sl < entry && tp > entry
           : sl > entry && tp < entry;
@@ -1830,21 +1683,37 @@
           );
         }
 
-        if (liveGoldPrice && isBuy && entry >= liveGoldPrice) {
-          return fail(
-            "BUY LIMIT ត្រូវនៅក្រោមតម្លៃបច្ចុប្បន្ន ដើម្បីរង់ចាំ pullback ពិតប្រាកដ (NO SETUP)។",
-          );
+        const inferredType = isBuy ? "BUY_LIMIT" : "SELL_LIMIT";
+        const setupType = String(parsed.setup_type || inferredType).toUpperCase();
+        const allowedTypes = ["BUY_LIMIT", "SELL_LIMIT", "BUY_MARKET", "SELL_MARKET"];
+        if (!allowedTypes.includes(setupType) || !setupType.startsWith(isBuy ? "BUY_" : "SELL_")) {
+          return fail("ប្រភេទ Signal និង Direction មិនត្រូវគ្នា។ NO SETUP។");
         }
-        if (liveGoldPrice && !isBuy && entry <= liveGoldPrice) {
-          return fail(
-            "SELL LIMIT ត្រូវនៅលើសតម្លៃបច្ចុប្បន្ន ដើម្បីរង់ចាំ pullback ពិតប្រាកដ (NO SETUP)។",
-          );
+        parsed.setup_type = setupType;
+        if (setupType.endsWith("_LIMIT")) {
+          // A limit setup is allowed to be pending before price retests the POI.
+          // The POI itself must be confirmed; the retest is the future fill condition.
+          if (liveGoldPrice && isBuy && entry >= liveGoldPrice) {
+            return fail("BUY LIMIT ត្រូវនៅក្រោមតម្លៃ Live ដើម្បីរង់ចាំ Pullback។ ប្រសិនបើ Entry នៅតម្លៃបច្ចុប្បន្ន សូមរង់ចាំ Market Trigger ឬកំណត់ Limit ថ្មី។ NO SETUP។");
+          }
+          if (liveGoldPrice && !isBuy && entry <= liveGoldPrice) {
+            return fail("SELL LIMIT ត្រូវនៅលើតម្លៃ Live ដើម្បីរង់ចាំ Pullback។ ប្រសិនបើ Entry នៅតម្លៃបច្ចុប្បន្ន សូមរង់ចាំ Market Trigger ឬកំណត់ Limit ថ្មី។ NO SETUP។");
+          }
+        } else {
+          if (!okStatus(validation.poi_retest) || !okStatus(validation.entry_trigger)) {
+            return fail("Market Entry ត្រូវមាន POI Retest និង Entry Trigger ដែលបាន CONFIRMED នៅ 15M/30M។ មិនត្រូវ Chase Price ទេ (NO SETUP)។");
+          }
+          const executable = isBuy ? (Number.isFinite(liveGoldAsk) ? liveGoldAsk : liveGoldPrice) : (Number.isFinite(liveGoldBid) ? liveGoldBid : liveGoldPrice);
+          if (!Number.isFinite(executable) || executable <= 0) {
+            return fail("មិនមាន OANDA Live Bid/Ask សម្រាប់ផ្ទៀងផ្ទាត់ Market Entry។ សូមរង់ចាំ Live Feed (NO SETUP)។");
+          }
+          const marketGap = Math.abs(entry - executable);
+          if (marketGap > 0.50) {
+            return fail(`Market Entry ខុសពីតម្លៃអនុវត្តបច្ចុប្បន្ន $${marketGap.toFixed(2)}។ មិនត្រូវ Chase Price; រង់ចាំ Trigger ថ្មី (NO SETUP)។`);
+          }
         }
 
         const warn = [];
-        if (riskDistance < entry * 0.0003) {
-          return fail(`SL ជិត Entry ពេក (${riskDistance.toFixed(2)} ពិន្ទុ) ងាយរងការ Stop Hunt (NO SETUP)។`);
-        }
         if (riskDistance > entry * 0.015) {
           warn.push(`SL ឆ្ងាយ (${riskDistance.toFixed(2)} ពិន្ទុ ≈ ${((riskDistance / entry) * 100).toFixed(2)}% នៃតម្លៃ) ពិនិត្យថាជា Invalidation ពិតឬទេ។`);
         }
@@ -1876,22 +1745,12 @@
           (warn.length ? `\n**⚠️ ការត្រួតពិនិត្យ SL/TP**\n${warn.map((w) => "* " + w).join("\n")}\n` : "");
         const risk = getRiskSettings();
         const estimatedGrossRisk = riskDistance * risk.lot * risk.contractSize;
-        // Risk Budget is advisory only. Never reject a structurally valid setup
-        // or move its ICT/SMC stop-loss to fit a cash-risk preference.
+        // Fixed lot 0.01: report estimated gross cash loss only; never alter structural SL/TP.
         parsed.risk_distance_price = Number(riskDistance.toFixed(2));
         parsed.reward_distance_price = Number(rewardDistance.toFixed(2));
         parsed.risk_reward_ratio = Number(rr.toFixed(2));
-        parsed.risk_reference_usd = risk.maxUsd;
+        parsed.fixed_lot = 0.01;
         parsed.estimated_gross_risk_usd = Number(estimatedGrossRisk.toFixed(2));
-        parsed.risk_reference_exceeded = estimatedGrossRisk > risk.maxUsd;
-        parsed.suggested_safe_lot = Number(
-          Math.max(
-            0.001,
-            Math.floor(
-              (risk.maxUsd / (riskDistance * risk.contractSize)) * 1000,
-            ) / 1000,
-          ).toFixed(3),
-        );
         return parsed;
       }
 
@@ -2065,7 +1924,7 @@
                 }
                 <span class="text-xs text-red-200 font-bold">លក្ខខណ្ឌ ICT/SMC មិនទាន់គ្រប់ — រង់ចាំ Setup ច្បាស់សិន</span>
               </div>
-              <span class="font-mono text-[11px] text-gray-300">Lot ${risk.lot} • Budget $${risk.maxUsd.toFixed(2)} • Max SL $${risk.maxAllowedSlMove.toFixed(2)}</span>
+              <span class="font-mono text-[11px] text-gray-300">Fixed Lot ${risk.lot} • Structure-based SL/TP</span>
             </div>
             ${
               parsed?.no_setup_reason_km
@@ -2094,16 +1953,6 @@
             ? tpDist / slDist
             : Number(parsed.risk_reward_ratio || 0);
         const estCashRisk = slDist * risk.lot * risk.contractSize;
-        const overRiskRef = estCashRisk > risk.maxUsd + 0.0001;
-        const safeLot =
-          slDist > 0
-            ? Math.max(
-                0.001,
-                Math.floor(
-                  (risk.maxUsd / (slDist * risk.contractSize)) * 1000,
-                ) / 1000,
-              )
-            : risk.lot;
 
         const isBuy = String(parsed.direction).toUpperCase().includes("BUY");
         const dirBadgeClass = isBuy
@@ -2128,15 +1977,9 @@
                   : ""
               }
             </div>
-            <span class="text-[11px] font-mono ${overRiskRef ? "text-instred font-bold" : "text-instgreen"}">${risk.lot} Lot • Est. Risk $${estCashRisk.toFixed(2)} (${slDist.toFixed(2)}pt) • R:R 1:${rrVal.toFixed(2)} • BE @ ${parsed.be_target || "1R+"}</span>
+            <span class="text-[11px] font-mono text-neoncyan">${risk.lot} Lot • Est. Risk $${estCashRisk.toFixed(2)} (${slDist.toFixed(2)}pt) • R:R 1:${rrVal.toFixed(2)} • BE @ ${parsed.be_target || "1R+"}</span>
           </div>
-          ${
-            overRiskRef
-              ? `<div class="rounded-lg bg-instred/15 border border-instred/40 px-3 py-2 text-[11px] text-red-200 font-semibold">
-                  ⚠️ SL នេះមានហានិភ័យប៉ាន់ស្មាន <strong>$${estCashRisk.toFixed(2)}</strong> លើស Risk Budget <strong>$${risk.maxUsd.toFixed(2)}</strong> (Max SL លើ ${risk.lot} lot គឺ <strong>$${risk.maxAllowedSlMove.toFixed(2)}</strong>)។ ប្រសិនបើចង់រក្សា Risk ក្នុង budget សូមប្រើ Lot ~<strong>${safeLot}</strong> ឬរំលង setup នេះ។
-                </div>`
-              : ""
-          }
+          ${String(parsed.setup_type || "").endsWith("_MARKET") ? `<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-instgreen/30 bg-instgreen/10 p-2"><span class="text-xs font-bold text-instgreen">MARKET ENTRY — CONFIRMED TRIGGER</span><button type="button" onclick="confirmManualMarketEntry()" class="rounded-lg bg-instgreen px-3 py-2 text-xs font-extrabold text-void">I ENTERED</button></div>` : `<div class="rounded-lg border border-instamber/25 bg-instamber/10 p-2 text-xs font-bold text-instamber">PENDING LIMIT — រង់ចាំតម្លៃប៉ះ Entry Zone</div>`}
           <div class="grid grid-cols-3 gap-2 font-mono text-center">
             <div class="p-2 rounded-lg bg-obsidian border border-neoncyan/25">
               <div class="text-[10px] text-gray-400">ENTRY PRICE</div>
@@ -2153,7 +1996,7 @@
           </div>
           ${
             parsed.selection_reason_km
-              ? `<p class="text-[11px] text-gray-300 leading-relaxed"><strong class="text-neoncyan">មូលហេតុរើស Pullback Limit Setup នេះ៖</strong> ${parsed.selection_reason_km}</p>`
+              ? `<p class="text-[11px] text-gray-300 leading-relaxed"><strong class="text-neoncyan">មូលហេតុជ្រើសរើស Setup នេះ៖</strong> ${parsed.selection_reason_km}</p>`
               : ""
           }
           ${
@@ -2161,6 +2004,11 @@
               ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[10px] text-gray-300">
             ${[
               ["Liquidity Sweep", "liquidity_sweep"],
+              ["Displacement", "displacement"],
+              ["MSS Confirmation", "mss_confirmation"],
+              ["HTF Bias Confirmation", "htf_bias_confirmation"],
+              ["POI Retest", "poi_retest"],
+              ["Entry Trigger", "entry_trigger"],
               ["Premium / Discount", "premium_discount"],
               ["BOS / CHoCH / MSS", "structure"],
               ["FVG + Order Block", "fvg_order_block"],
@@ -2480,33 +2328,12 @@
       function buildConsistentMarkdown(parsed) {
         let md = parsed.khmer_summary_markdown || "គ្មានសេចក្តីសង្ខេប";
         if (currentAnalysisMode !== "keylevels" && parsed.has_setup) {
-          const risk = getRiskSettings();
-          const entry = Number(
-            String(parsed.entry_price ?? "").replace(/,/g, ""),
-          );
+          const entry = Number(String(parsed.entry_price ?? "").replace(/,/g, ""));
           const sl = Number(String(parsed.sl_price ?? "").replace(/,/g, ""));
-          if (
-            Number.isFinite(entry) &&
-            Number.isFinite(sl) &&
-            Math.abs(entry - sl) > 0
-          ) {
-            const slDist = Math.abs(entry - sl);
-            const estRisk = slDist * risk.lot * risk.contractSize;
-            const safeLot = Math.max(
-              0.001,
-              Math.floor((risk.maxUsd / (slDist * risk.contractSize)) * 1000) /
-                1000,
-            );
-            if (estRisk > risk.maxUsd + 0.0001) {
-              md = md.replace(
-                /សមស្រប|ត្រឹមត្រូវតាមថវិកា|ស្ថិតក្នុងកម្រិតហានិភ័យដែលកំណត់/g,
-                "លើស Risk Budget ដែលបានកំណត់",
-              );
-              const warningBlock = `\n\n### ការព្រមានហានិភ័យ (Risk Budget Warning)\n* SL មានគម្លាត **${slDist.toFixed(2)}** ពិន្ទុ ស្មើហានិភ័យប៉ាន់ស្មាន **$${estRisk.toFixed(2)}** លើ **${risk.lot} lot** (Contract **${risk.contractSize}**) ដែលលើស Risk Budget **$${risk.maxUsd.toFixed(2)}**។\n* ដើម្បីរក្សាហានិភ័យមិនឱ្យលើស **$${risk.maxUsd.toFixed(2)}** លើ SL គម្លាត **${slDist.toFixed(2)}** ពិន្ទុ សូមពិចារណា Lot ប្រមាណ **${safeLot}** ឬរំលង Setup នេះ។`;
-              if (!md.includes("លើស Risk Budget")) {
-                md += warningBlock;
-              }
-            }
+          if (Number.isFinite(entry) && Number.isFinite(sl) && Math.abs(entry - sl) > 0) {
+            const distance = Math.abs(entry - sl);
+            const estimatedRisk = distance * 0.01 * 100;
+            md += `\n\n### ការគណនាហានិភ័យ (Fixed Lot)\n* Lot ថេរ: **0.01**\n* ចម្ងាយ Entry ទៅ SL: **${distance.toFixed(2)}**\n* ការខាតបង់ប៉ាន់ស្មាន: **$${estimatedRisk.toFixed(2)}** មិនរាប់ Spread/Commission/Swap/Slippage។\n* SL ត្រូវបានកំណត់តាម Structural Invalidation មិនមែនតាមចំនួនប្រាក់ដែលចង់ប្រថុយទេ។`;
           }
         }
         if (parsed && parsed.sltp_markdown && currentAnalysisMode !== "keylevels") md += parsed.sltp_markdown;
@@ -2650,7 +2477,8 @@
             if (cachedRaw) cachedParsed = JSON.parse(cachedRaw);
             if (!cachedParsed) cachedParsed = await getPersistentAnalysisCache(cacheKey);
             if (cachedParsed) {
-              cachedParsed = validateSetupBeforeDisplay(cachedParsed);
+              // Cached analysis was validated when first generated. Do not re-run
+              // live-price-dependent validation: that could mutate the original signal.
               emptyEl.classList.add("hidden");
               displayParsedResult(cachedParsed, {
                 preserveTradeState: sameSignalIdentity(cachedParsed, lastParsedResult)
@@ -2726,12 +2554,14 @@ Return concise Khmer markdown. Explicitly distinguish levels plotted on the mast
                     type: "ARRAY",
                     items: { type: "STRING" },
                   },
+                  detected_symbol: { type: "STRING" },
                   message_km: { type: "STRING" },
                 },
                 required: [
                   "is_valid_chart",
                   "has_mismatch",
                   "detected_timeframes",
+                  "detected_symbol",
                   "message_km",
                 ],
               },
@@ -2777,18 +2607,18 @@ H) KILLZONE + SESSION: Assess Asian range, London, and New York session context.
 I) MULTI-TIMEFRAME CONFLUENCE: Use 4H for external bias/dealing range, 1H for structure and POIs, 30m for setup development, and 15m for trigger. State alignment/conflict per timeframe. A lower-TF signal must not override a clearly opposing HTF context without an explicit countertrend warning.
 
 STRICT SETUP SEQUENCE:
-Require a coherent narrative where applicable: HTF bias + Premium/Discount -> liquidity sweep (BSL for shorts / SSL for longs) -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Inducement and AMD are supporting context, not mandatory labels. Give ONE best pullback/limit setup only when evidence is sufficient; otherwise return NO SETUP. Never chase price. Distinguish confirmed evidence from anticipated/conditional evidence.
+Require a coherent narrative where applicable: HTF bias + Premium/Discount -> liquidity sweep (BSL for shorts / SSL for longs) -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Inducement and AMD are supporting context, not mandatory labels. Select exactly one of five outcomes: BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
 TOP-DOWN & REACTION GUARD: If price on 15m/30m/1H is pushing into a major 4H/1H supply/resistance zone, prior swing high/low liquidity pool, or extended impulse leg without a clear pullback to a valid structure POI, flag "NEAR HTF REACTION / DO NOT CHASE" clearly and avoid forcing a weak setup.
 IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a concept exists on the current chart. For every concept explicitly state CONFIRMED / NOT_CONFIRMED / NOT_VISIBLE / NOT_APPLICABLE and cite the timeframe plus the visible swing/zone evidence.
 STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
-RISK CONSISTENCY RULE: In the Khmer markdown summary (especially the Risk Management section), always stay 100% consistent with the calculated SL distance, estimated cash risk (|Entry - SL| * lot * contractSize), and the user's risk budget. Never say a risk is "appropriate" or "acceptable" in the text if estimated cash risk exceeds the user's risk budget.
+FIXED LOT RULE: The trading lot is permanently fixed at 0.01. Do not ask for, infer, or change the lot size. Do not use a user risk budget or a maximum cash-risk threshold to reject a valid setup. Report estimated gross cash loss from structural SL using |Entry - SL| * 0.01 * 100, clearly excluding spread, commission, swap and slippage.
 
 STRUCTURE-LED STOP LOSS & TAKE PROFIT (HIGHEST PRIORITY):
 Do NOT use a fixed dollar distance, fixed point count, user's $10 risk reference, lot size, or a forced R:R target to choose SL/TP. Determine levels from the chart's ICT + SMC structure:
 1) STOP LOSS: For BUY, place SL below the actual sell-side liquidity sweep low / protected swing low / bullish OB invalidation boundary, with a small volatility-appropriate buffer. For SELL, place SL above the buy-side liquidity sweep high / protected swing high / bearish OB invalidation boundary, with a small volatility-appropriate buffer. Prefer the true structural invalidation level; do not put SL inside the FVG/OB or directly on an obvious liquidity pool. If no defensible invalidation point is visible, return NO SETUP rather than inventing a price.
 2) TAKE PROFIT: Target the next opposing liquidity pool and meaningful draw on liquidity. For BUY, consider internal BSL/EQH first, then external BSL, PDH/PWH or a clear HTF resistance/OB; for SELL, consider SSL/EQL first, then external SSL, PDL/PWL or a clear HTF support/OB. Use the nearest realistic target as tp_price (TP1) and a farther external-liquidity target as tp2_price (empty string if none). Do not place TP at an arbitrary fixed distance or beyond a major opposing barrier without evidence.
 3) ENTRY/SL/TP must align with dealing range, Premium/Discount, OTE, FVG/OB, sweep and HTF draw on liquidity. Explain the exact structural reason and timeframe for each price.
-4) Calculate and report price-distance risk, estimated cash risk = |Entry - SL| * lot * contractSize, and the resulting R:R. USER INPUTS (informational only): lot ${riskSettings.lot}; risk budget USD ${riskSettings.maxUsd}; contract size ${riskSettings.contractSize} oz per 1.00 lot. Never use these values to move structural SL/TP or suppress an otherwise valid ICT/SMC setup. If cash risk exceeds the user's budget, warn clearly in BOTH the summary card and the Khmer markdown text, state the suggested lot size (${riskSettings.maxUsd} / (|Entry - SL| * ${riskSettings.contractSize})) or advise skipping the trade, and NEVER call the trade risk appropriate/within budget when it exceeds USD ${riskSettings.maxUsd}; do NOT distort SL to fit the budget.
+4) Calculate and report price-distance risk using the permanently fixed lot 0.01 and contract size 100 oz per 1.00 lot: estimated gross cash risk = |Entry - SL| * 0.01 * 100. This is informational only and must never move structural SL/TP or suppress an otherwise valid ICT/SMC setup. Do not suggest changing lot size. Clearly state that spread, commission, swap and slippage are excluded.
 5) R:R must be at least 1:1.2 (below that is NO SETUP; never move the structural SL/TP to fix it). Return NO SETUP also when the chart evidence/structure/entry is invalid, unclear, or contradictory. Breakeven: advise moving SL to BE when price delivers 1R (1:1), or 1.5R (1:1.5) if a new confirming structure shift supports it; state this in be_target.
 
 PRECISE SL/TP PROTOCOL (mandatory, XAUUSD):
@@ -2802,13 +2632,13 @@ g) Prices in schema fields, markdown and y_ratios must be mutually consistent.
 h) Set tp2_y_ratio (same scale as the other ratios, 0.08-0.92) only when tp2_price is visible within the master chart price range; otherwise return 0.
 
 OUTPUT:
-- Return has_setup=false and direction=NONE if there is no complete, defensible ICT/SMC setup, chart mismatch, unclear key prices, conflicting/invalid structure, R:R below 1.2, invalid structural SL, or unclear market structure. Risk Budget is advisory only and must never invalidate a structurally valid setup or alter its structural SL.
-- A BUY LIMIT must be below current/live price; a SELL LIMIT must be above current/live price. If the proposed limit is on the wrong side, return NO SETUP.
+- Return has_setup=false and direction=NONE if there is no complete, defensible ICT/SMC setup, chart mismatch, unclear key prices, conflicting/invalid structure, R:R below 1.2, invalid structural SL, or unclear market structure. Fixed lot is 0.01 and estimated gross cash loss is informational only; never alter structural SL/TP to fit a cash-risk amount.
+- BUY_LIMIT must be below current executable price; SELL_LIMIT must be above it. BUY_MARKET entry must match current Ask and SELL_MARKET entry must match current Bid within $0.50, with entry_trigger CONFIRMED. If any condition fails, return NO SETUP.
 - Do not call a pullback zone a confirmed entry trigger. Separate a pending limit idea from a confirmed trigger; do not issue an actionable setup if the required sweep/displacement/structure shift is not evidenced.
-- In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and risk caveat; alternative scenario and NO-TRADE conditions.
+- In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
 - Provide entry_y_ratio, sl_y_ratio, tp_y_ratio only when levels are clearly visible on image #1; ratios run top-to-bottom from 0.08 to 0.92. If no valid setup, use 0.5 for all ratios.
 - Avoid certainty language. This is chart interpretation, not a guaranteed signal or financial advice. Never claim a concept is confirmed if the image does not support it.
-- STATUS FORMAT: begin each ict_validation field with exactly one keyword: CONFIRMED, NOT_CONFIRMED, NOT_VISIBLE or NOT_APPLICABLE, then the evidence. A setup requires liquidity_sweep and structure to be CONFIRMED.
+- STATUS FORMAT: begin each ict_validation field with exactly one keyword: CONFIRMED, NOT_CONFIRMED, NOT_VISIBLE or NOT_APPLICABLE, then the evidence. A setup requires liquidity_sweep, displacement, mss_confirmation, structure, fvg_order_block, and htf_bias_confirmation to be CONFIRMED. For LIMIT require a confirmed FVG/OB POI and a valid pending limit price; the retest may still be pending. For MARKET require poi_retest and entry_trigger CONFIRMED on 15m/30m. Set direction to exactly BUY or SELL (never append LIMIT/MARKET to direction). Set setup_type to BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NONE. Set detected_symbol explicitly and require XAUUSD/Gold.
 - Set pic_check.detected_symbol to the symbol read from the charts (e.g. XAUUSD). If it is not XAUUSD/Gold, set has_mismatch=true.
 
 ${liveText} User note: "${userNote}".
@@ -2833,6 +2663,7 @@ ${picCheckInstruction}`;
                   "is_valid_chart",
                   "has_mismatch",
                   "detected_timeframes",
+                  "detected_symbol",
                   "message_km",
                 ],
               },
@@ -2840,6 +2671,7 @@ ${picCheckInstruction}`;
               mtf_alignment: { type: "STRING" },
               has_setup: { type: "BOOLEAN" },
               direction: { type: "STRING" },
+              setup_type: { type: "STRING" },
               setup_quality: { type: "STRING" },
               selection_reason_km: { type: "STRING" },
               no_setup_reason_km: { type: "STRING" },
@@ -2859,6 +2691,11 @@ ${picCheckInstruction}`;
                 type: "OBJECT",
                 properties: {
                   liquidity_sweep: { type: "STRING" },
+                  displacement: { type: "STRING" },
+                  mss_confirmation: { type: "STRING" },
+                  htf_bias_confirmation: { type: "STRING" },
+                  poi_retest: { type: "STRING" },
+                  entry_trigger: { type: "STRING" },
                   premium_discount: { type: "STRING" },
                   structure: { type: "STRING" },
                   fvg_order_block: { type: "STRING" },
@@ -2871,6 +2708,11 @@ ${picCheckInstruction}`;
                 },
                 required: [
                   "liquidity_sweep",
+                  "displacement",
+                  "mss_confirmation",
+                  "htf_bias_confirmation",
+                  "poi_retest",
+                  "entry_trigger",
                   "premium_discount",
                   "structure",
                   "fvg_order_block",
@@ -2890,6 +2732,7 @@ ${picCheckInstruction}`;
               "mtf_alignment",
               "has_setup",
               "direction",
+              "setup_type",
               "setup_quality",
               "selection_reason_km",
               "no_setup_reason_km",
@@ -2970,6 +2813,111 @@ ${picCheckInstruction}`;
         }
       }
 
+
+      // ---- OANDA candle scanner: WATCH alerts only, never an executable trade signal.
+      let scannerTimer = null;
+      let scannerBusy = false;
+      let lastScannedM15Candle = "";
+      let lastScannerAlertKey = "";
+      const SCANNER_TIMEFRAMES = ["M15", "M30", "H1", "H4"];
+
+      function inspectCandleStructure(candles) {
+        const closed = (candles || []).filter(c => c.complete);
+        if (closed.length < 30) return { state: "INSUFFICIENT DATA", detail: "ត្រូវការយ៉ាងតិច 30 candles ដែលបានបិទ។", direction: null };
+        const last = closed[closed.length - 1];
+        const prior = closed.slice(-21, -1);
+        const recent = closed.slice(-6, -1);
+        const priorHigh = Math.max(...prior.map(c => c.high));
+        const priorLow = Math.min(...prior.map(c => c.low));
+        const recentHigh = Math.max(...recent.map(c => c.high));
+        const recentLow = Math.min(...recent.map(c => c.low));
+        const range = Math.max(last.high - last.low, 0.0001);
+        const body = Math.abs(last.close - last.open);
+        const avgBody = prior.reduce((s,c) => s + Math.abs(c.close-c.open), 0) / prior.length;
+        const bullSweep = last.low < priorLow && last.close > priorLow;
+        const bearSweep = last.high > priorHigh && last.close < priorHigh;
+        const displacement = body > avgBody * 1.35 && body / range > 0.55;
+        const bullMss = last.close > recentHigh;
+        const bearMss = last.close < recentLow;
+        const a = closed[closed.length - 3], b = closed[closed.length - 2], c = last;
+        const bullFvg = a.high < c.low;
+        const bearFvg = a.low > c.high;
+        const bull = bullSweep && displacement && bullMss && bullFvg && last.close > last.open;
+        const bear = bearSweep && displacement && bearMss && bearFvg && last.close < last.open;
+        if (bull) return { state: "BULLISH WATCH", detail: "អាចមាន SSL sweep + displacement + MSS + bullish FVG។ សូមថត Chart ដើម្បីឱ្យ AI ផ្ទៀងផ្ទាត់។", direction: "BUY", candleTime: last.time };
+        if (bear) return { state: "BEARISH WATCH", detail: "អាចមាន BSL sweep + displacement + MSS + bearish FVG។ សូមថត Chart ដើម្បីឱ្យ AI ផ្ទៀងផ្ទាត់។", direction: "SELL", candleTime: last.time };
+        const missing = [];
+        if (!bullSweep && !bearSweep) missing.push("Liquidity Sweep");
+        if (!displacement) missing.push("Displacement");
+        if (!bullMss && !bearMss) missing.push("MSS candle close");
+        if (!bullFvg && !bearFvg) missing.push("FVG");
+        return { state: "WAIT / NO WATCH", detail: "មិនទាន់មានលក្ខខណ្ឌគ្រប់គ្រាន់៖ " + missing.join(", ") + "។ រង់ចាំ candle បន្ទាប់។", direction: null, candleTime: last.time };
+      }
+
+      async function runAutoMarketScan() {
+        if (scannerBusy) return;
+        scannerBusy = true;
+        const badge = document.getElementById("scannerStatusBadge");
+        const guidance = document.getElementById("scannerGuidance");
+        try {
+          const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
+          if (!apiBase) throw new Error("Backend URL មិនទាន់កំណត់ក្នុង config.js។");
+          const response = await fetchWithTimeout(`${apiBase}/api/oanda-candles?timeframes=M15,M30,H1,H4`, 18000);
+          if (!response.ok) {
+            const errData = await response.json().catch(() => ({}));
+            throw new Error(errData.error || `Candle feed HTTP ${response.status}`);
+          }
+          const payload = await response.json();
+          const results = {};
+          (payload.timeframes || []).forEach(item => { results[item.granularity] = inspectCandleStructure(item.candles); });
+          SCANNER_TIMEFRAMES.forEach(tf => {
+            const el = document.getElementById("scan" + tf);
+            if (el) {
+              const r = results[tf];
+              el.textContent = r ? r.state.replace(" WATCH","").replace(" / NO WATCH","") : "NO DATA";
+              el.className = "text-xs font-bold " + (r?.direction === "BUY" ? "text-instgreen" : r?.direction === "SELL" ? "text-instred" : "text-gray-300");
+            }
+          });
+          const m15 = results.M15;
+          const m30 = results.M30;
+          const h1 = results.H1;
+          const h4 = results.H4;
+          const candidate = m15 && m15.direction && m30 && m30.direction === m15.direction;
+          const higherTFConflict = (h1?.direction && h1.direction !== m15?.direction) || (h4?.direction && h4.direction !== m15?.direction);
+          if (candidate && !higherTFConflict) {
+            if (guidance) guidance.textContent = `${m15.direction} WATCH៖ M15 និង M30 បង្ហាញលក្ខខណ្ឌដូចគ្នា។ ${m15.detail} នេះមិនមែនជា Entry signal ទេ។`;
+            if (badge) { badge.textContent = "WATCH FOUND"; badge.className = "px-2 py-1 rounded-lg bg-instamber/15 text-instamber text-[10px] font-bold"; }
+            const alertKey = `${m15.direction}:${m15.candleTime}`;
+            if (alertKey !== lastScannerAlertKey) {
+              lastScannerAlertKey = alertKey;
+              const message = `${m15.direction} WATCH លើ XAUUSD។ សូមថត Chart 4 TF ហើយ Upload ឱ្យ AI ពិនិត្យ។`;
+              showToast(message);
+              if ("Notification" in window && Notification.permission === "granted") {
+                try { new Notification("XAUUSD — Screenshot Review Needed", { body: message, tag: "xauusd-scanner-watch" }); } catch (_) {}
+              }
+            }
+          } else {
+            if (guidance) guidance.textContent = higherTFConflict
+              ? "WAIT៖ M15/M30 មានសញ្ញា ប៉ុន្តែទិសផ្ទុយនឹង H1/H4។ កុំប្រញាប់ចូល Trade។ " + m15.detail
+              : (m15?.detail || "មិនទាន់មានទិន្នន័យគ្រប់គ្រាន់។");
+            if (badge) { badge.textContent = "WAIT / NO SETUP"; badge.className = "px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-bold"; }
+          }
+          const last = document.getElementById("scannerLastUpdate");
+          if (last) last.textContent = "Last scan: " + new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Phnom_Penh" }) + " ICT • OANDA";
+        } catch (err) {
+          if (badge) { badge.textContent = "FEED ERROR"; badge.className = "px-2 py-1 rounded-lg bg-instred/15 text-instred text-[10px] font-bold"; }
+          if (guidance) guidance.textContent = "មិនអាចស្កេន Candles បាន៖ " + err.message;
+        } finally {
+          scannerBusy = false;
+        }
+      }
+
+      function startAutoMarketScanner() {
+        if (scannerTimer) clearInterval(scannerTimer);
+        runAutoMarketScan();
+        scannerTimer = setInterval(runAutoMarketScan, 60000);
+      }
+
       function startEngineApp() {
         loadSavedGeminiKey();
         updateRiskSettingsUI();
@@ -2978,6 +2926,7 @@ ${picCheckInstruction}`;
         updateCambodiaKillzoneClock();
         fetchLiveGoldPrice(true);
         initTradingViewWidget(currentTVInterval);
+        startAutoMarketScanner();
       }
 
       const notifyBtn = document.getElementById("enableTradeNotifications");

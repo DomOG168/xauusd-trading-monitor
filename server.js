@@ -94,6 +94,39 @@ async function getPrice() {
   return inflight;
 }
 
+
+const CANDLE_GRANULARITIES = ['M15', 'M30', 'H1', 'H4'];
+async function loadCandles(granularity) {
+  if (!CANDLE_GRANULARITIES.includes(granularity)) {
+    const err = new Error('Unsupported granularity. Use M15, M30, H1, or H4.');
+    err.status = 400;
+    throw err;
+  }
+  const endpoint = `${HOST}/v3/instruments/XAU_USD/candles?granularity=${granularity}&count=100&price=M`;
+  const upstream = await fetch(endpoint, {
+    headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' },
+    signal: AbortSignal.timeout(12000)
+  });
+  const body = await upstream.json().catch(() => ({}));
+  if (!upstream.ok) {
+    const err = new Error(body.errorMessage || body.message || `OANDA candles returned HTTP ${upstream.status}`);
+    err.status = upstream.status;
+    throw err;
+  }
+  return {
+    granularity,
+    candles: (body.candles || []).map(c => ({
+      time: c.time,
+      complete: Boolean(c.complete),
+      open: Number(c.mid?.o),
+      high: Number(c.mid?.h),
+      low: Number(c.mid?.l),
+      close: Number(c.mid?.c),
+      volume: Number(c.volume || 0)
+    })).filter(c => [c.open,c.high,c.low,c.close].every(Number.isFinite))
+  };
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = (req.headers.origin || '').replace(/\/$/, '');
   const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
@@ -131,6 +164,24 @@ const server = http.createServer(async (req, res) => {
       credentialsConfigured: Boolean(TOKEN && ACCOUNT_ID),
       environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo'
     });
+  }
+
+  if (pathname === '/api/oanda-candles' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    if (rateLimited(req)) return sendJson(res, 429, { error: 'Too many requests. Please slow down.' }, { 'Retry-After': '30' });
+    if (!TOKEN) return sendJson(res, 503, { error: 'OANDA_TOKEN is not configured in Render Environment.' });
+    try {
+      const requested = (new URL(req.url || '/', 'http://localhost').searchParams.get('timeframes') || 'M15,M30,H1,H4')
+        .split(',').map(v => v.trim()).filter(Boolean);
+      const unique = [...new Set(requested)];
+      if (!unique.length || unique.some(v => !CANDLE_GRANULARITIES.includes(v))) {
+        return sendJson(res, 400, { error: 'timeframes must contain M15, M30, H1, or H4.' });
+      }
+      const results = await Promise.all(unique.map(loadCandles));
+      return sendJson(res, 200, { instrument: 'XAU_USD', source: 'OANDA', fetchedAt: new Date().toISOString(), timeframes: results });
+    } catch (error) {
+      return sendJson(res, error.status || 502, { error: error.message || 'OANDA candle feed unavailable.' });
+    }
   }
 
   if (pathname !== '/api/oanda-price' || req.method !== 'GET') {
