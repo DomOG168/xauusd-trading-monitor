@@ -1,4 +1,4 @@
-// Secure OANDA XAUUSD price proxy for Render.
+// Secure OANDA XAUUSD price proxy + static host for Render.
 // Keep OANDA_TOKEN and OANDA_ACCOUNT_ID in Render Environment Variables only.
 'use strict';
 
@@ -18,13 +18,80 @@ const HOST = process.env.OANDA_ENV === 'live'
   ? 'https://api-fxtrade.oanda.com'
   : 'https://api-fxpractice.oanda.com';
 
+// Static files that may be served (whitelist only).
+const STATIC = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/index.html': ['index.html', 'text/html; charset=utf-8'],
+  '/lessons.html': ['lessons.html', 'text/html; charset=utf-8'],
+  '/config.js': ['config.js', 'application/javascript; charset=utf-8'],
+  '/icon.png': ['icon.png', 'image/png']
+};
+
+// Price cache (1.5 s) with in-flight sharing, so many viewers cost one OANDA call.
+const CACHE_MS = 1500;
+let cache = { at: 0, payload: null };
+let inflight = null;
+
+// Simple per-IP rate limit: 120 requests / minute.
+const RATE_LIMIT = 120;
+const hits = new Map();
+setInterval(() => hits.clear(), 60000).unref();
+function rateLimited(req) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const count = (hits.get(ip) || 0) + 1;
+  hits.set(ip, count);
+  return count > RATE_LIMIT;
+}
+
 function sendJson(res, status, payload, extraHeaders = {}) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
     ...extraHeaders
   });
   res.end(JSON.stringify(payload));
+}
+
+async function loadPrice() {
+  const endpoint = `${HOST}/v3/accounts/${encodeURIComponent(ACCOUNT_ID)}/pricing?instruments=XAU_USD`;
+  const upstream = await fetch(endpoint, {
+    headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' },
+    signal: AbortSignal.timeout(10000)
+  });
+  const body = await upstream.json().catch(() => ({}));
+  if (!upstream.ok) {
+    const err = new Error(body.errorMessage || body.message || `OANDA API returned HTTP ${upstream.status}`);
+    err.status = upstream.status;
+    throw err;
+  }
+  const item = body?.prices?.find(price => price.instrument === 'XAU_USD') || body?.prices?.[0];
+  const bid = Number(item?.bids?.[0]?.price);
+  const ask = Number(item?.asks?.[0]?.price);
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask <= 0) {
+    const err = new Error('OANDA did not return a valid XAU_USD bid/ask price.');
+    err.status = 502;
+    throw err;
+  }
+  return {
+    symbol: 'OANDA:XAUUSD',
+    instrument: 'XAU_USD',
+    bid,
+    ask,
+    mid: Number(((bid + ask) / 2).toFixed(3)),
+    time: item.time || new Date().toISOString(),
+    status: item.status || 'tradeable'
+  };
+}
+
+async function getPrice() {
+  if (cache.payload && Date.now() - cache.at < CACHE_MS) return cache.payload;
+  if (!inflight) {
+    inflight = loadPrice()
+      .then(payload => { cache = { at: Date.now(), payload }; return payload; })
+      .finally(() => { inflight = null; });
+  }
+  return inflight;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -48,6 +115,15 @@ const server = http.createServer(async (req, res) => {
 
   const pathname = new URL(req.url || '/', 'http://localhost').pathname;
 
+  if (req.method === 'GET' && STATIC[pathname]) {
+    const [file, type] = STATIC[pathname];
+    return fs.readFile(path.join(__dirname, file), (err, data) => {
+      if (err) return sendJson(res, 404, { error: 'Not found' });
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      res.end(data);
+    });
+  }
+
   if (pathname === '/health' && req.method === 'GET') {
     return sendJson(res, 200, {
       ok: true,
@@ -65,6 +141,10 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 403, { error: 'Origin not allowed' });
   }
 
+  if (rateLimited(req)) {
+    return sendJson(res, 429, { error: 'Too many requests. Please slow down.' }, { 'Retry-After': '30' });
+  }
+
   if (!TOKEN || !ACCOUNT_ID) {
     return sendJson(res, 503, {
       error: 'OANDA credentials are not configured. Set OANDA_TOKEN and OANDA_ACCOUNT_ID in Render Environment.'
@@ -72,41 +152,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    const endpoint = `${HOST}/v3/accounts/${encodeURIComponent(ACCOUNT_ID)}/pricing?instruments=XAU_USD`;
-    const upstream = await fetch(endpoint, {
-      headers: {
-        Authorization: `Bearer ${TOKEN}`,
-        Accept: 'application/json'
-      },
-      signal: AbortSignal.timeout(10000)
-    });
-
-    const body = await upstream.json().catch(() => ({}));
-    if (!upstream.ok) {
-      return sendJson(res, upstream.status, {
-        error: body.errorMessage || body.message || `OANDA API returned HTTP ${upstream.status}`
-      });
-    }
-
-    const item = body?.prices?.find(price => price.instrument === 'XAU_USD') || body?.prices?.[0];
-    const bid = Number(item?.bids?.[0]?.price);
-    const ask = Number(item?.asks?.[0]?.price);
-
-    if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask <= 0) {
-      return sendJson(res, 502, { error: 'OANDA did not return a valid XAU_USD bid/ask price.' });
-    }
-
-    return sendJson(res, 200, {
-      symbol: 'OANDA:XAUUSD',
-      instrument: 'XAU_USD',
-      bid,
-      ask,
-      mid: Number(((bid + ask) / 2).toFixed(3)),
-      time: item.time || new Date().toISOString(),
-      status: item.status || 'tradeable'
-    });
+    return sendJson(res, 200, await getPrice());
   } catch (error) {
-    return sendJson(res, 502, { error: error.message || 'OANDA price feed unavailable.' });
+    return sendJson(res, error.status || 502, { error: error.message || 'OANDA price feed unavailable.' });
   }
 });
 

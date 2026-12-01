@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-title" content="SMC & ICT Lessons" />
     <meta name="theme-color" content="#080b10" />
 
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -161,8 +161,7 @@
               រាល់មេរៀននីមួយៗមាន
               <strong>រូបភាពក្រាហ្វិកគំរូ (Diagram)</strong>
               បង្ហាញច្បាស់ពីរបៀបមើល Price Action របស់ស្ថាប័នធំៗ
-              រួមទាំងគន្លឹះអនុវត្តផ្ទាល់លើ XAUUSD និងការគ្រប់គ្រងហានិភ័យ
-              <code>0.01 Lot</code>។
+              រួមទាំងគន្លឹះអនុវត្តផ្ទាល់លើ XAUUSD និងការគ្រប់គ្រងហានិភ័យតាម Structure និងទំហំ Lot ដែលសមស្រប។
             </p>
           </div>
 
@@ -298,6 +297,9 @@
                   >
                   តម្លៃបំបែក Swing ផ្ទុយនឹងនិន្នាការចាស់ (ឧ. កំពុងធ្លាក់
                   តែទម្លុះ Swing High ឡើងវិញ) បង្ហាញពីការផ្លាស់ប្តូរទិសដៅ។
+                </li>
+                <li>
+                  <strong>CHoCH vs MSS៖</strong> CHoCH គឺការបំបែកដំបូងផ្ទុយនិន្នាការ; MSS គឺការផ្លាស់ប្តូរដែលមាន Displacement និងទៀនបិទបញ្ជាក់។ Wick បំបែកតែមួយមិនទាន់ជា BOS/MSS ដែលបានបញ្ជាក់ទេ។
                 </li>
                 <li>
                   <strong>ការប្រើលើ XAUUSD៖</strong> ប្រើ 4H / 1H កំណត់ទិសដៅធំ
@@ -767,6 +769,9 @@
                   តម្លៃទម្លុះកម្រិត High/Low បន្តិច (ច្រើនមានកន្ទុយទៀនវែង)
                   ដើម្បីប្រមូល Liquidity រួចបកក្រោយវិញ។
                 </li>
+                <li>
+                  <strong>Sweep ≠ Breakout៖</strong> Sweep ត្រូវមាន Rejection ហើយទៀនបិទត្រឡប់ចូលក្នុង Range វិញ។ បើទៀនបិទនៅខាងក្រៅកម្រិតហើយបន្ត នោះជា Breakout មិនមែន Sweep ទេ។
+                </li>
               </ul>
             </div>
 
@@ -891,6 +896,9 @@
                 <li>
                   <strong>New York Killzone (ប្រហែល 19:00–22:00 UTC+7):</strong>
                   វគ្គធំសម្រាប់ XAUUSD និង USD News មាន Volume ខ្ពស់។
+                </li>
+                <li>
+                  <strong>កំណត់សម្គាល់ DST៖</strong> ម៉ោងខាងលើត្រូវសម្រាប់រដូវរងា (London UTC+0, New York UTC−5)។ ពេល Daylight Saving វារំកិលប្រហែល ១ ម៉ោង ដូច្នេះត្រូវផ្ទៀងផ្ទាត់ជាមួយ London 07:00–10:00 និង New York 07:00–10:00 ម៉ោងក្នុងតំបន់។ ទីផ្សារមាសបិទចុងសប្តាហ៍។
                 </li>
               </ul>
             </div>
@@ -1383,6 +1391,18 @@
                   <strong>Risk Rule:</strong> កំណត់ SL តាម Structure ហើយគណនា Lot
                   ឱ្យសមនឹង Risk Amount របស់អ្នក។ កុំយក 0.01 Lot ឬចំនួនដុល្លារថេរ
                   ជាច្បាប់សម្រាប់គ្រប់ Broker។
+                </li>
+                <li>
+                  <strong>Breakeven (BE)៖</strong> រំកិល SL មក BE នៅ 1:1 ឬ 1:1.5 បន្ទាប់ពីតម្លៃ Deliver ពិតប្រាកដ (ឧ. មាន Structure Shift បញ្ជាក់) មិនមែនរំកិលដោយអារម្មណ៍ទេ។
+                </li>
+                <li>
+                  <strong>R:R អប្បបរមា 1:1.2៖</strong> R:R = ចម្ងាយ Entry→TP ÷ ចម្ងាយ Entry→SL។ ទាបជាង 1:1.2 ត្រូវចាត់ជា NO SETUP ហើយកុំរំកិល SL/TP ដើម្បីកែលេខ។
+                </li>
+                <li>
+                  <strong>ការគណនាក្នុង App៖</strong> Est. Risk = |Entry − SL| × Lot × Contract Size (XAUUSD ជាទូទៅ 100 oz/lot) ប្រៀបធៀបនឹង Risk Budget USD (advisory)។ ត្រូវផ្ទៀងផ្ទាត់ Contract Size របស់ Broker។
+                </li>
+                <li>
+                  <strong>ស្ថានភាពក្នុង App៖</strong> CONFIRMED = មានភស្តុតាងច្បាស់លើ Chart; NOT_CONFIRMED = មិនទាន់ច្បាស់; NOT_VISIBLE = មិនឃើញលើរូប; NOT_APPLICABLE = មិនពាក់ព័ន្ធ។ Setup ត្រូវការ Sweep និង Structure ជា CONFIRMED។
                 </li>
               </ul>
             </div>
@@ -2154,6 +2174,10 @@
               <li>
                 □ មិនមាន News Risk ឬ Spread ខុសធម្មតាដែលខ្ញុំមិនបានគិតគូរ។
               </li>
+              <li>□ មាន FVG/OB/OTE Confluence ហើយ Premium/Discount ត្រូវទិសដៅ។</li>
+              <li>□ ស្ថិតក្នុង Killzone/Session សមស្រប ហើយមិនដេញតាមតម្លៃ (Do Not Chase)។</li>
+              <li>□ R:R ≥ 1:1.2 ហើយមានផែនការ BE (1:1 ឬ 1:1.5)។</li>
+              <li>□ Chart ត្រឹមត្រូវ (XAUUSD) ហើយមានទាំង 4 TF មុនវិភាគ។</li>
             </ul>
           </div>
           <div class="rounded-xl bg-void border border-white/10 p-4">
@@ -2174,7 +2198,7 @@
         </div>
         <p class="text-[11px] text-gray-400 leading-relaxed">
           ការអប់រំប៉ុណ្ណោះ មិនមែនជាការណែនាំឱ្យទិញ/លក់ ឬធានាប្រាក់ចំណេញទេ។
-          ត្រូវសាកល្បងលើ Demo/Backtest និងយល់ពីហានិភ័យមុនប្រើเงินจริง។
+          ត្រូវសាកល្បងលើ Demo/Backtest និងយល់ពីហានិភ័យមុនប្រើប្រាស់ប្រាក់ពិត។
         </p>
       </section>
 

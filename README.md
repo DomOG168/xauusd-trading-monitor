@@ -1,5 +1,3 @@
-# OANDA XAUUSD Active Monitor
+# OANDA XAUUSD Active Monitor (V3)
 
-Frontend: GitHub Pages (`index.html` + `config.js`). Backend: Render (`server.js`).
-
-See `README-KM.txt` for the deployment steps and required Render environment variables. Never commit OANDA credentials.
+Frontend: GitHub Pages (`index.html`, `lessons.html`, `config.js`, `icon.png`). Backend: Render (`server.js`, which also serves these files). See `README-KM.txt` for deployment steps. Never commit OANDA credentials.
