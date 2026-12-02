@@ -1502,7 +1502,7 @@
         const cashRisk = distance * 0.01 * 100;
         const isBuy = String(parsed.direction || "").toUpperCase().includes("BUY");
         const set = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
-        set("executionStatus", `${parsed.setup_type || "LIMIT SETUP"} • ${rr >= 1.2 ? "VALIDATION PASSED" : "CHECK R:R"}`);
+        set("executionStatus", `${parsed.setup_type || "LIMIT SETUP"} • ${rr >= 1.5 ? "VALIDATION PASSED" : "CHECK R:R"}`);
         set("executionDirection", parsed.direction || "—");
         set("executionRR", `1:${rr.toFixed(2)}`);
         set("executionEntry", entry.toFixed(2));
@@ -1511,7 +1511,7 @@
         set("executionRisk", `≈ $${cashRisk.toFixed(2)} (gross)`);
         set("executionDistance", `$${distance.toFixed(2)}`);
         const status = document.getElementById("executionStatus");
-        if (status) status.className = `text-[10px] font-mono font-bold ${rr >= 1.2 ? "text-instgreen" : "text-instamber"}`;
+        if (status) status.className = `text-[10px] font-mono font-bold ${rr >= 1.5 ? "text-instgreen" : "text-instamber"}`;
         const spread = document.getElementById("executionSpread");
         if (spread && Number.isFinite(liveGoldBid) && Number.isFinite(liveGoldAsk)) spread.textContent = `$${(liveGoldAsk-liveGoldBid).toFixed(2)}`;
       }
@@ -1677,9 +1677,9 @@
             "គម្លាត Entry និង SL មិនត្រឹមត្រូវតាមរចនាសម្ព័ន្ធ Chart (NO SETUP)។",
           );
         }
-        if (rr < 1.2) {
+        if (rr < 1.5) {
           return fail(
-            `R:R ទាបពេក (1:${rr.toFixed(2)}) — តម្រូវឱ្យមាន R:R យ៉ាងហោចណាស់ 1:1.2 ឡើងទៅ (NO SETUP)។`,
+            `R:R ទាបពេក (1:${rr.toFixed(2)}) — Swing Setup តម្រូវឱ្យមាន R:R យ៉ាងហោចណាស់ 1:1.5 ឡើងទៅ (NO SETUP)។`,
           );
         }
 
@@ -2639,6 +2639,16 @@ IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a
 STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
 FIXED LOT RULE: The trading lot is permanently fixed at 0.01. Do not ask for, infer, or change the lot size. Do not use a user risk budget or a maximum cash-risk threshold to reject a valid setup. Report estimated gross cash loss from structural SL using |Entry - SL| * 0.01 * 100, clearly excluding spread, commission, swap and slippage.
 
+SWING TRADING PROFILE (USER'S PRIMARY STYLE):
+Prioritize selective ICT/SMC swing setups with a compact, but genuinely structural, invalidation distance and a realistic moderate-to-large liquidity target. Do not scalp and do not force a setup merely to create frequent signals.
+- Prefer entry at/near a refined 15m/30m FVG or OB after a confirmed sweep + displacement + MSS, aligned with 1H/4H context. Prefer the retest that allows the entry to sit close to the protected post-sweep swing.
+- For BUY, use the nearest valid protected 15m/30m swing low / SSL sweep extreme / POI invalidation edge that truly invalidates the setup. For SELL, mirror this at the nearest valid protected swing high / BSL sweep extreme / POI invalidation edge.
+- Compare the nearest valid structural anchors first. Use a farther anchor only when the nearer one does NOT invalidate the setup on a candle close. Never choose a distant external swing by default.
+- "Tight SL" means nearest defensible structural invalidation plus a volatility/spread-aware buffer; it NEVER means a fixed number of points, arbitrary percentage, or placing SL inside a wick/POI/obvious liquidity.
+- Prefer TP1 around 1.5R–2.5R when a visible unswept opposing liquidity pool supports it; TP2 may extend toward the next external liquidity pool around 2R–3R+ only when chart structure leaves clear room. These are preferences, not price targets to invent. Actual TP must remain at/before the nearest meaningful opposing HTF barrier.
+- If the closest valid SL is still wide, do not squeeze it. Look for a better refined entry / later retest; if none exists, return NO_SETUP.
+- If the nearest realistic liquidity target cannot provide at least 1:1.5 to TP1 without projecting through an opposing HTF POI, return NO_SETUP. Prefer fewer high-quality swing signals over frequent low-quality signals.
+
 STRUCTURE-LED STOP LOSS & TAKE PROFIT (HIGHEST PRIORITY):
 Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentages, lot size, or forced R:R to choose SL/TP. Derive both from visible ICT + SMC structure and current market context.
 1) SAFE STRUCTURAL STOP LOSS:
@@ -2657,14 +2667,14 @@ Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentag
 - Prefer TP1 score >=60 for actionable setup. If score <60 or unavailable, return NO_SETUP / wait for a closer, better-supported liquidity objective. Do not inflate scores.
 3) Entry/SL/TP must align with dealing range, Premium/Discount, OTE where visible, FVG/OB, sweep and HTF draw on liquidity. Explain exact level type, timeframe, price and any opposing barrier.
 4) Estimated gross cash risk remains informational only at fixed lot 0.01 and contract-size assumption 100 oz per 1.00 lot; exclude spread, commission, swap and slippage. Do not alter structural SL/TP to fit cash risk.
-5) R:R to TP1 must be at least 1:1.2; below that is NO_SETUP. Never move structural SL/TP to fix R:R. BE guidance: 1R, or 1.5R only with a new confirming structure shift.
+5) R:R to TP1 must be at least 1:1.5 for this swing-trading profile; below that is NO_SETUP. Never move structural SL/TP to fix R:R. BE guidance: 1R, or 1.5R only with a new confirming structure shift.
 
 PRECISE XAUUSD SL/TP PROTOCOL:
 a) Read at least two numeric price-axis ticks on 15m/30m; quote prices to 2 decimals. Never invent prices or round to psychological levels without chart evidence.
 b) SL anchor = nearest valid structural invalidation that genuinely invalidates setup, not automatically farthest external swing. Use volatility-aware buffer and state it.
 c) TP1 = nearest unswept opposing liquidity before next major opposing 4H/1H POI; TP2 = next external liquidity only if clear room. Put target slightly before the pool.
 d) If a major opposing HTF POI blocks the path, TP must be before/at its near edge; never project through it.
-e) Report R:R for TP1 and TP2 separately. If TP1 R:R <1.2 or TP1 feasibility score <60, return NO_SETUP.
+e) Report R:R for TP1 and TP2 separately. If TP1 R:R <1.5 or TP1 feasibility score <60, return NO_SETUP.
 f) Prices in schema fields, markdown and y_ratios must be mutually consistent.
 g) Provide tp2_y_ratio only when TP2 is visible within master chart range; otherwise 0.
 
@@ -2672,7 +2682,7 @@ OUTPUT FORMAT:
 - Do NOT create a long standalone section titled "Risk Management" or repeat generic fixed-lot instructions. Replace it with a concise "Trade Quality & Execution Monitor" containing: setup status (WAIT / PENDING / CONFIRMED), exact missing condition, nearest valid structural invalidation level, SL width classification (NORMAL / WIDE REVIEW), and the next action. Keep fixed lot 0.01 and estimated gross risk as a small informational line only; do not use it to choose or move SL.
 
 OUTPUT:
-- Return has_setup=false and direction=NONE if there is no complete, defensible ICT/SMC setup, chart mismatch, unclear key prices, conflicting/invalid structure, R:R below 1.2, invalid structural SL, or unclear market structure. Fixed lot is 0.01 and estimated gross cash loss is informational only; never alter structural SL/TP to fit a cash-risk amount.
+- Return has_setup=false and direction=NONE if there is no complete, defensible ICT/SMC setup, chart mismatch, unclear key prices, conflicting/invalid structure, R:R below 1.5, invalid structural SL, or unclear market structure. Fixed lot is 0.01 and estimated gross cash loss is informational only; never alter structural SL/TP to fit a cash-risk amount.
 - BUY_LIMIT must be below current executable price; SELL_LIMIT must be above it. BUY_MARKET entry must match current Ask and SELL_MARKET entry must match current Bid within $0.50, with entry_trigger CONFIRMED. If any condition fails, return NO SETUP.
 - Do not call a pullback zone a confirmed entry trigger. Separate a pending limit idea from a confirmed trigger; do not issue an actionable setup if the required sweep/displacement/structure shift is not evidenced.
 - In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
