@@ -1556,6 +1556,83 @@
         } catch (_) {}
       }
 
+      // ---- V41 data-driven guards (OANDA candles) ----
+      const MAX_SL_PCT = Number(window.MAX_SL_PCT) || 0.003; // user preference, single source of truth
+      let oandaCandleCache = { at: 0, tf: {} };
+      function storeCandles(tf) { oandaCandleCache = { at: Date.now(), tf }; }
+      async function ensureOandaCandles(force = false) {
+        if (!force && Date.now() - oandaCandleCache.at < 60000) return;
+        try {
+          const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
+          if (!apiBase) return;
+          const r = await fetchWithTimeout(`${apiBase}/api/oanda-candles?timeframes=M15,M30,H1,H4`, 18000);
+          if (!r.ok) return;
+          const p = await r.json();
+          const tf = {};
+          (p.timeframes || []).forEach(i => { tf[i.granularity] = (i.candles || []).filter(c => c.complete); });
+          storeCandles(tf);
+        } catch (e) { console.warn("Candle prefetch failed:", e); }
+      }
+      function calcAtr(c, n = 14) {
+        if (!c || c.length < n + 1) return null;
+        let sum = 0;
+        for (let i = c.length - n; i < c.length; i++) {
+          const p = c[i - 1], k = c[i];
+          sum += Math.max(k.high - k.low, Math.abs(k.high - p.close), Math.abs(k.low - p.close));
+        }
+        return sum / n;
+      }
+      function currentKillzone() {
+        // New York time via Intl so DST is handled automatically.
+        const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit" }).formatToParts(new Date());
+        const get = (t) => Number(parts.find(p => p.type === t).value);
+        const t = (get("hour") % 24) + get("minute") / 60;
+        if (t >= 2 && t < 5) return "London Killzone";
+        if (t >= 7 && t < 10) return "New York Killzone";
+        return null;
+      }
+      function newsBlackoutActive() {
+        // window.NEWS_EVENTS in config.js: ISO UTC times of high-impact news. Blackout = 30 min before to 15 min after.
+        const now = Date.now();
+        return (window.NEWS_EVENTS || []).map(x => Date.parse(x)).filter(Number.isFinite)
+          .some(t => now >= t - 30 * 60000 && now <= t + 15 * 60000);
+      }
+      function runDataChecks({ isBuy, entry, riskDistance, rewardDistance, setupType }) {
+        const warn = [];
+        const isMarket = setupType.endsWith("_MARKET");
+        const soft = (msg) => { if (isMarket) return { fail: msg, warn }; warn.push(msg); return null; };
+        const kz = currentKillzone();
+        if (!kz) { const r = soft("ឥឡូវនេះនៅក្រៅ Killzone (London 02-05 / New York 07-10 ម៉ោង NY)។ Market Entry ត្រូវរង់ចាំ Killzone (NO SETUP)។"); if (r) return r; }
+        if (newsBlackoutActive()) { const r = soft("ជិតពេល News ធំ (ក្នុង config.js NEWS_EVENTS)។ កុំចូល Market ជុំវិញ News (NO SETUP)។"); if (r) return r; }
+        if (isMarket && Number.isFinite(liveGoldAsk) && Number.isFinite(liveGoldBid) && liveGoldAsk - liveGoldBid > 1.0) {
+          return { fail: `Spread ធំពេក ($${(liveGoldAsk - liveGoldBid).toFixed(2)}) សម្រាប់ Market Entry (NO SETUP)។`, warn };
+        }
+        const tf = oandaCandleCache.tf || {};
+        const fresh = Date.now() - oandaCandleCache.at < 180000;
+        const m15 = tf.M15, h1 = tf.H1, h4 = tf.H4;
+        if (!fresh || !m15 || !h1 || !h4 || h4.length < 30) {
+          const r = soft("មិនអាចផ្ទៀងផ្ទាត់តម្លៃជាមួយ OANDA candles បាន (Backend/Feed មិនដំណើរការ)។ ពិនិត្យ Entry/SL/TP ដោយភ្នែក។");
+          return r || { warn };
+        }
+        const lastClose = m15[m15.length - 1].close;
+        const atrH1 = calcAtr(h1), atrM15 = calcAtr(m15);
+        if (atrH1 && Math.abs(entry - lastClose) > 3 * atrH1) {
+          return { fail: `Entry ឆ្ងាយពីតម្លៃ OANDA ពេក ($${Math.abs(entry - lastClose).toFixed(2)} > 3×ATR H1) — អាចអានតម្លៃពី Chart ខុស (NO SETUP)។`, warn };
+        }
+        if (atrM15 && riskDistance < 0.8 * atrM15) {
+          return { fail: `SL ($${riskDistance.toFixed(2)}) តូចជាង 0.8×ATR M15 ($${(0.8 * atrM15).toFixed(2)}) ងាយ Stop Hunt/noise (NO SETUP)។`, warn };
+        }
+        if (atrH1 && rewardDistance > 3 * atrH1) {
+          return { fail: `TP1 ឆ្ងាយពេក ($${rewardDistance.toFixed(2)} > 3×ATR H1) មិនសមស្របនឹង Volatility (NO SETUP)។`, warn };
+        }
+        const win = h4.slice(-30);
+        const hi = Math.max(...win.map(c => c.high)), lo = Math.min(...win.map(c => c.low));
+        const eq = (hi + lo) / 2;
+        if (isBuy && entry > eq) return { fail: `BUY Entry ${entry.toFixed(2)} នៅ Premium (លើ 50% EQ ${eq.toFixed(2)} នៃ Range 4H ចុងក្រោយ)។ ICT តម្រូវ BUY ក្នុង Discount (NO SETUP)។`, warn };
+        if (!isBuy && entry < eq) return { fail: `SELL Entry ${entry.toFixed(2)} នៅ Discount (ក្រោម 50% EQ ${eq.toFixed(2)} នៃ Range 4H ចុងក្រោយ)។ ICT តម្រូវ SELL ក្នុង Premium (NO SETUP)។`, warn };
+        return { warn };
+      }
+
       function validateSetupBeforeDisplay(parsed) {
         if (!parsed) return parsed;
         if (currentAnalysisMode === "keylevels") {
@@ -1670,10 +1747,10 @@
         }
 
         const riskDistance = Math.abs(entry - sl);
-        const maxPreferredSlDistance = entry * 0.003; // User preference: max 0.30%, never squeeze structure.
+        const maxPreferredSlDistance = entry * MAX_SL_PCT; // User preference: max 0.30%, never squeeze structure.
         if (riskDistance > maxPreferredSlDistance) {
           return fail(
-            `Structural SL ឆ្ងាយពេក (${riskDistance.toFixed(2)} points / ${(riskDistance / entry * 100).toFixed(2)}%) លើសកម្រិតដែលអ្នកកំណត់ 0.30%។ មិនត្រូវបង្រួម SL ដោយបង្ខំទេ។ សូមរង់ចាំ Entry នៅជិត protected 15m/30m swing ឬ NO SETUP។`,
+            `Structural SL ឆ្ងាយពេក (${riskDistance.toFixed(2)} points / ${(riskDistance / entry * 100).toFixed(2)}%) លើសកម្រិតដែលអ្នកកំណត់ ${(MAX_SL_PCT * 100).toFixed(2)}%។ មិនត្រូវបង្រួម SL ដោយបង្ខំទេ។ សូមរង់ចាំ Entry នៅជិត protected 15m/30m swing ឬ NO SETUP។`,
           );
         }
         const rewardDistance = Math.abs(tp - entry);
@@ -1720,10 +1797,15 @@
         }
 
         const warn = [];
+        {
+          const dc = runDataChecks({ isBuy, entry, riskDistance, rewardDistance, setupType });
+          if (dc.fail) return fail(dc.fail);
+          warn.push(...dc.warn);
+        }
         // Advisory only: this does NOT move the structural SL or impose a fixed cash-risk cap.
         // A wide stop must be justified by visible structure; never tighten it arbitrarily.
         const slPct = riskDistance / entry;
-        if (slPct > 0.004) {
+        if (slPct > MAX_SL_PCT * 0.85) {
           warn.push(`SL WIDE REVIEW: គម្លាត ${riskDistance.toFixed(2)} points (${(slPct * 100).toFixed(2)}%) ធំគួរឱ្យពិនិត្យ។ ត្រូវប្រៀបធៀបជាមួយ protected swing / OB invalidation ដែលនៅជិតជាង។ កុំបង្រួម SL ដោយចៃដន្យ; បើគ្មាន invalidation ជិតដែលមានភស្តុតាងច្បាស់ សូមបោះបង់ Setup (NO SETUP)។`);
         }
         const tp2 = Number(String(parsed.tp2_price ?? "").replace(/,/g, ""));
@@ -2018,7 +2100,7 @@
           ${
             parsed.tp1_feasibility_score !== undefined && parsed.tp1_feasibility_score !== null
               ? `<div class="rounded-lg border border-neoncyan/20 bg-neoncyan/5 p-2.5 space-y-1">
-                  <div class="flex items-center justify-between gap-2 text-[11px]"><strong class="text-neoncyan">TP1 FEASIBILITY SCORE</strong><strong class="font-mono text-white">${Math.max(0, Math.min(100, Math.round(Number(parsed.tp1_feasibility_score))))}%</strong></div>
+                  <div class="flex items-center justify-between gap-2 text-[11px]"><strong class="text-neoncyan">TP1 FEASIBILITY (AI self-score, មិនមែនប្រូបាប៊ីលីតេ)</strong><strong class="font-mono text-white">${Math.max(0, Math.min(100, Math.round(Number(parsed.tp1_feasibility_score))))}%</strong></div>
                   <div class="h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full rounded-full bg-neoncyan" style="width:${Math.max(0, Math.min(100, Number(parsed.tp1_feasibility_score)))}%"></div></div>
                   ${parsed.tp2_feasibility_score !== undefined && parsed.tp2_feasibility_score !== null && parsed.tp2_feasibility_score !== "" ? `<div class="flex justify-between text-[10px] text-gray-300"><span>TP2 feasibility</span><strong>${Math.max(0, Math.min(100, Math.round(Number(parsed.tp2_feasibility_score))))}%</strong></div>` : ""}
                   <p class="text-[10px] text-gray-400">${parsed.tp_feasibility_reason || "ពិន្ទុតាម Liquidity, HTF barriers, volatility និង MTF confluence។"}</p>
@@ -2668,7 +2750,7 @@ Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentag
 - Add a volatility-aware buffer outside the anchor, informed by visible wick/ATR when available and live spread. No universal fixed buffer. Never put SL inside the POI, directly on obvious liquidity, or so close that ordinary spread/noise invalidates it.
 - sl_reason must state exact anchor, timeframe, buffer and why nearer candidates are invalid. If chart resolution cannot support reliable price, return NO_SETUP.
 - "Safe" is relative to setup invalidation; no SL is guaranteed safe. Do not arbitrarily widen/tighten an active trade. Post-entry adjustment must be justified by new structure; BE guidance at 1R, or 1.5R only with a confirming structure shift.
-- If SL >0.40% of entry, mark WIDE REVIEW and compare nearer valid structure. 0.40% is advisory only, not a hard cap. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
+- If SL is above 85% of the 0.30% hard cap, mark WIDE REVIEW. The volatility/spread buffer MUST fit INSIDE the 0.30% cap: if anchor + buffer exceeds 0.30%, return NO_SETUP; never remove the buffer to pass. The app also enforces Premium/Discount (BUY only in discount, SELL only in premium), Killzone for MARKET, SL >= 0.8xATR(M15) and TP1 <= 3xATR(H1) from OANDA candles. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
 2) MARKET-REACHABLE TAKE PROFIT:
 - BUY target nearest unswept opposing BSL/EQH/internal swing high first, then external BSL / PDH / PWH / 1H-4H resistance or bearish POI. SELL target nearest unswept opposing SSL/EQL/internal swing low first, then external SSL / PDL / PWL / 1H-4H support or bullish POI.
 - TP1 is the nearest realistic liquidity objective reachable BEFORE a major opposing 4H/1H OB/FVG/supply-demand barrier. Put TP slightly BEFORE that pool for fill likelihood. Do not choose a distant target just to inflate R:R.
@@ -2858,6 +2940,7 @@ ${picCheckInstruction}`;
 
           const rawContent =
             data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          await ensureOandaCandles(true);
           const parsed = validateSetupBeforeDisplay(
             parseJsonSafely(rawContent),
           );
@@ -2901,12 +2984,23 @@ ${picCheckInstruction}`;
         const range = Math.max(last.high - last.low, 0.0001);
         const body = Math.abs(last.close - last.open);
         const avgBody = prior.reduce((s,c) => s + Math.abs(c.close-c.open), 0) / prior.length;
-        const bullSweep = last.low < priorLow && last.close > priorLow;
-        const bearSweep = last.high > priorHigh && last.close < priorHigh;
+        const n = closed.length;
+        const sweepAt = (dir) => {
+          for (let k = 1; k <= 3; k++) {
+            const i = n - k, pr = closed.slice(i - 20, i), c0 = closed[i];
+            if (dir === "bull") { const lo = Math.min(...pr.map(c => c.low)); if (c0.low < lo && c0.close > lo) return i; }
+            else { const hi = Math.max(...pr.map(c => c.high)); if (c0.high > hi && c0.close < hi) return i; }
+          }
+          return -1;
+        };
+        const bSi = sweepAt("bull"), sSi = sweepAt("bear");
+        const bullSweep = bSi >= 0, bearSweep = sSi >= 0;
         const displacement = body > avgBody * 1.35 && body / range > 0.55;
-        const bullMss = last.close > recentHigh;
-        const bearMss = last.close < recentLow;
-        const a = closed[closed.length - 3], b = closed[closed.length - 2], c = last;
+        const refHigh = bullSweep ? Math.max(...closed.slice(bSi === n - 1 ? n - 6 : bSi, n - 1).map(c => c.high)) : Infinity;
+        const refLow = bearSweep ? Math.min(...closed.slice(sSi === n - 1 ? n - 6 : sSi, n - 1).map(c => c.low)) : -Infinity;
+        const bullMss = bullSweep && last.close > refHigh;
+        const bearMss = bearSweep && last.close < refLow;
+        const a = closed[n - 3], c = last;
         const bullFvg = a.high < c.low;
         const bearFvg = a.low > c.high;
         const bull = bullSweep && displacement && bullMss && bullFvg && last.close > last.open;
@@ -2935,6 +3029,7 @@ ${picCheckInstruction}`;
             throw new Error(errData.error || `Candle feed HTTP ${response.status}`);
           }
           const payload = await response.json();
+          { const tfm = {}; (payload.timeframes || []).forEach(i => { tfm[i.granularity] = (i.candles || []).filter(c => c.complete); }); storeCandles(tfm); }
           const results = {};
           (payload.timeframes || []).forEach(item => { results[item.granularity] = inspectCandleStructure(item.candles); });
           SCANNER_TIMEFRAMES.forEach(tf => {
