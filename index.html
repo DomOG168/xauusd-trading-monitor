@@ -734,8 +734,12 @@
             BE នៅ <code>1:1 ឬ 1:1.5</code>។
           </li>
           <li>
-            <strong class="text-white">៥. R:R អប្បបរមា 1:1.2៖</strong>
+            <strong class="text-white">៥. R:R អប្បបរមា 1:1.5៖</strong>
             បើទាបជាងនេះប្រព័ន្ធចេញ <code>NO SETUP</code> ហើយមិនរំកិល SL/TP ដើម្បីកែ R:R ទេ។
+          </li>
+          <li>
+            <strong class="text-white">៦. SL ខាតអតិបរមា $15 (Lot 0.01)៖</strong>
+            បើ SL តាម Structure ខាត ≤ $15 បង្ហាញ Trade Execution ។ បើលើស $15 រង់ចាំ Entry ថ្មីជិតជាង។ SL/TP ត្រូវតាម SMC + ICT ជានិច្ច។
           </li>
         </ul>
         <div class="pt-2 flex justify-end">
@@ -1557,7 +1561,7 @@
       }
 
       // ---- V41 data-driven guards (OANDA candles) ----
-      const MAX_SL_PCT = Number(window.MAX_SL_PCT) || 0.003; // user preference, single source of truth
+      const MAX_SL_USD = Number(window.MAX_SL_USD) || 15; // V42: max estimated loss at fixed lot 0.01 (= $15 = 15 points). Single source of truth.
       let oandaCandleCache = { at: 0, tf: {} };
       function storeCandles(tf) { oandaCandleCache = { at: Date.now(), tf }; }
       async function ensureOandaCandles(force = false) {
@@ -1619,11 +1623,12 @@
         if (atrH1 && Math.abs(entry - lastClose) > 3 * atrH1) {
           return { fail: `Entry ឆ្ងាយពីតម្លៃ OANDA ពេក ($${Math.abs(entry - lastClose).toFixed(2)} > 3×ATR H1) — អាចអានតម្លៃពី Chart ខុស (NO SETUP)។`, warn };
         }
+        // V42: ATR checks are advisory only. SL/TP come from ICT+SMC structure, not from a self-set volatility rule.
         if (atrM15 && riskDistance < 0.8 * atrM15) {
-          return { fail: `SL ($${riskDistance.toFixed(2)}) តូចជាង 0.8×ATR M15 ($${(0.8 * atrM15).toFixed(2)}) ងាយ Stop Hunt/noise (NO SETUP)។`, warn };
+          warn.push(`SL ($${riskDistance.toFixed(2)}) តូចជាង 0.8×ATR M15 ($${(0.8 * atrM15).toFixed(2)}) — ពិនិត្យថា SL នៅក្រោម/លើ Swing និង Liquidity ពិតមែន (ការព្រមាន)។`);
         }
         if (atrH1 && rewardDistance > 3 * atrH1) {
-          return { fail: `TP1 ឆ្ងាយពេក ($${rewardDistance.toFixed(2)} > 3×ATR H1) មិនសមស្របនឹង Volatility (NO SETUP)។`, warn };
+          warn.push(`TP1 ឆ្ងាយ ($${rewardDistance.toFixed(2)} > 3×ATR H1) — ត្រូវប្រាកដថា Liquidity Target នៅមានផ្លូវច្បាស់ (ការព្រមាន)។`);
         }
         const win = h4.slice(-30);
         const hi = Math.max(...win.map(c => c.high)), lo = Math.min(...win.map(c => c.low));
@@ -1747,11 +1752,25 @@
         }
 
         const riskDistance = Math.abs(entry - sl);
-        const maxPreferredSlDistance = entry * MAX_SL_PCT; // User preference: max 0.30%, never squeeze structure.
-        if (riskDistance > maxPreferredSlDistance) {
-          return fail(
-            `Structural SL ឆ្ងាយពេក (${riskDistance.toFixed(2)} points / ${(riskDistance / entry * 100).toFixed(2)}%) លើសកម្រិតដែលអ្នកកំណត់ ${(MAX_SL_PCT * 100).toFixed(2)}%។ មិនត្រូវបង្រួម SL ដោយបង្ខំទេ។ សូមរង់ចាំ Entry នៅជិត protected 15m/30m swing ឬ NO SETUP។`,
+        // V42: the only SL cash cap = max estimated loss $15 at fixed lot 0.01. Below/equal = show Trade Execution.
+        // Above = wait for a better (closer) structural entry. Never squeeze SL inside structure.
+        const slRiskCfg = getRiskSettings();
+        const slLossUsd = riskDistance * slRiskCfg.lot * slRiskCfg.contractSize;
+        if (slLossUsd > MAX_SL_USD) {
+          // V42: NO SETUP badge, but still show the full Trade Execution plan (structure-based) for reference.
+          const rw = Math.abs(tp - entry);
+          const tp2v = Number(String(parsed.tp2_price ?? "").replace(/,/g, ""));
+          const planLine = `${normalizedDirection} ${String(parsed.setup_type || "").toUpperCase() || ""} • Entry ${entry.toFixed(2)} • SL ${sl.toFixed(2)} (ខាត $${slLossUsd.toFixed(2)}) • TP1 ${tp.toFixed(2)}${Number.isFinite(tp2v) && tp2v > 0 ? ` • TP2 ${tp2v.toFixed(2)}` : ""} • R:R 1:${(rw / riskDistance).toFixed(2)}`;
+          parsed.wait_plan_km = planLine;
+          const res = fail(
+            `Signal មានតាម ICT/SMC ប៉ុន្តែ SL ខាត $${slLossUsd.toFixed(2)} លើសកម្រិត $${MAX_SL_USD.toFixed(2)} (Lot 0.01) ដូច្នេះ NO SETUP — ចាំពិចារណា Trade Execution ពេល Entry ជិតជាង។ មិនបង្រួម SL ដោយបង្ខំ។`,
           );
+          res.wait_plan_km = planLine;
+          res.sltp_markdown =
+            `\n\n### 🎯 Trade Execution (ចាំពិចារណា — SL លើស $${MAX_SL_USD.toFixed(2)})\n* **ទិសដៅ:** ${normalizedDirection} (${String(parsed.setup_type || "").toUpperCase() || "—"})\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ • ខាត $${slLossUsd.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (R:R 1:${(rw / riskDistance).toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
+            (Number.isFinite(tp2v) && tp2v > 0 ? `* **TP2:** ${tp2v.toFixed(2)}\n` : "") +
+            `* **ស្ថានភាព:** NO SETUP — SL > $${MAX_SL_USD.toFixed(2)} រង់ចាំ Entry ថ្មីជិត protected 15m/30m swing/POI\n`;
+          return res;
         }
         const rewardDistance = Math.abs(tp - entry);
         const rr = riskDistance > 0 ? rewardDistance / riskDistance : NaN;
@@ -1804,9 +1823,8 @@
         }
         // Advisory only: this does NOT move the structural SL or impose a fixed cash-risk cap.
         // A wide stop must be justified by visible structure; never tighten it arbitrarily.
-        const slPct = riskDistance / entry;
-        if (slPct > MAX_SL_PCT * 0.85) {
-          warn.push(`SL WIDE REVIEW: គម្លាត ${riskDistance.toFixed(2)} points (${(slPct * 100).toFixed(2)}%) ធំគួរឱ្យពិនិត្យ។ ត្រូវប្រៀបធៀបជាមួយ protected swing / OB invalidation ដែលនៅជិតជាង។ កុំបង្រួម SL ដោយចៃដន្យ; បើគ្មាន invalidation ជិតដែលមានភស្តុតាងច្បាស់ សូមបោះបង់ Setup (NO SETUP)។`);
+        if (slLossUsd > MAX_SL_USD * 0.85) {
+          warn.push(`SL WIDE REVIEW: ខាតប្រហែល $${slLossUsd.toFixed(2)} (${riskDistance.toFixed(2)} points) ជិតកម្រិត $${MAX_SL_USD.toFixed(2)}។ ប្រៀបធៀបជាមួយ protected swing / OB invalidation ដែលនៅជិតជាង។ កុំបង្រួម SL ដោយចៃដន្យ។`);
         }
         const tp2 = Number(String(parsed.tp2_price ?? "").replace(/,/g, ""));
         const tp2Ok = Number.isFinite(tp2) && tp2 > 0 && (isBuy ? tp2 > tp : tp2 < tp);
@@ -2032,6 +2050,11 @@
             ${
               parsed?.no_setup_reason_km
                 ? `<p class="text-[11px] text-red-200/85 leading-relaxed">${parsed.no_setup_reason_km}</p>`
+                : ""
+            }
+            ${
+              parsed?.wait_plan_km
+                ? `<div class="mt-1 rounded-lg bg-black/30 border border-white/10 p-2"><div class="text-[10px] font-mono text-instamber font-bold">TRADE EXECUTION (ចាំពិចារណា)</div><p class="text-[11px] font-mono text-gray-200 leading-relaxed">${parsed.wait_plan_km}</p></div>`
                 : ""
             }
           `;
@@ -2725,12 +2748,12 @@ Require a coherent narrative where applicable: HTF bias + Premium/Discount -> li
 TOP-DOWN & REACTION GUARD: If price on 15m/30m/1H is pushing into a major 4H/1H supply/resistance zone, prior swing high/low liquidity pool, or extended impulse leg without a clear pullback to a valid structure POI, flag "NEAR HTF REACTION / DO NOT CHASE" clearly and avoid forcing a weak setup.
 IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a concept exists on the current chart. For every concept explicitly state CONFIRMED / NOT_CONFIRMED / NOT_VISIBLE / NOT_APPLICABLE and cite the timeframe plus the visible swing/zone evidence.
 STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
-FIXED LOT RULE: The trading lot is permanently fixed at 0.01. Do not ask for, infer, or change the lot size. Do not use a user risk budget or a maximum cash-risk threshold to reject a valid setup. Report estimated gross cash loss from structural SL using |Entry - SL| * 0.01 * 100, clearly excluding spread, commission, swap and slippage.
+FIXED LOT RULE: The trading lot is permanently fixed at 0.01. Do not ask for, infer, or change the lot size. Report estimated gross cash loss from structural SL using |Entry - SL| * 0.01 * 100 (= $1 per 1.00 point), clearly excluding spread, commission, swap and slippage. The ONLY cash cap is: estimated SL loss must be <= $15 (15 points at lot 0.01). If a valid setup has SL loss <= $15, it MUST be returned as an actionable BUY_LIMIT/SELL_LIMIT/MARKET Trade Execution (has_setup=true), never as NO_SETUP. If the true structural SL loss is > $15, STILL return has_setup=true with the full structure-based Entry/SL/TP1/TP2 and a Trade Execution section; the app itself will mark it NO SETUP (wait for a closer entry) while still displaying the plan. Never move SL to fit $15.
 
 STRICT COMPACT STRUCTURAL SL PREFERENCE:
 - User wants swing setups with a relatively compact SL and larger/moderate realistic TP. This is a preference filter, NOT permission to move SL inside structure.
 - Use the nearest valid 15m/30m protected swing or refined POI invalidation. Do not default to a distant 1H/4H external swing as the stop anchor when a closer 15m/30m protected structure genuinely invalidates the setup.
-- HARD FILTER: if the true structural Entry-to-SL distance exceeds 0.30% of entry, return NO_SETUP and explain that the valid structure requires a wider stop. Do not tighten the SL to pass this filter. The 0.30% limit is this user's conservative preference, not a universal ICT/SMC rule.
+- HARD FILTER: if the true structural Entry-to-SL loss exceeds $15 at fixed lot 0.01 (15 points), the app will show NO SETUP but still display the Trade Execution plan, so always output the full structural levels. Do not tighten the SL to pass this filter. There is NO percentage cap. TP and SL are derived only from ICT/SMC lesson rules (swing, sweep, OB/FVG, liquidity), never from a self-invented distance.
 - Never output an apparently precise SL if chart resolution cannot identify the swing wick and POI boundary reliably; return NO_SETUP.
 SWING TRADING PROFILE (USER'S PRIMARY STYLE):
 Prioritize selective ICT/SMC swing setups with a compact, but genuinely structural, invalidation distance and a realistic moderate-to-large liquidity target. Do not scalp and do not force a setup merely to create frequent signals.
@@ -2750,7 +2773,7 @@ Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentag
 - Add a volatility-aware buffer outside the anchor, informed by visible wick/ATR when available and live spread. No universal fixed buffer. Never put SL inside the POI, directly on obvious liquidity, or so close that ordinary spread/noise invalidates it.
 - sl_reason must state exact anchor, timeframe, buffer and why nearer candidates are invalid. If chart resolution cannot support reliable price, return NO_SETUP.
 - "Safe" is relative to setup invalidation; no SL is guaranteed safe. Do not arbitrarily widen/tighten an active trade. Post-entry adjustment must be justified by new structure; BE guidance at 1R, or 1.5R only with a confirming structure shift.
-- If SL is above 85% of the 0.30% hard cap, mark WIDE REVIEW. The volatility/spread buffer MUST fit INSIDE the 0.30% cap: if anchor + buffer exceeds 0.30%, return NO_SETUP; never remove the buffer to pass. The app also enforces Premium/Discount (BUY only in discount, SELL only in premium), Killzone for MARKET, SL >= 0.8xATR(M15) and TP1 <= 3xATR(H1) from OANDA candles. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
+- If SL loss is above 85% of the $15 cap, mark WIDE REVIEW. The volatility/spread buffer MUST fit INSIDE the $15 cap: if anchor + buffer exceeds $15, still output the structural levels (app shows NO SETUP + plan); never remove the buffer to pass. The app also enforces Premium/Discount (BUY only in discount, SELL only in premium) and Killzone for MARKET; SL < 0.8xATR(M15) and TP1 > 3xATR(H1) from OANDA candles are warnings only. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
 2) MARKET-REACHABLE TAKE PROFIT:
 - BUY target nearest unswept opposing BSL/EQH/internal swing high first, then external BSL / PDH / PWH / 1H-4H resistance or bearish POI. SELL target nearest unswept opposing SSL/EQL/internal swing low first, then external SSL / PDL / PWL / 1H-4H support or bullish POI.
 - TP1 is the nearest realistic liquidity objective reachable BEFORE a major opposing 4H/1H OB/FVG/supply-demand barrier. Put TP slightly BEFORE that pool for fill likelihood. Do not choose a distant target just to inflate R:R.
