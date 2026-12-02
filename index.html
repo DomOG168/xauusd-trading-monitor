@@ -2986,8 +2986,10 @@ ${picCheckInstruction}`;
       });
     </script>
   
+
 <style id="conditionalAutoScannerVisibility">
-  #autoScannerPanel.is-hidden-by-signal { display: none !important; }
+  #autoScannerPanel { display: none; }
+  #autoScannerPanel.is-visible-for-no-setup { display: block !important; }
 </style>
 <script id="conditionalAutoScannerVisibilityScript">
 (function () {
@@ -2995,39 +2997,29 @@ ${picCheckInstruction}`;
     var panel = document.getElementById('autoScannerPanel');
     var card = document.getElementById('signalSummaryCard');
     if (!panel) return;
-
-    // Before an image has been analyzed, keep the scanner available.
-    var shouldHide = false;
+    var show = false;
     if (card && !card.classList.contains('hidden')) {
-      var cardText = (card.innerText || card.textContent || '').toUpperCase();
-      var noSetup = /\bNO\s*SETUP\b/.test(cardText);
-      var actionable = /\b(?:BUY|SELL)\s+(?:LIMIT|MARKET)\b/.test(cardText);
-      // Hide only when the actual analysis card contains an actionable setup.
-      shouldHide = actionable && !noSetup;
+      var t = (card.innerText || card.textContent || '').toUpperCase();
+      var noSetup = /\bNO\s*SETUP\b/.test(t);
+      var actionable = /\b(?:BUY|SELL)\s+(?:LIMIT|MARKET)\b/.test(t);
+      show = noSetup && !actionable;
     }
-
-    panel.classList.toggle('is-hidden-by-signal', shouldHide);
-    panel.setAttribute('aria-hidden', shouldHide ? 'true' : 'false');
+    panel.classList.toggle('is-visible-for-no-setup', show);
+    panel.setAttribute('aria-hidden', show ? 'false' : 'true');
   }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', updateScannerVisibility);
-  } else {
+  function start() {
     updateScannerVisibility();
+    if (window.MutationObserver && document.body) {
+      new MutationObserver(updateScannerVisibility).observe(document.body, {
+        childList: true, subtree: true, characterData: true,
+        attributes: true, attributeFilter: ['class']
+      });
+    }
+    window.setInterval(updateScannerVisibility, 1500);
   }
-
-  if (window.MutationObserver && document.body) {
-    var observer = new MutationObserver(updateScannerVisibility);
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['class']
-    });
-  }
-  window.addEventListener('load', updateScannerVisibility);
-  window.setInterval(updateScannerVisibility, 1500);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else { start(); }
 })();
 </script>
 
