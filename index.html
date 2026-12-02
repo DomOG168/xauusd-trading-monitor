@@ -2366,16 +2366,6 @@
         return md;
       }
 
-      function updateAutoScannerVisibility(parsed) {
-        const scanner = document.getElementById("autoScannerPanel");
-        if (!scanner) return;
-        // The scanner's polling timer continues running; only its visual panel is toggled.
-        const hasActionableSetup = !!(parsed && parsed.has_setup &&
-          ["BUY", "SELL"].includes(String(parsed.direction || "").trim().toUpperCase()));
-        scanner.classList.toggle("hidden", hasActionableSetup);
-        scanner.setAttribute("aria-hidden", hasActionableSetup ? "true" : "false");
-      }
-
       function displayParsedResult(parsed, options = {}) {
         const preserveTradeState = options.preserveTradeState === true &&
           sameSignalIdentity(parsed, lastParsedResult);
@@ -2396,7 +2386,6 @@
         { const _h = marked.parse(buildConsistentMarkdown(parsed)); if (window.DOMPurify) outputEl.innerHTML = DOMPurify.sanitize(_h); else outputEl.textContent = _h; }
         loadingEl.classList.add("hidden");
         outputEl.classList.remove("hidden");
-        updateAutoScannerVisibility(parsed);
       }
 
       async function callGeminiModelWithRetry(
@@ -2996,5 +2985,51 @@ ${picCheckInstruction}`;
         initTradingViewWidget(currentTVInterval);
       });
     </script>
-  </body>
+  
+<style id="conditionalAutoScannerVisibility">
+  #autoScannerPanel.is-hidden-by-signal { display: none !important; }
+</style>
+<script id="conditionalAutoScannerVisibilityScript">
+(function () {
+  function updateScannerVisibility() {
+    var panel = document.getElementById('autoScannerPanel');
+    var card = document.getElementById('signalSummaryCard');
+    if (!panel) return;
+
+    // Before an image has been analyzed, keep the scanner available.
+    var shouldHide = false;
+    if (card && !card.classList.contains('hidden')) {
+      var cardText = (card.innerText || card.textContent || '').toUpperCase();
+      var noSetup = /\bNO\s*SETUP\b/.test(cardText);
+      var actionable = /\b(?:BUY|SELL)\s+(?:LIMIT|MARKET)\b/.test(cardText);
+      // Hide only when the actual analysis card contains an actionable setup.
+      shouldHide = actionable && !noSetup;
+    }
+
+    panel.classList.toggle('is-hidden-by-signal', shouldHide);
+    panel.setAttribute('aria-hidden', shouldHide ? 'true' : 'false');
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', updateScannerVisibility);
+  } else {
+    updateScannerVisibility();
+  }
+
+  if (window.MutationObserver && document.body) {
+    var observer = new MutationObserver(updateScannerVisibility);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class']
+    });
+  }
+  window.addEventListener('load', updateScannerVisibility);
+  window.setInterval(updateScannerVisibility, 1500);
+})();
+</script>
+
+</body>
 </html>
