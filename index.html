@@ -491,8 +491,8 @@
             </button>
             <button
               type="button"
-              onclick="analyzeAndDrawSignalWithGemini(true)"
-              title="វិភាគរូបដដែលឡើងវិញដោយមិនប្រើ Cache"
+              onclick="analyzeAndDrawSignalWithGemini(false)"
+              title="បង្ហាញលទ្ធផលដែលបានរក្សាទុកសម្រាប់រូបដដែល"
               class="py-3 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs text-neoncyan font-bold transition"
             >
               Re-Run
@@ -1670,6 +1670,12 @@
         }
 
         const riskDistance = Math.abs(entry - sl);
+        const maxPreferredSlDistance = entry * 0.003; // User preference: max 0.30%, never squeeze structure.
+        if (riskDistance > maxPreferredSlDistance) {
+          return fail(
+            `Structural SL ឆ្ងាយពេក (${riskDistance.toFixed(2)} points / ${(riskDistance / entry * 100).toFixed(2)}%) លើសកម្រិតដែលអ្នកកំណត់ 0.30%។ មិនត្រូវបង្រួម SL ដោយបង្ខំទេ។ សូមរង់ចាំ Entry នៅជិត protected 15m/30m swing ឬ NO SETUP។`,
+          );
+        }
         const rewardDistance = Math.abs(tp - entry);
         const rr = riskDistance > 0 ? rewardDistance / riskDistance : NaN;
         if (!Number.isFinite(rr) || riskDistance <= 0) {
@@ -2639,6 +2645,11 @@ IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a
 STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
 FIXED LOT RULE: The trading lot is permanently fixed at 0.01. Do not ask for, infer, or change the lot size. Do not use a user risk budget or a maximum cash-risk threshold to reject a valid setup. Report estimated gross cash loss from structural SL using |Entry - SL| * 0.01 * 100, clearly excluding spread, commission, swap and slippage.
 
+STRICT COMPACT STRUCTURAL SL PREFERENCE:
+- User wants swing setups with a relatively compact SL and larger/moderate realistic TP. This is a preference filter, NOT permission to move SL inside structure.
+- Use the nearest valid 15m/30m protected swing or refined POI invalidation. Do not default to a distant 1H/4H external swing as the stop anchor when a closer 15m/30m protected structure genuinely invalidates the setup.
+- HARD FILTER: if the true structural Entry-to-SL distance exceeds 0.30% of entry, return NO_SETUP and explain that the valid structure requires a wider stop. Do not tighten the SL to pass this filter. The 0.30% limit is this user's conservative preference, not a universal ICT/SMC rule.
+- Never output an apparently precise SL if chart resolution cannot identify the swing wick and POI boundary reliably; return NO_SETUP.
 SWING TRADING PROFILE (USER'S PRIMARY STYLE):
 Prioritize selective ICT/SMC swing setups with a compact, but genuinely structural, invalidation distance and a realistic moderate-to-large liquidity target. Do not scalp and do not force a setup merely to create frequent signals.
 - Prefer entry at/near a refined 15m/30m FVG or OB after a confirmed sweep + displacement + MSS, aligned with 1H/4H context. Prefer the retest that allows the entry to sit close to the protected post-sweep swing.
