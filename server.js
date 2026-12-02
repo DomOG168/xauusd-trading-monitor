@@ -96,13 +96,14 @@ async function getPrice() {
 
 
 const CANDLE_GRANULARITIES = ['M15', 'M30', 'H1', 'H4'];
-async function loadCandles(granularity) {
+async function loadCandles(granularity, count = 100) {
   if (!CANDLE_GRANULARITIES.includes(granularity)) {
     const err = new Error('Unsupported granularity. Use M15, M30, H1, or H4.');
     err.status = 400;
     throw err;
   }
-  const endpoint = `${HOST}/v3/instruments/XAU_USD/candles?granularity=${granularity}&count=100&price=M`;
+  const safeCount = Math.max(100, Math.min(2000, Number(count) || 100));
+  const endpoint = `${HOST}/v3/instruments/XAU_USD/candles?granularity=${granularity}&count=${safeCount}&price=M`;
   const upstream = await fetch(endpoint, {
     headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' },
     signal: AbortSignal.timeout(12000)
@@ -164,6 +165,23 @@ const server = http.createServer(async (req, res) => {
       credentialsConfigured: Boolean(TOKEN && ACCOUNT_ID),
       environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo'
     });
+  }
+
+  if (pathname === '/api/oanda-history' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    if (rateLimited(req)) return sendJson(res, 429, { error: 'Too many requests. Please slow down.' }, { 'Retry-After': '30' });
+    if (!TOKEN) return sendJson(res, 503, { error: 'OANDA_TOKEN is not configured in Render Environment.' });
+    try {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const granularity = url.searchParams.get('granularity') || 'M15';
+      const count = Number(url.searchParams.get('count') || 1000);
+      if (!CANDLE_GRANULARITIES.includes(granularity)) return sendJson(res, 400, { error: 'granularity must be M15, M30, H1, or H4.' });
+      if (!Number.isInteger(count) || count < 100 || count > 2000) return sendJson(res, 400, { error: 'count must be an integer from 100 to 2000.' });
+      const result = await loadCandles(granularity, count);
+      return sendJson(res, 200, { instrument: 'XAU_USD', source: 'OANDA', fetchedAt: new Date().toISOString(), ...result });
+    } catch (error) {
+      return sendJson(res, error.status || 502, { error: error.message || 'OANDA historical candles unavailable.' });
+    }
   }
 
   if (pathname === '/api/oanda-candles' && req.method === 'GET') {
