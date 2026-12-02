@@ -2985,5 +2985,43 @@ ${picCheckInstruction}`;
         initTradingViewWidget(currentTVInterval);
       });
     </script>
-  </body>
+  
+
+<style id="conditionalAutoScannerVisibility">
+  #autoScannerPanel { display: none; }
+  #autoScannerPanel.is-visible-for-no-setup { display: block !important; }
+</style>
+<script id="conditionalAutoScannerVisibilityScript">
+(function () {
+  function updateScannerVisibility() {
+    var panel = document.getElementById('autoScannerPanel');
+    var card = document.getElementById('signalSummaryCard');
+    if (!panel) return;
+    var show = false;
+    if (card && !card.classList.contains('hidden')) {
+      var t = (card.innerText || card.textContent || '').toUpperCase();
+      var noSetup = /\bNO\s*SETUP\b/.test(t);
+      var actionable = /\b(?:BUY|SELL)\s+(?:LIMIT|MARKET)\b/.test(t);
+      show = noSetup && !actionable;
+    }
+    panel.classList.toggle('is-visible-for-no-setup', show);
+    panel.setAttribute('aria-hidden', show ? 'false' : 'true');
+  }
+  function start() {
+    updateScannerVisibility();
+    if (window.MutationObserver && document.body) {
+      new MutationObserver(updateScannerVisibility).observe(document.body, {
+        childList: true, subtree: true, characterData: true,
+        attributes: true, attributeFilter: ['class']
+      });
+    }
+    window.setInterval(updateScannerVisibility, 1500);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else { start(); }
+})();
+</script>
+
+</body>
 </html>
