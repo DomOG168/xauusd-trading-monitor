@@ -2366,6 +2366,16 @@
         return md;
       }
 
+      function updateAutoScannerVisibility(parsed) {
+        const scanner = document.getElementById("autoScannerPanel");
+        if (!scanner) return;
+        // The scanner's polling timer continues running; only its visual panel is toggled.
+        const hasActionableSetup = !!(parsed && parsed.has_setup &&
+          ["BUY", "SELL"].includes(String(parsed.direction || "").trim().toUpperCase()));
+        scanner.classList.toggle("hidden", hasActionableSetup);
+        scanner.setAttribute("aria-hidden", hasActionableSetup ? "true" : "false");
+      }
+
       function displayParsedResult(parsed, options = {}) {
         const preserveTradeState = options.preserveTradeState === true &&
           sameSignalIdentity(parsed, lastParsedResult);
@@ -2386,6 +2396,7 @@
         { const _h = marked.parse(buildConsistentMarkdown(parsed)); if (window.DOMPurify) outputEl.innerHTML = DOMPurify.sanitize(_h); else outputEl.textContent = _h; }
         loadingEl.classList.add("hidden");
         outputEl.classList.remove("hidden");
+        updateAutoScannerVisibility(parsed);
       }
 
       async function callGeminiModelWithRetry(
