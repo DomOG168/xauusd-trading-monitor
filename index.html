@@ -2,7 +2,7 @@
 <html lang="km" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>
       ICT + SMC Institutional Gold Engine (4-TF Signal & Key Levels)
     </title>
@@ -15,6 +15,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="XAU SMC" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="theme-color" content="#080b10" />
 
     <script src="https://cdn.tailwindcss.com/3.4.17"></script>
@@ -109,7 +110,27 @@
         font-size: 0.9em;
       }
     </style>
-  </head>
+      <style>
+      /* V46 clean mobile / iPhone home-screen layout */
+      body{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 12px);overscroll-behavior-y:none}
+      header.sticky{padding-top:calc(env(safe-area-inset-top,0px) + .5rem)}
+      details.v46-fold{border-radius:1rem;border:1px solid rgba(255,255,255,.08);background:rgba(8,11,16,.55)}
+      details.v46-fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.7rem .9rem;font-size:.75rem;font-weight:700;color:#e5e7eb;-webkit-tap-highlight-color:transparent}
+      details.v46-fold>summary::-webkit-details-marker{display:none}
+      details.v46-fold>summary::after{content:"▾";color:#9ca3af;transition:transform .2s}
+      details.v46-fold:not([open])>summary::after{transform:rotate(-90deg)}
+      details.v46-fold>.v46-body{padding:0 .5rem .5rem}
+      details.v46-fold:has(> .v46-body > #v45EvidencePanel.hidden){display:none}
+      .v46-toggle{width:100%;text-align:left;border-radius:1rem;border:1px solid rgba(255,255,255,.08);background:rgba(8,11,16,.55);color:#e5e7eb;font-size:.75rem;font-weight:700;padding:.7rem .9rem;display:flex;justify-content:space-between}
+      @media (max-width:639px){
+        header .v46-brand{display:none}
+        header.sticky{padding-top:calc(env(safe-area-inset-top,0px) + .4rem);padding-bottom:.4rem}
+        #livePriceUpdatedAt,#liveStatusDot{display:none}
+        header nav a{padding:.3rem .6rem}
+        input,select,textarea{font-size:16px!important}
+      }
+    </style>
+</head>
   <body
     class="min-h-screen flex flex-col selection:bg-neoncyan selection:text-void"
   >
@@ -120,7 +141,7 @@
       <div
         class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3"
       >
-        <div class="flex items-center gap-3">
+        <div class="v46-brand flex items-center gap-3">
           <div
             class="w-10 h-10 rounded-xl bg-gradient-to-br from-neoncyan/20 to-emerald-500/10 border border-neoncyan/40 flex items-center justify-center shrink-0"
           >
@@ -242,7 +263,7 @@
       </div>
     </header>
 
-    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-5">
+    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-4 space-y-3 sm:space-y-5">
       <!-- LIVE TRADINGVIEW XAUUSD CHART -->
       <section class="glass-panel rounded-2xl p-4 sm:p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -304,10 +325,10 @@
       </section>
 
       <!-- GEMINI VISION SCREENSHOT SIGNAL & KEY LEVEL OVERLAY SECTION -->
-      <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-5">
         <!-- Upload & Key Zone (5 cols) -->
         <div
-          class="lg:col-span-5 glass-panel rounded-2xl p-5 flex flex-col gap-4"
+          class="lg:col-span-5 glass-panel rounded-2xl p-3.5 sm:p-5 flex flex-col gap-3 sm:gap-4"
         >
           <div class="flex items-center justify-between gap-2">
             <div>
@@ -530,7 +551,7 @@
 
         <!-- Marked Screenshot + Pic Verification + Analysis Output (7 cols) -->
         <div
-          class="lg:col-span-7 glass-panel neon-border rounded-2xl p-5 flex flex-col justify-between min-h-[450px]"
+          class="lg:col-span-7 glass-panel neon-border rounded-2xl p-3.5 sm:p-5 flex flex-col justify-between sm:min-h-[450px]"
         >
           <div class="space-y-4">
             <div
@@ -1702,11 +1723,11 @@
         const eqh=piv.highs.some((a,i)=>piv.highs.slice(i+1).some(b=>Math.abs(a.price-b.price)<=tol && b.i-a.i>=3));
         const eql=piv.lows.some((a,i)=>piv.lows.slice(i+1).some(b=>Math.abs(a.price-b.price)<=tol && b.i-a.i>=3));
         let sweep=null, sweepIndex=-1;
-        for(let i=n-8;i<n-2;i++){
+        for(let i=n-20;i<n-2;i++){
           const prior=c.slice(Math.max(0,i-20),i); if(prior.length<10) continue;
           const hi=Math.max(...prior.map(x=>x.high)), lo=Math.min(...prior.map(x=>x.low)), x=c[i];
-          if(x.low<lo && x.close>lo && (!sweep || x.low<sweep.extreme)){sweep={side:"BULLISH",level:lo,extreme:x.low,time:x.time};sweepIndex=i;}
-          if(x.high>hi && x.close<hi && (!sweep || x.high>sweep.extreme)){sweep={side:"BEARISH",level:hi,extreme:x.high,time:x.time};sweepIndex=i;}
+          if(x.low<lo && x.close>lo){sweep={side:"BULLISH",level:lo,extreme:x.low,time:x.time};sweepIndex=i;}
+          if(x.high>hi && x.close<hi){sweep={side:"BEARISH",level:hi,extreme:x.high,time:x.time};sweepIndex=i;}
         }
         let displacement=false, displacementIndex=-1;
         const avgBody=c.slice(-31,-1).reduce((a,x)=>a+v45Body(x),0)/30;
@@ -1727,7 +1748,7 @@
         }
         let ob=false,obZone=null;
         if(displacementIndex>0){for(let i=displacementIndex-1;i>=Math.max(0,displacementIndex-5);i--){const x=c[i];if((sweep?.side==="BULLISH"&&x.close<x.open)||(sweep?.side==="BEARISH"&&x.close>x.open)){ob=true;obZone={low:x.low,high:x.high};break;}}}
-        const recentHighs=piv.highs.filter(x=>x.i>=n-35), recentLows=piv.lows.filter(x=>x.i>=n-35);
+        const recentHighs=piv.highs.filter(x=>x.i>=n-60), recentLows=piv.lows.filter(x=>x.i>=n-60);
         let bias="NEUTRAL";
         if(recentHighs.length>=2&&recentLows.length>=2){const h=recentHighs.slice(-2),l=recentLows.slice(-2);if(h[1].price>h[0].price&&l[1].price>l[0].price)bias="BULLISH";else if(h[1].price<h[0].price&&l[1].price<l[0].price)bias="BEARISH";}
         const score=(sweep?25:0)+(displacement?20:0)+(mss?25:0)+(fvg?15:0)+(ob?5:0)+((eqh||eql)?5:0)+(bias!=="NEUTRAL"?5:0);
@@ -1737,12 +1758,12 @@
         const tf=oandaCandleCache.tf||{};
         const by={M15:v45AnalyzeTf(tf.M15),M30:v45AnalyzeTf(tf.M30),H1:v45AnalyzeTf(tf.H1),H4:v45AnalyzeTf(tf.H4)};
         const want=direction==="BUY"?"BULLISH":"BEARISH", opp=direction==="BUY"?"BEARISH":"BULLISH";
-        const lower=[by.M15,by.M30], lowerConfirmed=lower.every(x=>x.ready&&x.sweep?.side===want&&x.displacement&&x.mss&&(x.fvg||x.ob));
-        const higher=[by.H1,by.H4], higherConflict=higher.some(x=>x.ready&&x.bias===opp);
+        const lower=[by.M15,by.M30], lowerConfirmed=lower.some(x=>x.ready&&x.sweep?.side===want&&x.displacement&&x.mss&&(x.fvg||x.ob));
+        const higher=[by.H1,by.H4], higherConflict=(by.H4.ready&&by.H4.bias===opp);
         const higherAligned=higher.some(x=>x.ready&&x.bias===want);
         const dataFresh=Date.now()-oandaCandleCache.at<180000;
         const ready=dataFresh&&Object.values(by).every(x=>x.ready);
-        const components={mtf_alignment:higherAligned&&!higherConflict,liquidity_sweep:lower.every(x=>x.sweep?.side===want),displacement_mss:lower.every(x=>x.displacement&&x.mss),poi_quality:lower.every(x=>x.fvg||x.ob),premium_discount:false,tp_liquidity:false};
+        const components={mtf_alignment:higherAligned&&!higherConflict,liquidity_sweep:lower.some(x=>x.sweep?.side===want),displacement_mss:lower.some(x=>x.displacement&&x.mss),poi_quality:lower.some(x=>x.fvg||x.ob),premium_discount:false,tp_liquidity:false};
         const score=(components.mtf_alignment?20:0)+(components.liquidity_sweep?20:0)+(components.displacement_mss?20:0)+(components.poi_quality?15:0);
         return {version:V45_ENGINE_VERSION,ready,direction,by,lowerConfirmed,higherAligned,higherConflict,components,score,hardPass:ready&&lowerConfirmed&&higherAligned&&!higherConflict,generatedAt:new Date().toISOString()};
       }
@@ -1752,10 +1773,10 @@
         const drHi=v45Num(parsed.dealing_range_high),drLo=v45Num(parsed.dealing_range_low);
         if(drHi&&drLo&&drHi>drLo){const eq=(drHi+drLo)/2;report.components.premium_discount=(direction==="BUY"?entry<=eq:entry>=eq);}
         const tf= oandaCandleCache.tf||{}, m15=report.by.M15;
-        const htfPools=["H1","H4"].flatMap(k=>{const cs=(tf[k]||[]).filter(x=>x.complete);const pv=v45Pivots(cs);const last=cs.length?cs[cs.length-1].close:entry;return direction==="BUY"?pv.highs.map(x=>x.price).filter(x=>x>entry&&x>last):pv.lows.map(x=>x.price).filter(x=>x<entry&&x<last);});
+        const htfPools=["H1","H4"].flatMap(k=>{const cs=(tf[k]||[]).filter(x=>x.complete);const pv=v45Pivots(cs,5,5);const last=cs.length?cs[cs.length-1].close:entry;return direction==="BUY"?pv.highs.map(x=>x.price).filter(x=>x>entry&&x>last):pv.lows.map(x=>x.price).filter(x=>x<entry&&x<last);});
         const targetPool=htfPools.length?(direction==="BUY"?Math.min(...htfPools):Math.max(...htfPools)):null;
         report.target_liquidity_level=targetPool;
-        report.components.tp_liquidity=Number.isFinite(targetPool)&&(direction==="BUY"?tp<targetPool:tp>targetPool);
+        report.components.tp_liquidity=!Number.isFinite(targetPool)||(direction==="BUY"?tp<targetPool:tp>targetPool);
         report.score += (report.components.premium_discount?10:0)+(report.components.tp_liquidity?15:0);
         report.hardPass=report.hardPass&&report.components.premium_discount&&report.components.tp_liquidity&&report.score>=80;
         parsed.v45_quality_score=report.score;
@@ -1807,7 +1828,7 @@
               if(displacement&&mss&&fvg){triggerIndex=j;break;}
             }
             if(triggerIndex<0) continue;
-            const entry=c[triggerIndex].close,risk=Math.abs(entry-sl);
+            const spreadCost=Number(window.BACKTEST_SPREAD)||0.35,entry=c[triggerIndex].close+(dir==="BUY"?spreadCost:-spreadCost),risk=Math.abs(entry-sl);
             if(!Number.isFinite(risk)||risk<=0) continue;
             if(risk>MAX_SL_USD){rejectedRisk++;continue;}
             const tp=entry+(dir==="BUY"?1:-1)*risk*1.5;
@@ -1818,7 +1839,7 @@
               if(slHit){outcome="LOSS";exitIndex=j;break;}
               if(tpHit){outcome="WIN";exitIndex=j;break;}
             }
-            if(outcome==="AMBIGUOUS"){ambiguous++;nextAllowed=exitIndex+1;continue;}
+            if(outcome==="AMBIGUOUS"){ambiguous++;outcome="LOSS";}
             trades++;nextAllowed=exitIndex+1;
             if(outcome==="WIN"){wins++;totalR+=1.5;grossWinR+=1.5;lossStreak=0;}
             else if(outcome==="LOSS"){losses++;totalR-=1;grossLossR+=1;lossStreak++;maxLossStreak=Math.max(maxLossStreak,lossStreak);}
@@ -3378,5 +3399,40 @@ ${picCheckInstruction}`;
 })();
 </script>
 
+    <script>
+      (function () {
+        try {
+          const phone = matchMedia("(max-width:639px)").matches;
+          const pref = (k, d) => { try { const v = localStorage.getItem("v46:" + k); return v === null ? d : v === "1"; } catch (e) { return d; } };
+          const save = (k, v) => { try { localStorage.setItem("v46:" + k, v ? "1" : "0"); } catch (e) {} };
+          const fold = (el, title, open) => {
+            if (!el || el.closest("details.v46-fold")) return null;
+            const d = document.createElement("details"); d.className = "v46-fold"; d.open = pref(title, open);
+            const sm = document.createElement("summary"); sm.textContent = title;
+            const b = document.createElement("div"); b.className = "v46-body";
+            el.parentNode.insertBefore(d, el); b.appendChild(el); d.append(sm, b);
+            d.addEventListener("toggle", () => save(title, d.open));
+            return d;
+          };
+          const chart = document.getElementById("tradingview_xauusd");
+          const sec = chart && chart.closest("section");
+          if (sec) {
+            let open = pref("chart", !phone);
+            const btn = document.createElement("button"); btn.type = "button"; btn.className = "v46-toggle";
+            const paint = () => { btn.innerHTML = "<span>📈 Live Chart XAUUSD</span><span>" + (open ? "▾" : "▸") + "</span>"; sec.style.display = open ? "" : "none"; };
+            btn.onclick = () => { open = !open; save("chart", open); paint(); if (open) setTimeout(() => window.dispatchEvent(new Event("resize")), 80); };
+            sec.parentNode.insertBefore(btn, sec); paint();
+          }
+          const key = document.getElementById("geminiKeyInput");
+          const keyWrap = key && key.parentElement && key.parentElement.parentElement;
+          const kd = keyWrap && keyWrap.querySelector("label") ? fold(keyWrap, "⚙️ Gemini API Key", false) : null;
+          if (kd) setTimeout(() => { try { if (!key.value && localStorage.getItem("v46:⚙️ Gemini API Key") === null) kd.open = true; } catch (e) {} }, 700);
+          fold(document.getElementById("autoScannerPanel"), "🔭 Auto Market Scanner", !phone);
+          fold(document.getElementById("v45EvidencePanel"), "🧪 V45 Evidence (OANDA candles)", !phone);
+          const bt = document.getElementById("v45BacktestPanel");
+          fold(bt && bt.parentElement, "📊 Historical Backtest", false);
+        } catch (e) { console.warn("V46 UI init failed", e); }
+      })();
+    </script>
 </body>
 </html>
