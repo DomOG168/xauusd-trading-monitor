@@ -169,28 +169,73 @@ function trendBias(candles) {
   const hh=highs.at(-1)>highs.at(-2), hl=lows.at(-1)>lows.at(-2), lh=highs.at(-1)<highs.at(-2), ll=lows.at(-1)<lows.at(-2);
   if(hh&&hl) return 'BUY'; if(lh&&ll) return 'SELL'; return 'NEUTRAL';
 }
-function detectSetup(candles, direction) {
-  const a=confirmedCandles(candles); if(a.length<60) return null;
-  const n=a.length, last=a[n-1], pool=a.slice(n-26,n-6), recent=a.slice(n-6,n-1);
-  const poolHigh=Math.max(...pool.map(c=>c.high)), poolLow=Math.min(...pool.map(c=>c.low));
-  const avgRange=recent.reduce((s,c)=>s+(c.high-c.low),0)/recent.length;
-  const range=Math.max(last.high-last.low,1e-6), body=Math.abs(last.close-last.open);
-  const displacement=range>avgRange*1.25 && body/range>=0.62;
-  const bullSweep=last.low<poolLow && last.close>poolLow;
-  const bearSweep=last.high>poolHigh && last.close<poolHigh;
-  const priorSwingHigh=Math.max(...a.slice(n-12,n-1).map(c=>c.high));
-  const priorSwingLow=Math.min(...a.slice(n-12,n-1).map(c=>c.low));
-  const bullMss=last.close>priorSwingHigh, bearMss=last.close<priorSwingLow;
-  const c3=a[n-3]; const bullFvg=c3.high<last.low, bearFvg=c3.low>last.high;
-  if(direction==='BUY' && bullSweep && displacement && bullMss && bullFvg && last.close>last.open) {
-    const entry=(c3.high+last.low)/2; const sl=Math.min(last.low,poolLow)-Math.max(range*0.08,0.05); const risk=entry-sl; const tp=entry+risk*1.5;
-    if(risk>0 && risk<=15 && risk/entry<0.01) return { direction:'BUY', entryLow:Number(c3.high.toFixed(3)), entryHigh:Number(last.low.toFixed(3)), entry:Number(entry.toFixed(3)), sl:Number(sl.toFixed(3)), tp1:Number(tp.toFixed(3)), candleTime:last.time, evidence:['SSL sweep','Bullish displacement','MSS close','Bullish FVG','H4/H1 bullish structure'] };
+function pivotLevels(candles, side, left=2, right=2) {
+  const out=[];
+  for(let i=left;i<candles.length-right;i++){
+    const x=candles[i]; let ok=true;
+    for(let j=i-left;j<=i+right;j++){ if(j===i) continue; if(side==='high' ? candles[j].high>=x.high : candles[j].low<=x.low){ok=false;break;} }
+    if(ok) out.push({price:side==='high'?x.high:x.low,index:i,time:x.time});
   }
-  if(direction==='SELL' && bearSweep && displacement && bearMss && bearFvg && last.close<last.open) {
-    const entry=(c3.low+last.high)/2; const sl=Math.max(last.high,poolHigh)+Math.max(range*0.08,0.05); const risk=sl-entry; const tp=entry-risk*1.5;
-    if(risk>0 && risk<=15 && risk/entry<0.01) return { direction:'SELL', entryLow:Number(last.high.toFixed(3)), entryHigh:Number(c3.low.toFixed(3)), entry:Number(entry.toFixed(3)), sl:Number(sl.toFixed(3)), tp1:Number(tp.toFixed(3)), candleTime:last.time, evidence:['BSL sweep','Bearish displacement','MSS close','Bearish FVG','H4/H1 bearish structure'] };
+  return out;
+}
+function detectSetup(candles, direction, opposingCandles=[]) {
+  const a=confirmedCandles(candles); if(a.length<80) return null;
+  const n=a.length, last=a[n-1];
+  // Find a recent wick sweep of a confirmed liquidity pool, then require later events in order.
+  let sweep=null, sweepIndex=-1;
+  for(let i=Math.max(25,n-18);i<n-5;i++){
+    const prior=a.slice(Math.max(0,i-20),i); if(prior.length<12) continue;
+    const hi=Math.max(...prior.map(c=>c.high)), lo=Math.min(...prior.map(c=>c.low)), x=a[i];
+    if(direction==='BUY' && x.low<lo && x.close>lo){sweep={level:lo,extreme:x.low,time:x.time};sweepIndex=i;}
+    if(direction==='SELL' && x.high>hi && x.close<hi){sweep={level:hi,extreme:x.high,time:x.time};sweepIndex=i;}
   }
-  return null;
+  if(!sweep) return null;
+  const base=a.slice(Math.max(0,sweepIndex-25),sweepIndex+1);
+  const structureRef=direction==='BUY'?Math.max(...base.map(c=>c.high)):Math.min(...base.map(c=>c.low));
+  const priorBodies=a.slice(Math.max(0,sweepIndex-30),sweepIndex).map(c=>Math.abs(c.close-c.open));
+  const avgBody=priorBodies.reduce((x,y)=>x+y,0)/Math.max(1,priorBodies.length);
+  let displacementIndex=-1;
+  for(let i=sweepIndex+1;i<n-2;i++){
+    const x=a[i], range=Math.max(1e-8,x.high-x.low), body=Math.abs(x.close-x.open);
+    const aligned=direction==='BUY'?x.close>x.open&&x.close>x.low+range*.75:x.close<x.open&&x.close<x.low+range*.25;
+    if(aligned&&body>=avgBody*1.35&&body/range>=.55){displacementIndex=i;break;}
+  }
+  if(displacementIndex<0) return null;
+  let mssIndex=-1;
+  for(let i=displacementIndex;i<n-2;i++){
+    if(direction==='BUY'?a[i].close>structureRef:a[i].close<structureRef){mssIndex=i;break;}
+  }
+  if(mssIndex<0) return null;
+  // Require a 3-candle imbalance formed after displacement/MSS and not fully filled by later closes.
+  let fvg=null;
+  for(let i=Math.max(2,mssIndex);i<n;i++){
+    const left=a[i-2], right=a[i];
+    if(direction==='BUY'&&left.high<right.low) fvg={low:left.high,high:right.low,index:i,time:right.time};
+    if(direction==='SELL'&&left.low>right.high) fvg={low:right.high,high:left.low,index:i,time:right.time};
+  }
+  if(!fvg) return null;
+  const later=a.slice(fvg.index+1);
+  const mitigated=direction==='BUY'?later.some(c=>c.low<=fvg.low):later.some(c=>c.high>=fvg.high);
+  const filled=direction==='BUY'?later.some(c=>c.low<=fvg.low):later.some(c=>c.high>=fvg.high);
+  if(filled) return null;
+  // Entry is the midpoint of the active FVG; normalize zone bounds for both directions.
+  const entry=(fvg.low+fvg.high)/2;
+  const sl=direction==='BUY'?Math.min(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.low))-0.05:Math.max(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.high))+0.05;
+  const risk=Math.abs(entry-sl);
+  if(!(risk>0) || risk>15) return null;
+  // TP must be based on a real opposing liquidity pool, not a synthetic 1.5R projection.
+  const pools=[];
+  for(const cs of [a,...opposingCandles.map(confirmedCandles)]){
+    if(!cs||cs.length<15) continue;
+    const ps=pivotLevels(cs,direction==='BUY'?'high':'low',2,2);
+    for(const x of ps){ if(direction==='BUY'&&x.price>entry&&x.price>last.close) pools.push(x.price); if(direction==='SELL'&&x.price<entry&&x.price<last.close) pools.push(x.price); }
+  }
+  const target= pools.length ? (direction==='BUY'?Math.min(...pools):Math.max(...pools)) : null;
+  if(!Number.isFinite(target)) return null;
+  const reward=Math.abs(target-entry), rr=reward/risk;
+  if(rr<1.5) return null;
+  const low=Number(Math.min(fvg.low,fvg.high).toFixed(3)), high=Number(Math.max(fvg.low,fvg.high).toFixed(3));
+  return {direction,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),tp1:Number(target.toFixed(3)),risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),candleTime:a[mssIndex].time,sweepTime:sweep.time,fvgStatus:mitigated?'PARTIALLY_MITIGATED':'FRESH',evidence:['Liquidity wick sweep','Post-sweep displacement','MSS candle close','Post-MSS unfilled FVG','Opposing liquidity TP','H4/H1 aligned structure']};
 }
 async function sendBackgroundPush(candidate) {
   if (!VAPID_PUBLIC || !VAPID_PRIVATE) throw new Error('VAPID keys are not configured');
@@ -207,8 +252,9 @@ async function runBackgroundScan() {
     const [m15,m30,h1,h4]=await Promise.all(['M15','M30','H1','H4'].map(tf=>loadCandles(tf,250)));
     const b4=trendBias(h4.candles), b1=trendBias(h1.candles);
     let direction=(b4===b1 && (b4==='BUY'||b4==='SELL'))?b4:null;
-    const m30s=direction?detectSetup(m30.candles, direction):null;
-    const m15s=direction?detectSetup(m15.candles, direction):null;
+    const opposing=[h1.candles,h4.candles];
+    const m30s=direction?detectSetup(m30.candles, direction, opposing):null;
+    const m15s=direction?detectSetup(m15.candles, direction, opposing):null;
     const candidate=(m30s&&m15s&&m30s.direction===m15s.direction)?m15s:null;
     backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,lastCandidate:candidate};
     if(candidate) {
@@ -276,8 +322,21 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res,201,{ok:true,subscribed:true});
     } catch(e) { return sendJson(res,500,{error:e.message}); }
   }
+  if (pathname === '/api/push-test' && req.method === 'POST') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    if (!VAPID_PUBLIC || !VAPID_PRIVATE || !REDIS_URL || !REDIS_TOKEN) return sendJson(res, 503, { error: 'Push backend setup incomplete.' });
+    try {
+      const subscriptions=await readSubscriptions();
+      if(!subscriptions.length) return sendJson(res, 409, {ok:false,error:'No saved push subscriptions. Enable Background Alerts first.'});
+      const payload=JSON.stringify({title:'XAUUSD Push Test',body:'Background Push Notification is working. This is a test, not a trade signal.',data:{url:process.env.FRONTEND_URL||'https://domog168.github.io/xauusd-trading-monitor/'},tag:'xauusd-push-test'});
+      let sent=0,failed=0; const keep=[];
+      for(const sub of subscriptions){try{await webpush.sendNotification(sub,payload);sent++;keep.push(sub);}catch(e){failed++;if(e.statusCode!==404&&e.statusCode!==410)keep.push(sub);}}
+      await writeSubscriptions(keep);
+      return sendJson(res,200,{ok:sent>0,sent,failed,subscriptions:keep.length});
+    } catch(e) { return sendJson(res,500,{ok:false,error:e.message}); }
+  }
   if (pathname === '/api/background-scanner-status' && req.method === 'GET') {
-    return sendJson(res,200,{...backgroundState,subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN)});
+    return sendJson(res,200,{...backgroundState,subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
   }
 
   if (pathname === '/api/oanda-history' && req.method === 'GET') {

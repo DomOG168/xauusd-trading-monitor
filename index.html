@@ -632,7 +632,7 @@
                 </div>
                 <div class="flex items-center gap-2">
                   <span id="tradeStateBadge" class="px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-bold">NO SETUP</span>
-                  <button id="enableTradeNotifications" type="button" class="px-2.5 py-1.5 rounded-lg bg-neoncyan/15 border border-neoncyan/40 text-neoncyan text-[10px] font-bold">Enable Background Alerts</button>
+                  <button id="enableTradeNotifications" type="button" class="px-2.5 py-1.5 rounded-lg bg-neoncyan/15 border border-neoncyan/40 text-neoncyan text-[10px] font-bold">Enable Background Alerts</button><button id="testPushNotification" type="button" class="px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/20 text-gray-200 text-[10px] font-bold">Test Push</button>
                 </div>
               </div>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-center">
@@ -1013,6 +1013,19 @@
           const result=await save.json(); if(!save.ok) throw new Error(result.error||'រក្សាទុក Subscription មិនបាន។');
           showToast('បានបើក Background Alerts។ Backend នឹងស្កេនរៀងរាល់ 60 វិនាទី។');
         } catch(e) { showToast('មិនអាចបើក Background Alerts៖ '+e.message); console.error(e); }
+      }
+
+      async function testPushNotification() {
+        try {
+          if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Browser មិនគាំទ្រ Web Push។');
+          const reg=await navigator.serviceWorker.getRegistration('./');
+          const sub=reg?await reg.pushManager.getSubscription():null;
+          if(!sub) throw new Error('មិនទាន់ Enable Background Alerts ទេ។ សូម Enable ជាមុន។');
+          const apiBase=(window.OANDA_API_BASE||'').replace(/\/$/,'');
+          const r=await fetch(`${apiBase}/api/push-test`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+          const data=await r.json(); if(!r.ok||!data.ok) throw new Error(data.error||'Push test failed.');
+          showToast(`បានផ្ញើ Test Push (${data.sent})។ សូមពិនិត្យ Notification លើទូរស័ព្ទ។`);
+        } catch(e) { showToast('Test Push មិនជោគជ័យ៖ '+e.message); }
       }
 
       // ---- Session persistence (IndexedDB) -------------------------------------
@@ -1665,12 +1678,12 @@
         const hasRange = Number.isFinite(drHi) && Number.isFinite(drLo) && drLo > 0 && drHi > drLo;
         if (hasRange) {
           const eq = (drHi + drLo) / 2;
-          if (isBuy && entry > eq) return { fail: `BUY Entry ${entry.toFixed(2)} នៅ Premium (លើ 50% EQ ${eq.toFixed(2)} នៃ Dealing Range ${drLo.toFixed(2)}–${drHi.toFixed(2)})។ ICT តម្រូវ BUY ក្នុង Discount (NO SETUP)។`, warn };
-          if (!isBuy && entry < eq) return { fail: `SELL Entry ${entry.toFixed(2)} នៅ Discount (ក្រោម 50% EQ ${eq.toFixed(2)} នៃ Dealing Range ${drLo.toFixed(2)}–${drHi.toFixed(2)})។ ICT តម្រូវ SELL ក្នុង Premium (NO SETUP)។`, warn };
+          const favorable = isBuy ? entry <= eq : entry >= eq;
+          if (!favorable) warn.push(`${isBuy ? "BUY Entry នៅ Premium" : "SELL Entry នៅ Discount"} (EQ ${eq.toFixed(2)} • Range ${drLo.toFixed(2)}–${drHi.toFixed(2)}) — មិនមែន Hard Veto តែមួយឯងទេ; ត្រូវការភស្តុតាង Sweep/MSS/POI និង TP ខ្លាំងជាងធម្មតា។`);
+          else warn.push(`Premium/Discount គាំទ្រទិស៖ EQ ${eq.toFixed(2)} (Range ${drLo.toFixed(2)}–${drHi.toFixed(2)})`);
           if (entry > drHi + 1 || entry < drLo - 1) warn.push(`Entry ${entry.toFixed(2)} នៅក្រៅ Dealing Range ដែល AI ប្រើ (${drLo.toFixed(2)}–${drHi.toFixed(2)}) — ពិនិត្យ Range ឡើងវិញ។`);
-          warn.push(` Premium/Discount៖ EQ ${eq.toFixed(2)} (Range ${drLo.toFixed(2)}–${drHi.toFixed(2)}) • ${isBuy ? "BUY ក្នុង Discount" : "SELL ក្នុង Premium"}`);
         } else {
-          return { fail: "AI មិនបានផ្តល់ Dealing Range High/Low ដែលត្រឹមត្រូវ។ មិនអាចបញ្ជាក់ Premium/Discount តាម ICT បានទេ (NO SETUP).", warn };
+          warn.push("មិនអាចកំណត់ Dealing Range High/Low បានច្បាស់ — Premium/Discount មិនត្រូវបានប្រើជាកត្តាបដិសេធដោយឯកឯងទេ; សូមពិនិត្យ Chart ដោយភ្នែក។");
         }
         const isMarket = setupType.endsWith("_MARKET");
         const soft = (msg) => { if (isMarket) return { fail: msg, warn }; warn.push(msg); return null; };
@@ -1768,14 +1781,21 @@
         const tf=oandaCandleCache.tf||{};
         const by={M15:v45AnalyzeTf(tf.M15),M30:v45AnalyzeTf(tf.M30),H1:v45AnalyzeTf(tf.H1),H4:v45AnalyzeTf(tf.H4)};
         const want=direction==="BUY"?"BULLISH":"BEARISH", opp=direction==="BUY"?"BEARISH":"BULLISH";
-        const lower=[by.M15,by.M30], lowerConfirmed=lower.some(x=>x.ready&&x.sweep?.side===want&&x.displacement&&x.mss&&(x.fvg||x.ob));
-        const higher=[by.H1,by.H4], higherConflict=(by.H4.ready&&by.H4.bias===opp);
-        const higherAligned=higher.some(x=>x.ready&&x.bias===want);
+        const lower=[by.M15,by.M30];
+        // Balanced mode: the complete sequence may be evidenced on either lower TF;
+        // do not require both M15 and M30 to independently repeat every event.
+        const sweepPresent=lower.some(x=>x.ready&&x.sweep?.side===want);
+        const displacementMss=lower.some(x=>x.ready&&x.displacement&&x.mss);
+        const poiPresent=lower.some(x=>x.ready&&(x.fvg||x.ob));
+        const lowerConfirmed=sweepPresent&&displacementMss&&poiPresent;
+        const higherConflict=(by.H1.ready&&by.H1.bias===opp)&&(by.H4.ready&&by.H4.bias===opp);
+        const higherAligned=by.H1.ready&&by.H4.ready&&by.H1.bias===want&&by.H4.bias===want;
+        const higherSupport=lower.some(x=>x.ready) && [by.H1,by.H4].some(x=>x.ready&&x.bias===want);
         const dataFresh=Date.now()-oandaCandleCache.at<180000;
         const ready=dataFresh&&Object.values(by).every(x=>x.ready);
-        const components={mtf_alignment:higherAligned&&!higherConflict,liquidity_sweep:lower.some(x=>x.sweep?.side===want),displacement_mss:lower.some(x=>x.displacement&&x.mss),poi_quality:lower.some(x=>x.fvg||x.ob),premium_discount:false,tp_liquidity:false};
-        const score=(components.mtf_alignment?20:0)+(components.liquidity_sweep?20:0)+(components.displacement_mss?20:0)+(components.poi_quality?15:0);
-        return {version:V45_ENGINE_VERSION,ready,direction,by,lowerConfirmed,higherAligned,higherConflict,components,score,hardPass:ready&&lowerConfirmed&&higherAligned&&!higherConflict,generatedAt:new Date().toISOString()};
+        const components={mtf_alignment:higherAligned&&!higherConflict,htf_support:higherSupport,liquidity_sweep:sweepPresent,displacement_mss:displacementMss,poi_quality:poiPresent,premium_discount:false,tp_liquidity:false};
+        const score=(components.mtf_alignment?20:components.htf_support?12:0)+(components.liquidity_sweep?20:0)+(components.displacement_mss?25:0)+(components.poi_quality?15:0);
+        return {version:V45_ENGINE_VERSION,ready,direction,by,lowerConfirmed,higherAligned,higherConflict,components,score,hardPass:ready&&lowerConfirmed&&!higherConflict,generatedAt:new Date().toISOString()};
       }
       function v45ApplyIndependentValidation(parsed, direction, entry, tp) {
         const report=v45BuildEvidenceReport(direction); parsed.v45_evidence=report;
@@ -1786,16 +1806,19 @@
         const htfPools=["H1","H4"].flatMap(k=>{const cs=(tf[k]||[]).filter(x=>x.complete);const pv=v45Pivots(cs,5,5);const last=cs.length?cs[cs.length-1].close:entry;return direction==="BUY"?pv.highs.map(x=>x.price).filter(x=>x>entry&&x>last):pv.lows.map(x=>x.price).filter(x=>x<entry&&x<last);});
         const targetPool=htfPools.length?(direction==="BUY"?Math.min(...htfPools):Math.max(...htfPools)):null;
         report.target_liquidity_level=targetPool;
-        report.components.tp_liquidity=!Number.isFinite(targetPool)||(direction==="BUY"?tp<targetPool:tp>targetPool);
-        report.score += (report.components.premium_discount?10:0)+(report.components.tp_liquidity?15:0);
-        report.hardPass=report.hardPass&&report.components.premium_discount&&report.components.tp_liquidity&&report.score>=80;
+        report.components.tp_liquidity=Number.isFinite(targetPool)&&(direction==="BUY"?tp<=targetPool:tp>=targetPool);
+        report.score = Math.min(100, report.score + (report.components.premium_discount?10:0) + (report.components.tp_liquidity?15:0));
+        // Premium/Discount is a weighted quality filter, not a universal veto.
+        // TP still must have a defensible opposing-liquidity objective; minimum RR is checked separately.
+        report.hardPass=report.hardPass&&report.components.tp_liquidity&&report.score>=70;
         parsed.v45_quality_score=report.score;
         parsed.v45_quality_label=report.score>=85?"HIGH":report.score>=70?"MODERATE":"LOW";
         const reasons=[];
         if(!report.ready) reasons.push("OANDA data ត្រូវ Fresh ក្នុង 3 នាទី និងមាន M15/M30/H1/H4 យ៉ាងតិច 45 candles ក្នុងមួយ TF");
-        if(!report.lowerConfirmed) reasons.push("M15 និង M30 ត្រូវមាន Sweep → Displacement → MSS និង FVG/OB ដែល Engine ផ្ទៀងផ្ទាត់បាន");
-        if(!report.higherAligned||report.higherConflict) reasons.push("H1/H4 ត្រូវមាន HTF Structure ស្របទិសយ៉ាងតិចមួយ និងគ្មាន TF ផ្ទុយទិស");
-        if(!report.components.premium_discount) reasons.push("Premium/Discount មិនបានឆ្លង Independent Check");
+        if(!report.lowerConfirmed) reasons.push("M30 setup និង M15 trigger ត្រូវបញ្ជាក់ Sweep → Displacement → MSS → FVG/OB ក្នុងលំដាប់ត្រឹមត្រូវ និងស្របទិស");
+        if(report.higherConflict) reasons.push("H1 និង H4 ទាំងពីរបង្ហាញ Structure ផ្ទុយទិស — មិនអនុញ្ញាត Countertrend Setup");
+        else if(!report.higherAligned) reasons.push("HTF មិនទាន់ស្របទាំងពីរ — បន្ថយ Quality Score និងត្រូវពិនិត្យ Chart ដោយប្រុងប្រយ័ត្ន");
+        if(!report.components.premium_discount) reasons.push("Entry មិនទាន់ស្ថិតក្នុង Premium/Discount ដែលគាំទ្រទិស — ដកពិន្ទុ Quality ប៉ុន្តែមិនមែន Hard Veto ដោយឯកឯង");
         if(!report.components.tp_liquidity) reasons.push("TP មិនទាន់ស្ថិតមុន/ជិត External Liquidity ដែលអាចផ្ទៀងផ្ទាត់ពី H1/H4 បាន");
         report.rejection_reasons=reasons;
         return report;
@@ -1805,7 +1828,7 @@
         const labels={M15:"15m",M30:"30m",H1:"1H",H4:"4H"};
         const rows=Object.entries(report.by||{}).map(([tf,x])=>`<div class="rounded-lg bg-obsidian p-2"><div class="flex justify-between"><b class="text-xs">${labels[tf]}</b><b class="text-[10px] ${x.ready?(x.bias==="BULLISH"?"text-instgreen":x.bias==="BEARISH"?"text-instred":"text-gray-300"):"text-instamber"}">${x.ready?x.bias:"NO DATA"}</b></div><div class="text-[10px] text-gray-400 mt-1">${x.reason||x.reason=== ""?x.reason:"—"}</div><div class="text-[10px] text-neoncyan mt-1">Evidence ${x.score||0}/100</div></div>`).join("");
         const ok=report.hardPass;
-        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">V45 INDEPENDENT ICT/SMC EVIDENCE</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${ok?"STRUCTURE CONFIRMED":"NOT CONFIRMED"}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"MODERATE":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>Independent structure checks passed. AI visual confirmation and execution filters are still required.</div>"}`;
+        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">V45 INDEPENDENT ICT/SMC EVIDENCE</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${ok?"STRUCTURE CONFIRMED":"NOT CONFIRMED"}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"BALANCED / VALIDATION REQUIRED":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>Independent structure checks passed. AI visual confirmation and execution filters are still required.</div>"}`;
         panel.classList.remove("hidden");
       }
       function validateSetupBeforeDisplay(parsed) {
@@ -1832,6 +1855,10 @@
           parsed.direction = "NONE";
           parsed.setup_quality = "NONE";
           parsed.no_setup_reason_km = reasonKm;
+          parsed.khmer_summary_markdown = `### លទ្ធផលចុងក្រោយ៖ NO SETUP\n\n${reasonKm}\n\nមិនត្រូវយក Entry / SL / TP ពីការវិភាគដំបូងទៅចូល Trade ទេ។ សូមរង់ចាំ Setup ថ្មីដែលឆ្លងកាត់ការផ្ទៀងផ្ទាត់ទាំងអស់។`;
+          parsed.sltp_markdown = "";
+          parsed.wait_plan_km = "";
+          parsed.entry_price = ""; parsed.sl_price = ""; parsed.tp_price = ""; parsed.tp2_price = "";
           parsed.entry_y_ratio = 0.5;
           parsed.sl_y_ratio = 0.5;
           parsed.tp_y_ratio = 0.5;
@@ -1855,6 +1882,11 @@
             parsed.no_setup_reason_km =
               "មិនទាន់មាន liquidity sweep, displacement/MSS ឬ POI confluence គ្រប់គ្រាន់តាម ICT + SMC នៅលើ 4-TF នេះទេ។";
           }
+          // Keep the final decision consistent with the signal badge; do not leave an AI draft trade plan visible.
+          parsed.has_setup = false; parsed.direction = "NONE"; parsed.setup_quality = "NONE";
+          parsed.khmer_summary_markdown = `### លទ្ធផលចុងក្រោយ៖ NO SETUP\n\n${parsed.no_setup_reason_km}\n\nAnalysis មិនបានបញ្ជាក់ Setup ដែលអាចចូល Trade បានទេ។ សូមរង់ចាំការបញ្ជាក់ថ្មី។`;
+          parsed.sltp_markdown = ""; parsed.wait_plan_km = "";
+          parsed.entry_price = ""; parsed.sl_price = ""; parsed.tp_price = ""; parsed.tp2_price = "";
           return parsed;
         }
 
@@ -1884,12 +1916,14 @@
           ["mss_confirmation", "MSS / CHoCH Candle Close"],
           ["structure", "Market Structure"],
           ["fvg_order_block", "FVG / Order Block POI"],
-          ["htf_bias_confirmation", "4H / 1H HTF Bias"],
-          ["premium_discount", "Premium / Discount"],
         ];
         const missingCore = coreChecks.filter(([key]) => !okStatus(validation[key])).map(([, label]) => label);
         if (missingCore.length) {
           return fail(`មិនទាន់មាន Confirmation គ្រប់គ្រាន់៖ ${missingCore.join(", ")}។ សូមរង់ចាំ មិនត្រូវបង្ខំ Signal ទេ (NO SETUP)។`);
+        }
+        const htfText = String(validation.htf_bias_confirmation || "").toUpperCase();
+        if (/BOTH\s+(H1\s+AND\s+H4|H1\/H4).{0,80}(OPPOS|BEARISH|BULLISH AGAINST)|H1.{0,50}AND.{0,50}H4.{0,80}(OPPOS|CONFLICT)/.test(htfText)) {
+          return fail("H1 និង H4 ទាំងពីរបង្ហាញ Bias ផ្ទុយនឹង Setup — Balanced Mode ក៏មិនអនុញ្ញាតឱ្យចូលប្រឆាំង HTF ទាំងពីរដែរ (NO SETUP)។");
         }
         const entry = Number(
           String(parsed.entry_price ?? "").replace(/,/g, ""),
@@ -2925,7 +2959,7 @@ Analyze the provided charts in 4H, 1H, 30m, and 15m. Respect the uploaded timefr
 ADVANCED ICT + SMC FRAMEWORK — evaluate every item:
 A) MARKET STRUCTURE: Mark external and internal swing highs/lows; distinguish BOS (continuation close beyond a meaningful swing), CHoCH (first meaningful shift against prior structure), and MSS (structure shift supported by displacement). Do not label a wick-only breach as confirmed BOS/MSS without explaining it.
 B) LIQUIDITY: Identify BSL/SSL, EQH/EQL, obvious resting liquidity, previous day/week highs/lows when visible, and whether a sweep actually occurred. A sweep requires taking liquidity and a meaningful rejection/close back; distinguish sweep from a clean breakout. Record the swept level and timeframe.
-C) PREMIUM / DISCOUNT: Define the relevant dealing range from a defensible swing low to swing high; calculate/estimate 50% equilibrium. State whether current price and proposed entry are in Premium, Discount, or near Equilibrium. Do not invent range boundaries. Return the exact dealing range you used as dealing_range_high and dealing_range_low (price numbers read from the chart: the 4H/1H swing low and swing high that define the current leg, never a fixed number of candles). For BUY the proposed entry MUST be in Discount (at/below the 50% equilibrium of THAT range); for SELL in Premium (at/above 50%). Set ict_validation.premium_discount to CONFIRMED only when the chosen range and entry side are visibly supported. If range boundaries cannot be identified defensibly, mark NOT_VISIBLE and return NO_SETUP. If the entry is on the wrong side, choose a refined entry on the correct side or return NO_SETUP.
+C) PREMIUM / DISCOUNT: Define the relevant dealing range from a defensible swing low to swing high; calculate/estimate 50% equilibrium. State whether current price and proposed entry are in Premium, Discount, or near Equilibrium. Do not invent range boundaries. Return the exact dealing range you used as dealing_range_high and dealing_range_low (price numbers read from the chart: the 4H/1H swing low and swing high that define the current leg, never a fixed number of candles). For BUY, Discount is preferred; for SELL, Premium is preferred. Treat the 50% equilibrium as a strong quality filter, not an automatic veto by itself. If entry is on the less favorable side, reduce quality and explain the counter-location; return NO_SETUP only when the location combines with opposing HTF structure, poor POI, or inadequate TP/R:R. Never invent dealing-range boundaries. If range boundaries are not visible, mark NOT_VISIBLE and deduct quality rather than automatically rejecting an otherwise structurally complete setup.
 D) FVG + ORDER BLOCK: Locate bullish/bearish FVGs and OBs, note timeframe, bounds, mitigation/invalidity, and whether displacement created the imbalance. Prefer confluence; do not treat every candle as an OB.
 E) OTE: If a valid impulse leg is identifiable, map the 62%-79% retracement (include 70.5% when useful), state anchor swing points and whether OTE overlaps FVG/OB and premium/discount. If anchors are unclear, report OTE unavailable rather than guessing.
 F) AMD / POWER OF 3: Assess Accumulation, Manipulation (liquidity raid), and Distribution sequence. Identify the evidence and phase; do not force an AMD label if the sequence is not visible.
@@ -2963,7 +2997,7 @@ Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentag
 - Add a volatility-aware buffer outside the anchor, informed by visible wick/ATR when available and live spread. No universal fixed buffer. Never put SL inside the POI, directly on obvious liquidity, or so close that ordinary spread/noise invalidates it.
 - sl_reason must state exact anchor, timeframe, buffer and why nearer candidates are invalid. If chart resolution cannot support reliable price, return NO_SETUP.
 - "Safe" is relative to setup invalidation; no SL is guaranteed safe. Do not arbitrarily widen/tighten an active trade. Post-entry adjustment must be justified by new structure; BE guidance at 1R, or 1.5R only with a confirming structure shift.
-- If SL loss is above 85% of the $15 cap but not above $15, mark WIDE REVIEW. The $15 cap is a final user-defined eligibility filter, not a requirement to force the structural anchor or its buffer inside the cap. If the true anchor + proper buffer exceeds $15, still output the full structural levels (app shows NO SETUP + reference-only Trade Execution); never remove the buffer or move SL to pass. The app also enforces Premium/Discount (BUY only in discount, SELL only in premium) and Killzone for MARKET; SL < 0.8xATR(M15) and TP1 > 3xATR(H1) from OANDA candles are warnings only. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
+- If SL loss is above 85% of the $15 cap but not above $15, mark WIDE REVIEW. The $15 cap is a final user-defined eligibility filter, not a requirement to force the structural anchor or its buffer inside the cap. If the true anchor + proper buffer exceeds $15, still output the full structural levels (app shows NO SETUP + reference-only Trade Execution); never remove the buffer or move SL to pass. The app treats Premium/Discount as a weighted quality factor and enforces Killzone for MARKET; SL < 0.8xATR(M15) and TP1 > 3xATR(H1) from OANDA candles are warnings only. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
 2) MARKET-REACHABLE TAKE PROFIT:
 - BUY target nearest unswept opposing BSL/EQH/internal swing high first, then external BSL / PDH / PWH / 1H-4H resistance or bearish POI. SELL target nearest unswept opposing SSL/EQL/internal swing low first, then external SSL / PDL / PWL / 1H-4H support or bullish POI.
 - TP1 is the nearest realistic liquidity objective reachable BEFORE a major opposing 4H/1H OB/FVG/supply-demand barrier. Put TP slightly BEFORE that pool for fill likelihood. Do not choose a distant target just to inflate R:R.
@@ -2994,7 +3028,7 @@ OUTPUT:
 - In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
 - Provide entry_y_ratio, sl_y_ratio, tp_y_ratio only when levels are clearly visible on image #1; ratios run top-to-bottom from 0.08 to 0.92. If no valid setup, use 0.5 for all ratios.
 - Avoid certainty language. This is chart interpretation, not a guaranteed signal or financial advice. Never claim a concept is confirmed if the image does not support it.
-- STATUS FORMAT: begin each ict_validation field with exactly one keyword: CONFIRMED, NOT_CONFIRMED, NOT_VISIBLE or NOT_APPLICABLE, then the evidence. A setup requires liquidity_sweep, displacement, mss_confirmation, structure, fvg_order_block, htf_bias_confirmation, and premium_discount to be CONFIRMED. For LIMIT require a confirmed FVG/OB POI and a valid pending limit price; the retest may still be pending. For MARKET require poi_retest and entry_trigger CONFIRMED on 15m/30m. Set direction to exactly BUY or SELL (never append LIMIT/MARKET to direction). Set setup_type to BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NONE. Set detected_symbol explicitly and require XAUUSD/Gold.
+- STATUS FORMAT: begin each ict_validation field with exactly one keyword: CONFIRMED, NOT_CONFIRMED, NOT_VISIBLE or NOT_APPLICABLE, then the evidence. BALANCED MODE: A setup requires direct evidence for liquidity_sweep, displacement, mss_confirmation, structure, and at least one valid fvg_order_block POI. These core events must form a coherent Sweep → Displacement → MSS → POI sequence across M15/M30; do not require every event to repeat independently on both timeframes. HTF bias may be aligned or neutral; reject only when BOTH H1 and H4 clearly oppose the proposed direction. Premium/Discount is a weighted quality factor, not an automatic veto by itself, but never invent range boundaries. For LIMIT require a confirmed FVG/OB POI and a valid pending limit price; the retest may still be pending. For MARKET require poi_retest and entry_trigger CONFIRMED on 15m/30m. Retain hard gates for structural SL, TP liquidity, minimum 1:1.5 R:R, price-side validation and the user's $15 risk cap. Set direction to exactly BUY or SELL (never append LIMIT/MARKET to direction). Set setup_type to BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NONE. Set detected_symbol explicitly and require XAUUSD/Gold.
 - Set pic_check.detected_symbol to the symbol read from the charts (e.g. XAUUSD). If it is not XAUUSD/Gold, set has_mismatch=true.
 
 ${liveText} User note: "${userNote}".
@@ -3313,6 +3347,8 @@ ${picCheckInstruction}`;
 
       const notifyBtn = document.getElementById("enableTradeNotifications");
       if (notifyBtn) notifyBtn.addEventListener("click", enableTradeNotifications);
+      const testPushBtn = document.getElementById("testPushNotification");
+      if (testPushBtn) testPushBtn.addEventListener("click", testPushNotification);
       startEngineApp();
       if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./service-worker.js').catch(e=>console.warn('Service worker registration failed',e));
       setInterval(updateCambodiaKillzoneClock, 1000);
