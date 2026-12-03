@@ -2695,6 +2695,25 @@
           }
         }
         if (parsed && parsed.sltp_markdown && currentAnalysisMode !== "keylevels") md += parsed.sltp_markdown;
+        // V50: show the teaching report directly beneath the existing signal/result section.
+        if (currentAnalysisMode !== "keylevels") {
+          const picOk = parsed?.pic_check?.is_valid_chart === true && parsed?.pic_check?.has_mismatch === false;
+          if (picOk) {
+            const reportSections = [
+              ["វិភាគ ICT + SMC ទាំង 4 Timeframes", parsed.timeframe_analysis_km],
+              ["វាយតម្លៃ Setup បច្ចុប្បន្ន", parsed.setup_assessment_km],
+              ["ហេតុផល និងលក្ខខណ្ឌដែលកំពុងរង់ចាំ", parsed.setup_diagnostic_km],
+              ["Conditional Trading Plan — BUY / SELL", parsed.conditional_plan_km],
+              ["មេរៀន ICT + SMC ពី Chart នេះ", parsed.learning_notes_km],
+            ];
+            const rendered = reportSections.map(([title, body]) =>
+              `\n\n### ${title}\n\n${String(body || "មិនមានភស្តុតាងគ្រប់គ្រាន់សម្រាប់ផ្នែកនេះទេ។ មិនត្រូវសន្និដ្ឋានដោយការស្មាន។").trim()}`
+            ).join("");
+            md += `\n\n---\n\n## របាយការណ៍បង្រៀនទីផ្សារ (ICT + SMC)\n${rendered}`;
+          } else {
+            md += "\n\n---\n\n## របាយការណ៍បង្រៀនទីផ្សារ (ICT + SMC)\n\nមិនអាចបង្កើតការវិភាគ 4 TF បានទេ ព្រោះ Pic Check មិនទាន់បញ្ជាក់ថា Chart ត្រឹមត្រូវ។ សូម Upload Chart XAUUSD ដែលមាន 4H / 1H / 30m / 15m ច្បាស់លាស់។";
+          }
+        }
         return md;
       }
 
@@ -3026,6 +3045,15 @@ OUTPUT:
 - BUY_LIMIT must be below current executable Ask; SELL_LIMIT must be above current executable Bid. The app validates BUY_LIMIT against live Ask and SELL_LIMIT against live Bid. BUY_MARKET entry must match current Ask and SELL_MARKET entry must match current Bid within $0.50, with entry_trigger CONFIRMED. If any condition fails, return NO SETUP.
 - Do not call a pullback zone a confirmed entry trigger. Separate a pending limit idea from a confirmed trigger; do not issue an actionable setup if the required sweep/displacement/structure shift is not evidenced.
 - In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
+
+MANDATORY LEARNING REPORT (DISPLAYED DIRECTLY BELOW THE EXISTING RESULT / NO SETUP SECTION):
+Write a detailed, readable Khmer teaching report using the five dedicated schema fields below. Do not return only a short generic reason. Keep the same real-timeframe order and bullet style requested by the user:
+1) timeframe_analysis_km: four clearly separated bullets: **4H (HTF Context)**, **1H (Structure & POI)**, **30m (MTF Development)**, **15m (Trigger / Execution)**. For each TF describe actual visible price action, trend/structure, relevant swing/liquidity levels, sweep status, FVG/OB zones and relation to current price. Include numeric levels ONLY when directly readable from uploaded charts or supported by OANDA candle evidence. Identify the source timeframe for every level. If unclear, write NOT_VISIBLE / UNKNOWN instead of guessing. Distinguish CONFIRMED vs POTENTIAL.
+2) setup_assessment_km: explain current market state and why final status is BUY/SELL or NO SETUP. Describe what has happened already and whether price is in impulse, pullback, reaction, consolidation or a POI. Explain why buying or selling immediately may be premature when relevant.
+3) setup_diagnostic_km: list key checks as CONFIRMED / WAITING / INVALIDATED / NOT_VISIBLE, with evidence and timeframe. State the exact missing confirmation(s) responsible for NO SETUP. Do not report an indicator as confirmed unless evidence is present.
+4) conditional_plan_km: provide separate **BUY SCENARIO** and **SELL SCENARIO**. For each, specify the POI / price zone only when verifiable, the required trigger sequence (e.g. sweep/rejection, displacement, MSS close, POI retest), entry type (limit vs market) and invalidation logic. Show numeric Entry/SL/TP ONLY when a defensible plan passes all price/structure/risk gates; otherwise describe the conditions and say no executable order yet. Do not turn a conditional scenario into a signal.
+5) learning_notes_km: briefly teach the ICT/SMC terms actually used in this report and explain why each matters in this particular chart context. Do not pad with unrelated glossary definitions.
+The report MUST remain visible even when the independent validator converts an AI draft into NO SETUP. The validator's final NO SETUP decision is authoritative for trading; retain the educational narrative as context, clearly noting that it is NOT an executable signal. Never invent missing price levels, candles, timeframe events, or a trade plan.
 - Provide entry_y_ratio, sl_y_ratio, tp_y_ratio only when levels are clearly visible on image #1; ratios run top-to-bottom from 0.08 to 0.92. If no valid setup, use 0.5 for all ratios.
 - Avoid certainty language. This is chart interpretation, not a guaranteed signal or financial advice. Never claim a concept is confirmed if the image does not support it.
 - STATUS FORMAT: begin each ict_validation field with exactly one keyword: CONFIRMED, NOT_CONFIRMED, NOT_VISIBLE or NOT_APPLICABLE, then the evidence. BALANCED MODE: A setup requires direct evidence for liquidity_sweep, displacement, mss_confirmation, structure, and at least one valid fvg_order_block POI. These core events must form a coherent Sweep → Displacement → MSS → POI sequence across M15/M30; do not require every event to repeat independently on both timeframes. HTF bias may be aligned or neutral; reject only when BOTH H1 and H4 clearly oppose the proposed direction. Premium/Discount is a weighted quality factor, not an automatic veto by itself, but never invent range boundaries. For LIMIT require a confirmed FVG/OB POI and a valid pending limit price; the retest may still be pending. For MARKET require poi_retest and entry_trigger CONFIRMED on 15m/30m. Retain hard gates for structural SL, TP liquidity, minimum 1:1.5 R:R, price-side validation and the user's $15 risk cap. Set direction to exactly BUY or SELL (never append LIMIT/MARKET to direction). Set setup_type to BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NONE. Set detected_symbol explicitly and require XAUUSD/Gold.
@@ -3120,6 +3148,11 @@ ${picCheckInstruction}`;
                 ],
               },
               khmer_summary_markdown: { type: "STRING" },
+              timeframe_analysis_km: { type: "STRING" },
+              setup_assessment_km: { type: "STRING" },
+              setup_diagnostic_km: { type: "STRING" },
+              conditional_plan_km: { type: "STRING" },
+              learning_notes_km: { type: "STRING" },
             },
             required: [
               "pic_check",
@@ -3147,6 +3180,11 @@ ${picCheckInstruction}`;
               "tp_y_ratio",
               "ict_validation",
               "khmer_summary_markdown",
+              "timeframe_analysis_km",
+              "setup_assessment_km",
+              "setup_diagnostic_km",
+              "conditional_plan_km",
+              "learning_notes_km",
             ],
           };
         }
