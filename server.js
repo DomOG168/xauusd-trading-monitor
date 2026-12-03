@@ -295,13 +295,45 @@ function extractJsonText(value) {
   throw new Error('Provider returned an empty response');
 }
 function parseProviderJson(raw) {
-  const cleaned = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-  const start = cleaned.indexOf('{'), end = cleaned.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('AI response was not valid JSON');
-  return JSON.parse(cleaned.slice(start, end + 1));
+  let cleaned = String(raw || '').trim();
+  cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  try { return JSON.parse(cleaned); } catch (_) {}
+  // Recover a complete JSON object even if the model adds a short preamble or trailing text.
+  for (let i = 0; i < cleaned.length; i++) {
+    if (cleaned[i] !== '{') continue;
+    let depth = 0, inString = false, escaped = false;
+    for (let j = i; j < cleaned.length; j++) {
+      const ch = cleaned[j];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) {
+        try { return JSON.parse(cleaned.slice(i, j + 1)); } catch (_) { break; }
+      }
+    }
+  }
+  throw new Error(`AI response was not valid JSON (preview: ${cleaned.slice(0, 240).replace(/\s+/g, ' ') || 'empty response'})`);
+}
+function compactPromptForFreeTier(prompt) {
+  let p = String(prompt || '');
+  // These sections repeat the detailed structural rules below; retain their requirements once.
+  p = p.replace(/STRICT COMPACT STRUCTURAL SL PREFERENCE:[\s\S]*?(?=STRUCTURE-LED STOP LOSS & TAKE PROFIT \(HIGHEST PRIORITY\):)/,
+    'SWING PROFILE: Prefer selective swing entries at refined M15/M30 FVG/OB after sweep + displacement + MSS, aligned with H1/H4. Use the nearest genuine protected structural invalidation; never force a tight stop. Prefer realistic liquidity TP1 around 1.5R–2.5R and TP2 only with clear room. If no valid structure or target, return NO_SETUP.\n\n');
+  p = p.replace(/STRUCTURE-LED STOP LOSS & TAKE PROFIT \(HIGHEST PRIORITY\):[\s\S]*?(?=OUTPUT FORMAT:)/,
+    'STRUCTURAL SL/TP (MANDATORY): For BUY, place SL beyond the nearest valid protected M15/M30 swing low, sell-side sweep extreme, or supporting bullish POI invalidation edge; reverse for SELL. Choose the nearest anchor only if a candle close beyond it truly invalidates the setup; otherwise use the next valid anchor or NO_SETUP. Include a volatility/spread-aware buffer and explain anchor, timeframe and buffer. Never use fixed distances or move SL to fit risk. At fixed lot 0.01, estimated gross risk is |Entry-SL|*100; above $15 means reference-only / app NO_SETUP, but still report genuine levels. TP1 is the nearest realistic unswept opposing liquidity before any major opposing H1/H4 POI, placed slightly before the pool. TP2 is optional at the next external pool only if unobstructed. TP1 must achieve at least 1:1.5; otherwise NO_SETUP. Do not invent liquidity or project through opposing HTF barriers.\n\n');
+  p = p.replace(/V45 INSTITUTIONAL EVIDENCE POLICY:[\s\S]*?Analyze the provided charts in 4H, 1H, 30m, and 15m\./,
+    'EVIDENCE POLICY: Visual analysis is a hypothesis; do not invent prices, sweeps, MSS, displacement, FVG, OB or liquidity. The app independently validates OANDA M15/M30/H1/H4 candles. If screenshots conflict with OANDA evidence, explain the conflict and return NO_SETUP. Prefer NO_SETUP over weak evidence. Analyze 4H, 1H, 30m and 15m; respect visible timeframe labels and state uncertainty.');
+  return p;
 }
 function aiPrompt(prompt, schema) {
-  return `${prompt}\n\nOUTPUT CONTRACT: Return exactly one JSON object, no markdown fences. Follow this JSON schema shape and include every required field:\n${JSON.stringify(schema)}\nDo not omit fields. If evidence is unclear use UNKNOWN/NOT_VISIBLE and do not invent prices.`;
+  const compactPrompt = compactPromptForFreeTier(prompt);
+  return `${compactPrompt}\n\nOUTPUT CONTRACT: Return exactly one JSON object, no markdown fences or prose. Follow this JSON schema and include every required field:\n${JSON.stringify(schema)}\nUse UNKNOWN/NOT_VISIBLE when evidence is unclear. Never invent prices.`;
 }
 async function callGeminiVision(prompt, schema, images) {
   const key = process.env.GEMINI_API_KEY;
@@ -334,11 +366,13 @@ async function callOpenRouterVision(prompt, schema, images) {
   const key=process.env.OPENROUTER_API_KEY;
   if(!key) throw new Error('OPENROUTER_API_KEY is missing in Render Environment');
   const content=[{type:'text',text:aiPrompt(prompt,schema)},...images.map(x=>({type:'image_url',image_url:{url:`data:${x.mimeType};base64,${x.data}`}}))];
-  const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json','HTTP-Referer':'https://domog168.github.io/xauusd-trading-monitor/','X-Title':'XAUUSD ICT SMC Monitor'},body:JSON.stringify({model:AI_MODELS.openrouter,messages:[{role:'user',content}],temperature:0,max_tokens:8192,stream:false}),signal:AbortSignal.timeout(90000)});
+  const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json','HTTP-Referer':'https://domog168.github.io/xauusd-trading-monitor/','X-Title':'XAUUSD ICT SMC Monitor'},body:JSON.stringify({model:AI_MODELS.openrouter,messages:[{role:'user',content}],temperature:0,max_tokens:8192,response_format:{type:'json_object'},stream:false}),signal:AbortSignal.timeout(90000)});
   const j=await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(j.error?.message || `OpenRouter HTTP ${r.status}`);
-  const contentOut=j.choices?.[0]?.message?.content || '';
+  const message=j.choices?.[0]?.message || {};
+  const contentOut=message.content || message.output_text || '';
   const raw=typeof contentOut==='string'?contentOut:Array.isArray(contentOut)?contentOut.map(x=>x.text||'').join(''):'';
+  if(!raw) throw new Error(`OpenRouter returned no JSON content (finish_reason: ${j.choices?.[0]?.finish_reason || 'unknown'}; reasoning: ${String(message.reasoning||'').slice(0,160)})`);
   return {model:AI_MODELS.openrouter,analysis:parseProviderJson(raw)};
 }
 function numPrice(v) { const n=Number(String(v??'').replace(/[^0-9.+-]/g,'')); return Number.isFinite(n)?n:null; }

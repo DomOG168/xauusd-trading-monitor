@@ -50,3 +50,10 @@ TEST STATUS
 - Syntax and package/ZIP integrity checks must be run before deployment.
 - Provider live calls require the user's own API keys and cannot be verified from this local build.
 - This is an analysis aid, not automatic order execution or a guarantee of trading results.
+
+
+V52.1 STABILITY FIX
+- All three providers now receive the same compacted ICT/SMC prompt and identical schema.
+- Removed duplicated long SL/TP instruction blocks while preserving structural SL, liquidity TP, 0.01 lot, $15 risk filter, and minimum 1.5R rules. This reduces Groq input-token pressure.
+- OpenRouter requests JSON mode and the parser tolerates a JSON object wrapped in a short preamble/fence; malformed/empty output reports a useful response preview/finish reason.
+- These changes do not guarantee that a free-tier quota will be available. If Groq still returns an ITPM limit, wait for the rolling minute quota to reset or reduce image dimensions in the browser before analysis.
