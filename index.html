@@ -428,9 +428,26 @@
             </div>
           </div>
 
-          <div class="rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-gray-300">
-            <strong class="text-neoncyan">3-AI Secure Analysis</strong>
-            <p class="mt-1">Gemini + Groq + OpenRouter ដំណើរការតាម Render Server។ API Keys មិនត្រូវបានរក្សាទុកក្នុង Browser ទេ។</p>
+          <div>
+            <label class="block text-xs text-gray-400 mb-1"
+              >Gemini API Key (រក្សាទុកក្នុង Browser ផ្ទាល់ខ្លួន)</label
+            >
+            <div class="flex gap-2">
+              <input
+                type="password"
+                id="geminiKeyInput"
+                placeholder="AIza..."
+                oninput="saveGeminiKey()"
+                class="flex-1 bg-void border border-white/15 rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-neoncyan"
+              />
+              <button
+                type="button"
+                onclick="clearGeminiKey()"
+                class="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-300"
+              >
+                លុប Key
+              </button>
+            </div>
           </div>
 
           <label
@@ -766,6 +783,7 @@
     </div>
 
     <script>
+      const STORAGE_KEY = "ict_smc_gemini_api_key";
       const RESULT_CACHE_PREFIX = "ict_smc_result_v15_strict_signal_types_";
       const MAX_IMAGES = 4;
       const ACTIVE_TRADE_STORAGE_KEY = "xauusd_active_trade_v2";
@@ -839,9 +857,27 @@
         }
       }
 
-      // V51 security migration: remove the legacy browser-stored Gemini key.
-      try { localStorage.removeItem("ict_smc_gemini_api_key"); } catch (_) {}
+      function loadSavedGeminiKey() {
+        const input = document.getElementById("geminiKeyInput");
+        if (!input) return;
+        const saved = localStorage.getItem(STORAGE_KEY) || "";
+        if (saved) input.value = saved;
+      }
 
+      function saveGeminiKey() {
+        const input = document.getElementById("geminiKeyInput");
+        if (!input) return;
+        const val = input.value.trim();
+        if (val) localStorage.setItem(STORAGE_KEY, val);
+        else localStorage.removeItem(STORAGE_KEY);
+      }
+
+      function clearGeminiKey() {
+        const input = document.getElementById("geminiKeyInput");
+        if (input) input.value = "";
+        localStorage.removeItem(STORAGE_KEY);
+        showToast("បានលុប Gemini API Key ចេញពី Browser!");
+      }
 
       function initTradingViewWidget(interval = "15") {
         const container = document.getElementById("tradingview_xauusd");
@@ -1320,7 +1356,7 @@
         return new Promise((resolve) => {
           const img = new Image();
           img.onload = () => {
-            const maxSide = 1100;
+            const maxSide = 1400;
             let { width, height } = img;
             if (width > maxSide || height > maxSide) {
               if (width >= height) {
@@ -1336,7 +1372,7 @@
             canvas.height = height;
             const ctx = canvas.getContext("2d");
             ctx.drawImage(img, 0, 0, width, height);
-            const compressedUrl = canvas.toDataURL("image/jpeg", 0.8);
+            const compressedUrl = canvas.toDataURL("image/jpeg", 0.86);
             resolve({
               apiBase64: compressedUrl.split(",")[1],
               apiMimeType: "image/jpeg",
@@ -1349,62 +1385,6 @@
             });
           img.src = dataUrl;
         });
-      }
-
-      async function loadApiImage(img) {
-        const src = `data:${img.apiMimeType || img.mimeType || "image/jpeg"};base64,${img.apiBase64 || img.base64}`;
-        return new Promise((resolve, reject) => {
-          const image = new Image();
-          image.onload = () => resolve(image);
-          image.onerror = () => reject(new Error("មិនអាចរៀបចំរូប Chart សម្រាប់ AI បានទេ។"));
-          image.src = src;
-        });
-      }
-
-      async function makeChartCollage(items, panelPrefix = "Chart", originalUploadStart = 1) {
-        const loaded = await Promise.all(items.map(loadApiImage));
-        const cellW = 1100, cellH = 650, labelH = 36, cols = loaded.length === 1 ? 1 : 2;
-        const rows = Math.ceil(loaded.length / cols);
-        const canvas = document.createElement("canvas");
-        canvas.width = cols * cellW;
-        canvas.height = rows * (cellH + labelH);
-        const ctx = canvas.getContext("2d", { alpha: false });
-        ctx.fillStyle = "#111827";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        loaded.forEach((img, index) => {
-          const col = index % cols, row = Math.floor(index / cols);
-          const x = col * cellW, y = row * (cellH + labelH);
-          ctx.fillStyle = "#1f2937";
-          ctx.fillRect(x, y, cellW, labelH);
-          ctx.fillStyle = "#f9fafb";
-          ctx.font = "bold 22px Arial, sans-serif";
-          ctx.fillText(`${panelPrefix} ${String.fromCharCode(65 + index)} — original upload ${index + originalUploadStart}`, x + 18, y + 29);
-          const scale = Math.min(cellW / img.width, cellH / img.height);
-          const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
-          const dx = x + Math.round((cellW - w) / 2), dy = y + labelH + Math.round((cellH - h) / 2);
-          ctx.fillStyle = "#000000";
-          ctx.fillRect(x, y + labelH, cellW, cellH);
-          ctx.drawImage(img, dx, dy, w, h);
-          ctx.strokeStyle = "#6b7280";
-          ctx.lineWidth = 3;
-          ctx.strokeRect(x + 2, y + 2, cellW - 4, cellH + labelH - 4);
-        });
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
-        return { mimeType: "image/jpeg", data: dataUrl.split(",")[1] };
-      }
-
-      async function buildAiConsensusImages() {
-        const items = uploadedImages.slice(0, MAX_IMAGES);
-        if (currentAnalysisMode === "keylevels" && items.length === 4) {
-          // Keep the master chart untouched so its overlay coordinate system remains valid.
-          const master = { mimeType: items[0].apiMimeType || "image/jpeg", data: items[0].apiBase64 || items[0].base64 };
-          const sources = await makeChartCollage(items.slice(1), "Source chart", 2);
-          return [master, sources];
-        }
-        if (currentAnalysisMode !== "keylevels" && items.length === 4) {
-          return [await makeChartCollage(items, "XAUUSD timeframe panel")];
-        }
-        return items.map(img => ({ mimeType: img.apiMimeType || img.mimeType, data: img.apiBase64 || img.base64 }));
       }
 
       async function handleFiles(files) {
@@ -2705,7 +2685,6 @@
 
       function buildConsistentMarkdown(parsed) {
         let md = parsed.khmer_summary_markdown || "គ្មានសេចក្តីសង្ខេប";
-        if (parsed?.multi_ai_report_km) md = `${parsed.multi_ai_report_km}\n\n---\n\n${md}`;
         if (currentAnalysisMode !== "keylevels" && parsed.has_setup) {
           const entry = Number(String(parsed.entry_price ?? "").replace(/,/g, ""));
           const sl = Number(String(parsed.sl_price ?? "").replace(/,/g, ""));
@@ -2761,7 +2740,95 @@
         outputEl.classList.remove("hidden");
       }
 
+      async function callGeminiModelWithRetry(
+        apiKey,
+        modelName,
+        parts,
+        responseSchema,
+        maxRetries = 1,
+      ) {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+        const loadingText = document.getElementById("visionLoadingText");
+
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          if (userCancelledAnalysis) {
+            throw new Error("អ្នកប្រើប្រាស់បានបោះបង់ការវិភាគ។");
+          }
+
+          if (loadingText) {
+            loadingText.textContent =
+              attempt === 0
+                ? `កំពុង Check Pic និងវិភាគជាមួយ ${modelName} (Max 20s)...`
+                : `Server រវល់ (${modelName}) — សាកម្តងទៀត (${attempt}/${maxRetries})...`;
+          }
+
+          const controller = new AbortController();
+          activeAbortController = controller;
+          const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+          try {
+            const res = await fetch(endpoint, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+              signal: controller.signal,
+              body: JSON.stringify({
+                contents: [{ role: "user", parts }],
+                generationConfig: {
+                  temperature: 0.0,
+                  maxOutputTokens: 4096,
+                  responseMimeType: "application/json",
+                  responseSchema,
+                },
+              }),
+            });
+
+            const data = await res.json();
+            if (res.ok) {
+              return data;
+            }
+
+            const errMsg = data?.error?.message || `Gemini API ${res.status}`;
+            const isHighDemand =
+              res.status === 503 ||
+              res.status === 429 ||
+              /high demand|overloaded|unavailable|quota|rate/i.test(errMsg);
+
+            if (isHighDemand && attempt < maxRetries) {
+              await sleep(600 * (attempt + 1));
+              continue;
+            }
+            throw new Error(errMsg);
+          } catch (err) {
+            if (userCancelledAnalysis) {
+              throw new Error("អ្នកប្រើប្រាស់បានបោះបង់ការវិភាគ។");
+            }
+            if (err?.name === "AbortError") {
+              if (attempt < maxRetries) {
+                await sleep(500);
+                continue;
+              }
+              throw new Error(
+                `${modelName} ឆ្លើយតបយឺតលើស 20 វិនាទី (Timeout)។`,
+              );
+            }
+            throw err;
+          } finally {
+            clearTimeout(timeoutId);
+            if (activeAbortController === controller) {
+              activeAbortController = null;
+            }
+          }
+        }
+      }
+
       async function analyzeAndDrawSignalWithGemini(forceFresh = false) {
+        const apiKey = (
+          document.getElementById("geminiKeyInput")?.value || ""
+        ).trim();
+        if (!apiKey) {
+          showToast("សូមបញ្ចូល Gemini API Key ជាមុនសិន!");
+          return;
+        }
         if (uploadedImages.length === 0) {
           showToast("សូម Upload ឬ Paste រូបភាព Chart ជាមុនសិន!");
           return;
@@ -2817,18 +2884,18 @@
 
         const picCheckInstruction = `
 MANDATORY IMAGE VERIFICATION ("pic_check"):
-${uploadedImages.length === 4 && currentAnalysisMode === "keylevels" ? "Image #1 is the untouched master chart. Image #2 is a collage of the three source charts in panels A-C, corresponding to original uploads 2-4. Inspect each source panel separately." : uploadedImages.length === 4 ? "The four original uploads are combined into one 2x2 composite image. Inspect all four panels A-D independently; the panel labels preserve original upload order. Do not treat the collage as one timeframe." : `Inspect every supplied chart image (original upload count: ${uploadedImages.length}) independently.`}
-1. Verify that each panel/image is an actual financial candlestick chart for XAUUSD / Gold.
-2. Read the exact visible timeframe on each panel/image (15m, 30m, 1H, 4H, etc.) and verify the expected set 15m, 30m, 1H and 4H where four charts are supplied.
-3. Check symbol, duplicate/wrong timeframes, and whether visible prices are consistent with ${liveText || "the current market context"}.
-4. If ANY panel/image is not a trading chart, is the wrong symbol, has duplicate/wrong timeframes, or shows a materially outdated/mismatched price, set "has_mismatch": true (and "is_valid_chart": false if not a chart) and explain the issue in Khmer. Never infer a timeframe from its panel position alone.`;
+1. Check every uploaded image (#1 to #${uploadedImages.length}) to verify:
+   - Is it actually a financial candlestick/trading chart (specifically XAUUSD / Gold)?
+   - What exact timeframe(s) are visible on each image (e.g., 15m, 30m, 1H, 4H, 1D)?
+   - Does the uploaded image match the user's note/expected timeframes, and is the chart price consistent with ${liveText || "current market price"}?
+2. If ANY image is NOT a trading chart, is the wrong symbol, has duplicate/wrong timeframes compared to what was requested or noted, or shows an outdated/mismatched price, set "has_mismatch": true (and "is_valid_chart": false if not a chart) and clearly explain in Khmer in "message_km" what is wrong or mismatched!`;
 
         let promptText = "";
         let responseSchema = null;
 
         if (currentAnalysisMode === "keylevels") {
           promptText = `You are an institutional ICT + SMC XAUUSD Key Levels analyst.
-GOAL: Consolidate the valid 1H, 4H and 1D Key Levels onto ONE chart overlay: uploaded image #1 is the MASTER CHART and the only canvas where lines will be drawn. Images #2 onward are source/reference charts for their stated timeframes. ${uploadedImages.length === 4 ? "Because there are four original uploads, image #2 is a 2x2 collage containing the three source/reference charts in panels A-C; inspect each panel separately and extract their actual timeframe labels." : "Each supplied image after image #1 is an individual source/reference chart."}
+GOAL: Consolidate the valid 1H, 4H and 1D Key Levels onto ONE chart overlay: uploaded image #1 is the MASTER CHART and the only canvas where lines will be drawn. Images #2 onward are source/reference charts for their stated timeframes.
 Selected source timeframes: ${selectedKeyLevelTF}.
 ${liveText} User note: "${userNote}".
 ${picCheckInstruction}
@@ -3122,40 +3189,50 @@ ${picCheckInstruction}`;
           };
         }
 
+        const parts = [
+          { text: promptText },
+          ...uploadedImages.slice(0, MAX_IMAGES).map((img) => ({
+            inlineData: {
+              mimeType: img.apiMimeType || img.mimeType,
+              data: img.apiBase64 || img.base64,
+            },
+          })),
+        ];
+
+        const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+
         try {
-          if (userCancelledAnalysis) throw new Error("អ្នកប្រើប្រាស់បានបោះបង់ការវិភាគ។");
-          const controller = new AbortController();
-          activeAbortController = controller;
-          const timeoutId = setTimeout(() => { controller._timedOut = true; controller.abort(); }, 110000);
-          let consensusResponse;
-          try {
-            const response = await fetch(`${window.OANDA_API_BASE}/api/ai-consensus`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              signal: controller.signal,
-              body: JSON.stringify({
-                prompt: promptText,
-                schema: responseSchema,
-                mode: currentAnalysisMode,
-                images: await buildAiConsensusImages()
-              })
-            });
-            consensusResponse = await response.json().catch(() => ({}));
-            if (!response.ok || !consensusResponse.ok) throw new Error(consensusResponse.error || `3-AI server error HTTP ${response.status}`);
-          } catch (fetchErr) {
-            if (fetchErr && fetchErr.name === "AbortError") {
-              throw new Error(controller._timedOut
-                ? "Server ឆ្លើយតបយូរពេក (>110 វិនាទី)។ Render ប្រហែលកំពុង wake up ឬ AI free-tier រវល់ — សូមរង់ចាំ 1 នាទី រួចព្យាយាមម្តងទៀត។"
-                : "ការវិភាគត្រូវបានបោះបង់។");
+          let data = null;
+          let lastError = null;
+
+          for (const modelName of modelsToTry) {
+            if (userCancelledAnalysis) break;
+            try {
+              data = await callGeminiModelWithRetry(
+                apiKey,
+                modelName,
+                parts,
+                responseSchema,
+                1,
+              );
+              break;
+            } catch (err) {
+              lastError = err;
             }
-            throw fetchErr;
-          } finally {
-            clearTimeout(timeoutId);
-            if (activeAbortController === controller) activeAbortController = null;
           }
-          if (userCancelledAnalysis) throw new Error("អ្នកប្រើប្រាស់បានបោះបង់ការវិភាគ។");
+
+          if (!data) {
+            throw (
+              lastError || new Error("Gemini models are currently unavailable.")
+            );
+          }
+
+          const rawContent =
+            data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
           await ensureOandaCandles(true);
-          const parsed = validateSetupBeforeDisplay(consensusResponse.analysis);
+          const parsed = validateSetupBeforeDisplay(
+            parseJsonSafely(rawContent),
+          );
 
           try {
             sessionStorage.setItem(cacheKey, JSON.stringify(parsed));
@@ -3296,6 +3373,7 @@ ${picCheckInstruction}`;
       }
 
       function startEngineApp() {
+        loadSavedGeminiKey();
         updateRiskSettingsUI();
         updateActiveTradeMonitor();
         restoreActiveTradeMonitor();
@@ -3370,6 +3448,10 @@ ${picCheckInstruction}`;
             d.addEventListener("toggle", () => save(title, d.open));
             return d;
           };
+          const key = document.getElementById("geminiKeyInput");
+          const keyWrap = key && key.parentElement && key.parentElement.parentElement;
+          const kd = keyWrap && keyWrap.querySelector("label") ? fold(keyWrap, "Gemini API Key", false) : null;
+          if (kd) setTimeout(() => { try { if (!key.value && localStorage.getItem("v46:Gemini API Key") === null) kd.open = true; } catch (e) {} }, 700);
           fold(document.getElementById("autoScannerPanel"), "Auto Market Scanner", !phone);
           fold(document.getElementById("v45EvidencePanel"), "V45 Evidence (OANDA candles)", !phone);
         } catch (e) { console.warn("V46 UI init failed", e); }

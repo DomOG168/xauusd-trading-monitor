@@ -36,20 +36,12 @@ let inflight = null;
 // Simple per-IP rate limit: 120 requests / minute.
 const RATE_LIMIT = 120;
 const hits = new Map();
-const aiHits = new Map();
 setInterval(() => hits.clear(), 60000).unref();
-setInterval(() => aiHits.clear(), 600000).unref();
 function rateLimited(req) {
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   const count = (hits.get(ip) || 0) + 1;
   hits.set(ip, count);
   return count > RATE_LIMIT;
-}
-function aiRateLimited(req) {
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
-  const count = (aiHits.get(ip) || 0) + 1;
-  aiHits.set(ip, count);
-  return count > 10; // at most 10 chart-analysis requests per IP per 10 minutes
 }
 
 function sendJson(res, status, payload, extraHeaders = {}) {
@@ -277,210 +269,6 @@ async function runBackgroundScan() {
   finally { backgroundScanBusy=false; }
 }
 
-
-
-// V52: independent three-provider chart analysis using free-tier-capable vision APIs.
-const configuredGeminiModel = String(process.env.GEMINI_MODEL || '').trim();
-const geminiModel = (!configuredGeminiModel || configuredGeminiModel === 'gemini-2.5-flash')
-  ? 'gemini-3.5-flash-lite'
-  : configuredGeminiModel;
-const AI_MODELS = {
-  gemini: geminiModel,
-  groq: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
-  openrouter: process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'
-};
-function extractJsonText(value) {
-  if (typeof value === 'string') return value;
-  if (value && typeof value === 'object') return JSON.stringify(value);
-  throw new Error('Provider returned an empty response');
-}
-function parseProviderJson(raw) {
-  let cleaned = String(raw || '').trim();
-  cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  try { return JSON.parse(cleaned); } catch (_) {}
-  // Recover a complete JSON object even if the model adds a short preamble or trailing text.
-  for (let i = 0; i < cleaned.length; i++) {
-    if (cleaned[i] !== '{') continue;
-    let depth = 0, inString = false, escaped = false;
-    for (let j = i; j < cleaned.length; j++) {
-      const ch = cleaned[j];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (ch === '\\') escaped = true;
-        else if (ch === '"') inString = false;
-        continue;
-      }
-      if (ch === '"') inString = true;
-      else if (ch === '{') depth++;
-      else if (ch === '}' && --depth === 0) {
-        try { return JSON.parse(cleaned.slice(i, j + 1)); } catch (_) { break; }
-      }
-    }
-  }
-  throw new Error(`AI response was not valid JSON (preview: ${cleaned.slice(0, 240).replace(/\s+/g, ' ') || 'empty response'})`);
-}
-function compactPromptForFreeTier(prompt) {
-  let p = String(prompt || '');
-  // These sections repeat the detailed structural rules below; retain their requirements once.
-  p = p.replace(/STRICT COMPACT STRUCTURAL SL PREFERENCE:[\s\S]*?(?=STRUCTURE-LED STOP LOSS & TAKE PROFIT \(HIGHEST PRIORITY\):)/,
-    'SWING PROFILE: Prefer selective swing entries at refined M15/M30 FVG/OB after sweep + displacement + MSS, aligned with H1/H4. Use the nearest genuine protected structural invalidation; never force a tight stop. Prefer realistic liquidity TP1 around 1.5R–2.5R and TP2 only with clear room. If no valid structure or target, return NO_SETUP.\n\n');
-  p = p.replace(/STRUCTURE-LED STOP LOSS & TAKE PROFIT \(HIGHEST PRIORITY\):[\s\S]*?(?=OUTPUT FORMAT:)/,
-    'STRUCTURAL SL/TP (MANDATORY): For BUY, place SL beyond the nearest valid protected M15/M30 swing low, sell-side sweep extreme, or supporting bullish POI invalidation edge; reverse for SELL. Choose the nearest anchor only if a candle close beyond it truly invalidates the setup; otherwise use the next valid anchor or NO_SETUP. Include a volatility/spread-aware buffer and explain anchor, timeframe and buffer. Never use fixed distances or move SL to fit risk. At fixed lot 0.01, estimated gross risk is |Entry-SL|*100; above $15 means reference-only / app NO_SETUP, but still report genuine levels. TP1 is the nearest realistic unswept opposing liquidity before any major opposing H1/H4 POI, placed slightly before the pool. TP2 is optional at the next external pool only if unobstructed. TP1 must achieve at least 1:1.5; otherwise NO_SETUP. Do not invent liquidity or project through opposing HTF barriers.\n\n');
-  p = p.replace(/V45 INSTITUTIONAL EVIDENCE POLICY:[\s\S]*?Analyze the provided charts in 4H, 1H, 30m, and 15m\./,
-    'EVIDENCE POLICY: Visual analysis is a hypothesis; do not invent prices, sweeps, MSS, displacement, FVG, OB or liquidity. The app independently validates OANDA M15/M30/H1/H4 candles. If screenshots conflict with OANDA evidence, explain the conflict and return NO_SETUP. Prefer NO_SETUP over weak evidence. Analyze 4H, 1H, 30m and 15m; respect visible timeframe labels and state uncertainty.');
-  return p;
-}
-function aiPrompt(prompt, schema) {
-  const compactPrompt = compactPromptForFreeTier(prompt);
-  return `${compactPrompt}\n\nOUTPUT CONTRACT: Return exactly one JSON object, no markdown fences or prose. Follow this JSON schema and include every required field:\n${JSON.stringify(schema)}\nUse UNKNOWN/NOT_VISIBLE when evidence is unclear. Never invent prices.`;
-}
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-function isTransientAiError(status, msg) {
-  return [408, 409, 425, 429, 500, 502, 503, 504].includes(status) ||
-    /high demand|overloaded|unavailable|temporar|try again|rate limit|quota|timeout|timed out|fetch failed|ECONNRESET|no JSON content|not valid JSON/i.test(String(msg || ''));
-}
-// Retry a provider call on transient failures (503 / 429 / empty output) with backoff.
-async function withRetry(label, fn, { attempts = 3, baseDelay = 2500 } = {}) {
-  let lastErr;
-  for (let i = 0; i < attempts; i++) {
-    try { return await fn(i); }
-    catch (e) {
-      lastErr = e;
-      if (i === attempts - 1 || !isTransientAiError(e.status, e.message)) break;
-      const wait = Math.min(baseDelay * Math.pow(2, i), 12000) + Math.floor(Math.random() * 800);
-      console.warn(`${label} attempt ${i + 1} failed (${e.status || 'n/a'}): ${String(e.message).slice(0, 160)}; retry in ${wait}ms`);
-      await sleep(wait);
-    }
-  }
-  throw lastErr;
-}
-function httpError(prefix, r, j) {
-  const e = new Error(j?.error?.message || j?.error?.metadata?.raw || (typeof j?.error === 'string' ? j.error : '') || `${prefix} HTTP ${r.status}`);
-  e.status = r.status; return e;
-}
-function listEnv(name, fallback) {
-  return String(process.env[name] ?? fallback).split(',').map(x => x.trim()).filter(Boolean);
-}
-const GEMINI_FALLBACK_MODELS = listEnv('GEMINI_FALLBACK_MODELS', 'gemini-2.5-flash-lite,gemini-2.5-flash');
-const OPENROUTER_FALLBACK_MODELS = listEnv('OPENROUTER_FALLBACK_MODELS', 'google/gemma-3-27b-it:free');
-
-async function callGeminiOnce(model, key, prompt, schema, images) {
-  const parts = [{ text: aiPrompt(prompt, schema) }, ...images.map(x => ({ inlineData: { mimeType: x.mimeType, data: x.data } }))];
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':key},
-    body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{temperature:0,maxOutputTokens:8192,responseMimeType:'application/json',responseSchema:schema}}),
-    signal:AbortSignal.timeout(45000)
-  });
-  const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw httpError('Gemini', r, j);
-  const raw=j.candidates?.[0]?.content?.parts?.map(x=>x.text||'').join('') || '';
-  if(!raw) { const e=new Error(`Gemini returned no content (finishReason: ${j.candidates?.[0]?.finishReason || j.promptFeedback?.blockReason || 'unknown'})`); e.status=503; throw e; }
-  return {model, analysis:parseProviderJson(raw)};
-}
-async function callGeminiVision(prompt, schema, images) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error('GEMINI_API_KEY is missing in Render Environment');
-  const models = [AI_MODELS.gemini, ...GEMINI_FALLBACK_MODELS.filter(m => m !== AI_MODELS.gemini)];
-  let lastErr;
-  for (const model of models) {
-    try { return await withRetry(`Gemini ${model}`, () => callGeminiOnce(model, key, prompt, schema, images), { attempts: 2, baseDelay: 1500 }); }
-    catch (e) { lastErr = e; if (!isTransientAiError(e.status, e.message) && !/not found|not supported|404/i.test(e.message)) break; }
-  }
-  throw lastErr;
-}
-async function callGroqVision(prompt, schema, images) {
-  const key=process.env.GROQ_API_KEY;
-  if(!key) throw new Error('GROQ_API_KEY is missing in Render Environment');
-  if(images.length>3) throw new Error('Groq vision accepts at most 3 images. The frontend should combine four charts into a single composite first.');
-  const content=[{type:'text',text:aiPrompt(prompt,schema)},...images.map(x=>({type:'image_url',image_url:{url:`data:${x.mimeType};base64,${x.data}`}}))];
-  return withRetry('Groq', async () => {
-    const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:AI_MODELS.groq,messages:[{role:'user',content}],temperature:0,max_completion_tokens:8192,response_format:{type:'json_object'},stream:false}),signal:AbortSignal.timeout(40000)});
-    const j=await r.json().catch(()=>({}));
-    if(!r.ok) throw httpError('Groq', r, j);
-    const contentOut=j.choices?.[0]?.message?.content || '';
-    const raw=typeof contentOut==='string'?contentOut:Array.isArray(contentOut)?contentOut.map(x=>x.text||'').join(''):'';
-    return {model:AI_MODELS.groq,analysis:parseProviderJson(raw)};
-  }, { attempts: 2, baseDelay: 2500 });
-}
-// OpenRouter: reasoning models can burn the whole token budget "thinking" (finish_reason: length) and
-// return empty content. Ask for low reasoning effort, give a larger budget, and retry / fall back.
-async function callOpenRouterOnce(model, key, prompt, schema, images, attempt) {
-  const content=[{type:'text',text:aiPrompt(prompt,schema)+(attempt>0?'\n\nIMPORTANT: Think very briefly and output the final JSON object immediately.':'')},...images.map(x=>({type:'image_url',image_url:{url:`data:${x.mimeType};base64,${x.data}`}}))];
-  const body={model,messages:[{role:'user',content}],temperature:0,max_tokens:attempt>0?16000:8000,reasoning:{effort:attempt>0?'minimal':'low'},response_format:{type:'json_object'},stream:false};
-  const send=()=>fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json','HTTP-Referer':'https://domog168.github.io/xauusd-trading-monitor/','X-Title':'XAUUSD ICT SMC Monitor'},body:JSON.stringify(body),signal:AbortSignal.timeout(50000)});
-  let r=await send(); let j=await r.json().catch(()=>({}));
-  if(r.status===400 && /response_format|json_object|reasoning|unsupported/i.test(JSON.stringify(j.error||j))) {
-    // Model/provider rejects an optional parameter: retry without them.
-    delete body.response_format; delete body.reasoning;
-    r=await send(); j=await r.json().catch(()=>({}));
-  }
-  if(!r.ok) throw httpError('OpenRouter', r, j);
-  if(j.error) { const e=new Error(j.error.message||'OpenRouter provider error'); e.status=j.error.code||503; throw e; }
-  const message=j.choices?.[0]?.message || {};
-  const contentOut=message.content || message.output_text || '';
-  let raw=typeof contentOut==='string'?contentOut:Array.isArray(contentOut)?contentOut.map(x=>x.text||'').join(''):'';
-  if(!raw && message.reasoning) raw=String(message.reasoning); // last resort: JSON sometimes ends up in the reasoning field
-  if(!raw) throw new Error(`OpenRouter returned no JSON content (finish_reason: ${j.choices?.[0]?.finish_reason || 'unknown'}; reasoning: ${String(message.reasoning||'').slice(0,160)})`);
-  return {model,analysis:parseProviderJson(raw)};
-}
-async function callOpenRouterVision(prompt, schema, images) {
-  const key=process.env.OPENROUTER_API_KEY;
-  if(!key) throw new Error('OPENROUTER_API_KEY is missing in Render Environment');
-  const models=[AI_MODELS.openrouter,...OPENROUTER_FALLBACK_MODELS.filter(m=>m!==AI_MODELS.openrouter)];
-  let lastErr;
-  for (const model of models) {
-    try { return await withRetry(`OpenRouter ${model}`, i => callOpenRouterOnce(model, key, prompt, schema, images, i), { attempts: 2, baseDelay: 1500 }); }
-    catch (e) { lastErr = e; }
-  }
-  throw lastErr;
-}
-function numPrice(v) { const n=Number(String(v??'').replace(/[^0-9.+-]/g,'')); return Number.isFinite(n)?n:null; }
-function getVote(a) {
-  const t=String(a?.setup_type||'NONE').toUpperCase();
-  if(['BUY_LIMIT','SELL_LIMIT','BUY_MARKET','SELL_MARKET'].includes(t)) return t;
-  const d=String(a?.direction||'').toUpperCase();
-  return a?.has_setup && ['BUY','SELL'].includes(d) ? `${d}_LIMIT` : 'NO_SETUP';
-}
-function levelsCompatible(a,b) {
-  for (const k of ['entry_price','sl_price','tp_price']) {
-    const x=numPrice(a?.[k]), y=numPrice(b?.[k]);
-    if(x===null || y===null || Math.abs(x-y)>(k==='tp_price'?8:3)) return false;
-  }
-  return true;
-}
-function buildThreeAiConsensus(results) {
-  const successful=Object.entries(results).filter(([,v])=>v.ok).map(([provider,v])=>({provider,...v}));
-  const votes=successful.map(x=>({provider:x.provider,model:x.model,vote:getVote(x.analysis),analysis:x.analysis}));
-  const counts={}; for(const x of votes) counts[x.vote]=(counts[x.vote]||0)+1;
-  const winning=Object.entries(counts).filter(([,n])=>n>=2).sort((a,b)=>b[1]-a[1])[0];
-  let final=null, consensus='NO_SETUP', reason='មិនមាន AI យ៉ាងតិច 2/3 យល់ស្របលើប្រភេទ Signal ដូចគ្នា។';
-  if(winning) {
-    consensus=winning[0];
-    const pair=votes.filter(x=>x.vote===consensus).slice(0,2);
-    if(consensus==='NO_SETUP') { final=pair[0].analysis; reason='AI យ៉ាងតិច 2/3 បោះឆ្នោត NO SETUP។'; }
-    else if(levelsCompatible(pair[0].analysis,pair[1].analysis)) { final=pair[0].analysis; reason='AI 2/3 យល់ស្របលើ direction/setup type ហើយ Entry/SL/TP មានភាពជិតគ្នា។'; }
-    else { consensus='NO_SETUP'; final=pair[0].analysis; reason='AI 2/3 យល់ស្របលើទិសដៅ ប៉ុន្តែ Entry/SL/TP ខុសគ្នាច្រើន ដូច្នេះបដិសេធ Signal។'; }
-  } else if(successful.length) { final=successful[0].analysis; }
-  if(!final) throw new Error('មិនមាន AI ណាមួយផ្តល់លទ្ធផលត្រឹមត្រូវ។ ពិនិត្យ API keys និង model settings នៅ Render។');
-  final={...final};
-  if(consensus==='NO_SETUP') { final.has_setup=false; final.direction='NONE'; final.setup_type='NONE'; final.no_setup_reason_km=[final.no_setup_reason_km,reason].filter(Boolean).join(' '); }
-  const report=['### លទ្ធផល 3-AI Vote (Gemini + Groq + OpenRouter)',''];
-  for (const x of votes) {
-    const a=x.analysis||{};
-    const rationale=(x.vote==='NO_SETUP'?a.no_setup_reason_km:a.selection_reason_km)||a.no_setup_reason_km||'មិនបានបញ្ជាក់មូលហេតុ';
-    report.push(`- **${x.provider.toUpperCase()} (${x.model})**: ${x.vote}`);
-    report.push(`  - Entry: ${a.entry_price||'—'} | SL: ${a.sl_price||'—'} | TP1: ${a.tp_price||'—'}`);
-    report.push(`  - មូលហេតុ: ${String(rationale).slice(0,500)}`);
-    if (a.timeframe_analysis_km) report.push(`  - វិភាគ Timeframes: ${String(a.timeframe_analysis_km).slice(0,1400)}`);
-    if (a.setup_assessment_km) report.push(`  - ស្ថានភាព Setup: ${String(a.setup_assessment_km).slice(0,700)}`);
-  }
-  report.push('',`**Consensus: ${consensus}** — ${reason}`,`**AI ឆ្លើយបាន:** ${successful.length}/3`);
-  for(const [name,v] of Object.entries(results)) if(!v.ok) report.push(`- **${name.toUpperCase()}**: ERROR — ${v.error}`);
-  final.multi_ai_report_km=report.join('\n');
-  return {analysis:final,consensus,reason,votes:votes.map(x=>({provider:x.provider,model:x.model,vote:x.vote})),providerStatus:Object.fromEntries(Object.entries(results).map(([k,v])=>[k,{ok:v.ok,error:v.ok?null:v.error,model:v.model||AI_MODELS[k]}]))};
-}
-
 const server = http.createServer(async (req, res) => {
   const origin = (req.headers.origin || '').replace(/\/$/, '');
   const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
@@ -516,50 +304,8 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       service: 'oanda-xauusd-api',
       credentialsConfigured: Boolean(TOKEN && ACCOUNT_ID),
-      environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo',
-      aiProvidersConfigured: { gemini: Boolean(process.env.GEMINI_API_KEY), groq: Boolean(process.env.GROQ_API_KEY), openrouter: Boolean(process.env.OPENROUTER_API_KEY) }
+      environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo'
     });
-  }
-
-
-  if (pathname === '/api/ai-consensus' && req.method === 'POST') {
-    if (!origin || !originAllowed) return sendJson(res,403,{error:'A permitted browser origin is required'});
-    if (aiRateLimited(req)) return sendJson(res,429,{error:'AI analysis rate limit reached. Please wait up to 10 minutes.'},{'Retry-After':'600'});
-    try {
-      const body=await jsonBody(req, 18_000_000);
-      const prompt=String(body.prompt||''); const schema=body.schema; const images=Array.isArray(body.images)?body.images:[];
-      if(!prompt || !schema || !images.length || images.length>4) return sendJson(res,400,{error:'prompt, schema and 1–4 images are required'});
-      for(const img of images) {
-        if(!['image/jpeg','image/png','image/webp','image/gif'].includes(img.mimeType) || typeof img.data!=='string' || !img.data.length || img.data.length>7_000_000) return sendJson(res,400,{error:'Invalid or oversized chart image'});
-      }
-      // Speed: cap each provider, and answer as soon as two providers agree (short grace for the third).
-      const capped=(name,p)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${name} took longer than 75s`)),75000))]);
-      const names=['gemini','groq','openrouter']; const results={};
-      const calls={gemini:callGeminiVision,groq:callGroqVision,openrouter:callOpenRouterVision};
-      const GRACE_MS=Number(process.env.AI_GRACE_MS||5000);
-      await new Promise(resolve=>{
-        let pending=names.length, done=false, grace=null;
-        const finish=()=>{ if(done) return; done=true; clearTimeout(grace); resolve(); };
-        const check=()=>{
-          const ok=Object.values(results).filter(v=>v.ok);
-          if(ok.length>=2 && !grace) {
-            const votes=ok.map(v=>getVote(v.analysis));
-            if(votes.some((v,i)=>votes.indexOf(v)!==i)) grace=setTimeout(finish,GRACE_MS);
-          }
-        };
-        names.forEach(name=>{
-          capped(name,calls[name](prompt,schema,images))
-            .then(v=>{ if(!done) results[name]={ok:true,...v}; }, e=>{ if(!done) results[name]={ok:false,model:AI_MODELS[name],error:String(e?.message||e||'Provider failed')}; })
-            .finally(()=>{ pending--; if(pending===0) finish(); else if(!done) check(); });
-        });
-      });
-      for(const name of names) if(!results[name]) results[name]={ok:false,model:AI_MODELS[name],error:'មិនបានរង់ចាំ — AI 2 ផ្សេងទៀតយល់ស្របរួចហើយ (ដើម្បីឱ្យលឿន)'};
-      if (!Object.values(results).some(v=>v.ok)) {
-        return sendJson(res,502,{ok:false,error:'All AI providers failed. Check Render API keys, free-tier quotas, and model availability.',providerStatus:Object.fromEntries(Object.entries(results).map(([k,v])=>[k,{ok:false,model:v.model,error:v.error}]))});
-      }
-      const consensus=buildThreeAiConsensus(results);
-      return sendJson(res,200,{ok:true,...consensus,generatedAt:new Date().toISOString()});
-    } catch(e) { return sendJson(res,e.message==='Request body too large'?413:500,{ok:false,error:e.message||'3-AI analysis failed'}); }
   }
 
   if (pathname === '/api/push-public-key' && req.method === 'GET') {
