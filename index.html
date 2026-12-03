@@ -131,6 +131,8 @@
         input,select,textarea{font-size:16px!important}
       }
     </style>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta name="theme-color" content="#080b12">
 </head>
   <body
     class="min-h-screen flex flex-col selection:bg-neoncyan selection:text-void"
@@ -630,7 +632,7 @@
                 </div>
                 <div class="flex items-center gap-2">
                   <span id="tradeStateBadge" class="px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-bold">NO SETUP</span>
-                  <button id="enableTradeNotifications" type="button" class="px-2.5 py-1.5 rounded-lg bg-neoncyan/15 border border-neoncyan/40 text-neoncyan text-[10px] font-bold">Enable Notifications</button>
+                  <button id="enableTradeNotifications" type="button" class="px-2.5 py-1.5 rounded-lg bg-neoncyan/15 border border-neoncyan/40 text-neoncyan text-[10px] font-bold">Enable Background Alerts</button>
                 </div>
               </div>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-center">
@@ -995,11 +997,22 @@
       }
 
       async function enableTradeNotifications() {
-        if (!("Notification" in window)) { showToast("Browser នេះមិនគាំទ្រ Notification ទេ។"); return; }
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { showToast('Browser នេះមិនគាំទ្រ Background Push Notification ទេ។'); return; }
         try {
           const permission = await Notification.requestPermission();
-          showToast(permission === "granted" ? "បានបើក Trade Notifications!" : "អ្នកមិនទាន់អនុញ្ញាត Notification ទេ។");
-        } catch (_) { showToast("មិនអាចបើក Notification បានទេ។"); }
+          if (permission !== 'granted') { showToast('សូមអនុញ្ញាត Notification ក្នុង Browser Settings។'); return; }
+          const apiBase=(window.OANDA_API_BASE||'').replace(/\/$/,'');
+          if (!apiBase) throw new Error('Backend URL មិនទាន់កំណត់។');
+          const reg=await navigator.serviceWorker.register('./service-worker.js');
+          const keyRes=await fetch(`${apiBase}/api/push-public-key`); const keyData=await keyRes.json();
+          if(!keyRes.ok||!keyData.publicKey) throw new Error(keyData.error||'មិនអាចទាញយក Push key បាន។');
+          const urlBase64ToUint8Array=(base64String)=>{const padding='='.repeat((4-base64String.length%4)%4);const raw=atob((base64String+padding).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from([...raw].map(c=>c.charCodeAt(0)));};
+          let sub=await reg.pushManager.getSubscription();
+          if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(keyData.publicKey)});
+          const save=await fetch(`${apiBase}/api/push-subscribe`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:sub.toJSON()})});
+          const result=await save.json(); if(!save.ok) throw new Error(result.error||'រក្សាទុក Subscription មិនបាន។');
+          showToast('បានបើក Background Alerts។ Backend នឹងស្កេនរៀងរាល់ 60 វិនាទី។');
+        } catch(e) { showToast('មិនអាចបើក Background Alerts៖ '+e.message); console.error(e); }
       }
 
       // ---- Session persistence (IndexedDB) -------------------------------------
@@ -3279,9 +3292,12 @@ ${picCheckInstruction}`;
       }
 
       function startAutoMarketScanner() {
+        // V48: continuous scanning runs on the backend, even when this page is closed.
         if (scannerTimer) clearInterval(scannerTimer);
-        runAutoMarketScan();
-        scannerTimer = setInterval(runAutoMarketScan, 60000);
+        const badge=document.getElementById('scannerStatusBadge');
+        const guidance=document.getElementById('scannerGuidance');
+        if(badge) badge.textContent='BACKEND ACTIVE';
+        if(guidance) guidance.textContent='Background scanner ដំណើរការនៅ Backend រៀងរាល់ 60 វិនាទី។ ចុច Enable Background Alerts ដើម្បីទទួល Push Notification។';
       }
 
       function startEngineApp() {
@@ -3298,6 +3314,7 @@ ${picCheckInstruction}`;
       const notifyBtn = document.getElementById("enableTradeNotifications");
       if (notifyBtn) notifyBtn.addEventListener("click", enableTradeNotifications);
       startEngineApp();
+      if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./service-worker.js').catch(e=>console.warn('Service worker registration failed',e));
       setInterval(updateCambodiaKillzoneClock, 1000);
       setInterval(() => fetchLiveGoldPrice(false), 2000);
       window.addEventListener("load", () => {
@@ -3308,8 +3325,7 @@ ${picCheckInstruction}`;
   
 
 <style id="conditionalAutoScannerVisibility">
-  #autoScannerPanel { display: none; }
-  #autoScannerPanel.is-visible-for-no-setup { display: block !important; }
+  #autoScannerPanel, #autoScannerPanel.is-visible-for-no-setup { display: none !important; }
 </style>
 <script id="conditionalAutoScannerVisibilityScript">
 (function () {

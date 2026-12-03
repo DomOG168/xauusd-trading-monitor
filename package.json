@@ -4,6 +4,13 @@
   "private": true,
   "description": "Secure OANDA XAUUSD price proxy for the GitHub Pages trading monitor",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=18" }
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
 }

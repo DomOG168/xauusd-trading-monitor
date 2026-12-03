@@ -2,7 +2,7 @@ services:
   - type: web
     name: oanda-xauusd-api
     runtime: node
-    plan: free
+    plan: starter
     buildCommand: npm install
     startCommand: npm start
     envVars:
@@ -14,3 +14,15 @@ services:
         value: demo
       - key: ALLOWED_ORIGIN
         sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: mailto:admin@example.com
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: FRONTEND_URL
+        value: https://domog168.github.io/xauusd-trading-monitor/
