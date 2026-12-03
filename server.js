@@ -279,16 +279,15 @@ async function runBackgroundScan() {
 
 
 
-// V51: independent three-provider chart analysis. API keys stay server-side.
+// V52: independent three-provider chart analysis using free-tier-capable vision APIs.
 const configuredGeminiModel = String(process.env.GEMINI_MODEL || '').trim();
-// Auto-migrate the retired V51 default (or an explicitly copied legacy value) to Google's suggested model.
 const geminiModel = (!configuredGeminiModel || configuredGeminiModel === 'gemini-2.5-flash')
   ? 'gemini-3.5-flash-lite'
   : configuredGeminiModel;
 const AI_MODELS = {
   gemini: geminiModel,
-  openai: process.env.OPENAI_MODEL || 'gpt-4.1-mini',
-  claude: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5'
+  groq: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
+  openrouter: process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'
 };
 function extractJsonText(value) {
   if (typeof value === 'string') return value;
@@ -319,25 +318,28 @@ async function callGeminiVision(prompt, schema, images) {
   const raw=j.candidates?.[0]?.content?.parts?.map(x=>x.text||'').join('') || '';
   return {model, analysis:parseProviderJson(raw)};
 }
-async function callOpenAIVision(prompt, schema, images) {
-  const key=process.env.OPENAI_API_KEY;
-  if(!key) throw new Error('OPENAI_API_KEY is missing in Render Environment');
-  const content=[{type:'input_text',text:aiPrompt(prompt,schema)},...images.map(x=>({type:'input_image',image_url:`data:${x.mimeType};base64,${x.data}`,detail:'high'}))];
-  const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:AI_MODELS.openai,input:[{role:'user',content}],text:{format:{type:'json_object'}},max_output_tokens:8192,store:false}),signal:AbortSignal.timeout(90000)});
+async function callGroqVision(prompt, schema, images) {
+  const key=process.env.GROQ_API_KEY;
+  if(!key) throw new Error('GROQ_API_KEY is missing in Render Environment');
+  if(images.length>3) throw new Error('Groq vision accepts at most 3 images. The frontend should combine four charts into a single composite first.');
+  const content=[{type:'text',text:aiPrompt(prompt,schema)},...images.map(x=>({type:'image_url',image_url:{url:`data:${x.mimeType};base64,${x.data}`}}))];
+  const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:AI_MODELS.groq,messages:[{role:'user',content}],temperature:0,max_completion_tokens:8192,response_format:{type:'json_object'},stream:false}),signal:AbortSignal.timeout(90000)});
   const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(j.error?.message || `OpenAI HTTP ${r.status}`);
-  const raw=(j.output||[]).flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('');
-  return {model:AI_MODELS.openai,analysis:parseProviderJson(raw)};
+  if(!r.ok) throw new Error(j.error?.message || `Groq HTTP ${r.status}`);
+  const contentOut=j.choices?.[0]?.message?.content || '';
+  const raw=typeof contentOut==='string'?contentOut:Array.isArray(contentOut)?contentOut.map(x=>x.text||'').join(''):'';
+  return {model:AI_MODELS.groq,analysis:parseProviderJson(raw)};
 }
-async function callClaudeVision(prompt, schema, images) {
-  const key=process.env.ANTHROPIC_API_KEY;
-  if(!key) throw new Error('ANTHROPIC_API_KEY is missing in Render Environment');
-  const content=[{type:'text',text:aiPrompt(prompt,schema)},...images.map(x=>({type:'image',source:{type:'base64',media_type:x.mimeType,data:x.data}}))];
-  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'x-api-key':key,'anthropic-version':'2023-06-01','content-type':'application/json'},body:JSON.stringify({model:AI_MODELS.claude,max_tokens:8192,temperature:0,messages:[{role:'user',content}]}),signal:AbortSignal.timeout(90000)});
+async function callOpenRouterVision(prompt, schema, images) {
+  const key=process.env.OPENROUTER_API_KEY;
+  if(!key) throw new Error('OPENROUTER_API_KEY is missing in Render Environment');
+  const content=[{type:'text',text:aiPrompt(prompt,schema)},...images.map(x=>({type:'image_url',image_url:{url:`data:${x.mimeType};base64,${x.data}`}}))];
+  const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json','HTTP-Referer':'https://domog168.github.io/xauusd-trading-monitor/','X-Title':'XAUUSD ICT SMC Monitor'},body:JSON.stringify({model:AI_MODELS.openrouter,messages:[{role:'user',content}],temperature:0,max_tokens:8192,stream:false}),signal:AbortSignal.timeout(90000)});
   const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(j.error?.message || `Claude HTTP ${r.status}`);
-  const raw=(j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('');
-  return {model:AI_MODELS.claude,analysis:parseProviderJson(raw)};
+  if(!r.ok) throw new Error(j.error?.message || `OpenRouter HTTP ${r.status}`);
+  const contentOut=j.choices?.[0]?.message?.content || '';
+  const raw=typeof contentOut==='string'?contentOut:Array.isArray(contentOut)?contentOut.map(x=>x.text||'').join(''):'';
+  return {model:AI_MODELS.openrouter,analysis:parseProviderJson(raw)};
 }
 function numPrice(v) { const n=Number(String(v??'').replace(/[^0-9.+-]/g,'')); return Number.isFinite(n)?n:null; }
 function getVote(a) {
@@ -369,7 +371,7 @@ function buildThreeAiConsensus(results) {
   if(!final) throw new Error('មិនមាន AI ណាមួយផ្តល់លទ្ធផលត្រឹមត្រូវ។ ពិនិត្យ API keys និង model settings នៅ Render។');
   final={...final};
   if(consensus==='NO_SETUP') { final.has_setup=false; final.direction='NONE'; final.setup_type='NONE'; final.no_setup_reason_km=[final.no_setup_reason_km,reason].filter(Boolean).join(' '); }
-  const report=['### លទ្ធផល 3-AI Vote',''];
+  const report=['### លទ្ធផល 3-AI Vote (Gemini + Groq + OpenRouter)',''];
   for (const x of votes) {
     const a=x.analysis||{};
     const rationale=(x.vote==='NO_SETUP'?a.no_setup_reason_km:a.selection_reason_km)||a.no_setup_reason_km||'មិនបានបញ្ជាក់មូលហេតុ';
@@ -421,7 +423,7 @@ const server = http.createServer(async (req, res) => {
       service: 'oanda-xauusd-api',
       credentialsConfigured: Boolean(TOKEN && ACCOUNT_ID),
       environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo',
-      aiProvidersConfigured: { gemini: Boolean(process.env.GEMINI_API_KEY), openai: Boolean(process.env.OPENAI_API_KEY), claude: Boolean(process.env.ANTHROPIC_API_KEY) }
+      aiProvidersConfigured: { gemini: Boolean(process.env.GEMINI_API_KEY), groq: Boolean(process.env.GROQ_API_KEY), openrouter: Boolean(process.env.OPENROUTER_API_KEY) }
     });
   }
 
@@ -437,12 +439,12 @@ const server = http.createServer(async (req, res) => {
         if(!['image/jpeg','image/png','image/webp','image/gif'].includes(img.mimeType) || typeof img.data!=='string' || !img.data.length || img.data.length>7_000_000) return sendJson(res,400,{error:'Invalid or oversized chart image'});
       }
       const jobs=await Promise.allSettled([
-        callGeminiVision(prompt,schema,images),callOpenAIVision(prompt,schema,images),callClaudeVision(prompt,schema,images)
+        callGeminiVision(prompt,schema,images),callGroqVision(prompt,schema,images),callOpenRouterVision(prompt,schema,images)
       ]);
-      const names=['gemini','openai','claude']; const results={};
+      const names=['gemini','groq','openrouter']; const results={};
       jobs.forEach((job,i)=>{ const name=names[i]; results[name]=job.status==='fulfilled'?{ok:true,...job.value}:{ok:false,model:AI_MODELS[name],error:String(job.reason?.message||job.reason||'Provider failed')}; });
       if (!Object.values(results).some(v=>v.ok)) {
-        return sendJson(res,502,{ok:false,error:'AI providers all failed. Check Render keys, billing, and model access.',providerStatus:Object.fromEntries(Object.entries(results).map(([k,v])=>[k,{ok:false,model:v.model,error:v.error}]))});
+        return sendJson(res,502,{ok:false,error:'All AI providers failed. Check Render API keys, free-tier quotas, and model availability.',providerStatus:Object.fromEntries(Object.entries(results).map(([k,v])=>[k,{ok:false,model:v.model,error:v.error}]))});
       }
       const consensus=buildThreeAiConsensus(results);
       return sendJson(res,200,{ok:true,...consensus,generatedAt:new Date().toISOString()});

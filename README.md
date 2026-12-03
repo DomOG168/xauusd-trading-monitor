@@ -1,3 +1,5 @@
-# OANDA XAUUSD Active Monitor (V3)
+# XAUUSD ICT + SMC Trading Monitor
 
-Frontend: GitHub Pages (`index.html`, `lessons.html`, `config.js`, `icon.png`). Backend: Render (`server.js`, which also serves these files). See `README-KM.txt` for deployment steps. Never commit OANDA credentials.
+Current update: V52 free-tier 3-AI consensus. See `README-V52-FREE-3AI-KM.txt` for Render setup and deployment steps in Khmer.
+
+The app uses Gemini, Groq Vision, and OpenRouter free vision models. API keys must remain in Render Environment Variables.
