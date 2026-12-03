@@ -17,7 +17,7 @@ Required secrets (never commit these to GitHub or enter them into the browser):
 - ANTHROPIC_API_KEY
 
 Optional model overrides (defaults are already configured):
-- GEMINI_MODEL=gemini-2.5-flash
+- GEMINI_MODEL=gemini-3.5-flash-lite
 - OPENAI_MODEL=gpt-4.1-mini
 - ANTHROPIC_MODEL=claude-sonnet-4-5
 

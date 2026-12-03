@@ -280,8 +280,13 @@ async function runBackgroundScan() {
 
 
 // V51: independent three-provider chart analysis. API keys stay server-side.
+const configuredGeminiModel = String(process.env.GEMINI_MODEL || '').trim();
+// Auto-migrate the retired V51 default (or an explicitly copied legacy value) to Google's suggested model.
+const geminiModel = (!configuredGeminiModel || configuredGeminiModel === 'gemini-2.5-flash')
+  ? 'gemini-3.5-flash-lite'
+  : configuredGeminiModel;
 const AI_MODELS = {
-  gemini: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  gemini: geminiModel,
   openai: process.env.OPENAI_MODEL || 'gpt-4.1-mini',
   claude: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5'
 };
