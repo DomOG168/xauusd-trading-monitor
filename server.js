@@ -36,12 +36,20 @@ let inflight = null;
 // Simple per-IP rate limit: 120 requests / minute.
 const RATE_LIMIT = 120;
 const hits = new Map();
+const aiHits = new Map();
 setInterval(() => hits.clear(), 60000).unref();
+setInterval(() => aiHits.clear(), 600000).unref();
 function rateLimited(req) {
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   const count = (hits.get(ip) || 0) + 1;
   hits.set(ip, count);
   return count > RATE_LIMIT;
+}
+function aiRateLimited(req) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const count = (aiHits.get(ip) || 0) + 1;
+  aiHits.set(ip, count);
+  return count > 10; // at most 10 chart-analysis requests per IP per 10 minutes
 }
 
 function sendJson(res, status, payload, extraHeaders = {}) {
@@ -269,6 +277,109 @@ async function runBackgroundScan() {
   finally { backgroundScanBusy=false; }
 }
 
+
+
+// V51: independent three-provider chart analysis. API keys stay server-side.
+const AI_MODELS = {
+  gemini: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  openai: process.env.OPENAI_MODEL || 'gpt-4.1-mini',
+  claude: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5'
+};
+function extractJsonText(value) {
+  if (typeof value === 'string') return value;
+  if (value && typeof value === 'object') return JSON.stringify(value);
+  throw new Error('Provider returned an empty response');
+}
+function parseProviderJson(raw) {
+  const cleaned = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const start = cleaned.indexOf('{'), end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('AI response was not valid JSON');
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+function aiPrompt(prompt, schema) {
+  return `${prompt}\n\nOUTPUT CONTRACT: Return exactly one JSON object, no markdown fences. Follow this JSON schema shape and include every required field:\n${JSON.stringify(schema)}\nDo not omit fields. If evidence is unclear use UNKNOWN/NOT_VISIBLE and do not invent prices.`;
+}
+async function callGeminiVision(prompt, schema, images) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error('GEMINI_API_KEY is missing in Render Environment');
+  const model = AI_MODELS.gemini;
+  const parts = [{ text: aiPrompt(prompt, schema) }, ...images.map(x => ({ inlineData: { mimeType: x.mimeType, data: x.data } }))];
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':key},
+    body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{temperature:0,maxOutputTokens:8192,responseMimeType:'application/json',responseSchema:schema}}),
+    signal:AbortSignal.timeout(90000)
+  });
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error?.message || `Gemini HTTP ${r.status}`);
+  const raw=j.candidates?.[0]?.content?.parts?.map(x=>x.text||'').join('') || '';
+  return {model, analysis:parseProviderJson(raw)};
+}
+async function callOpenAIVision(prompt, schema, images) {
+  const key=process.env.OPENAI_API_KEY;
+  if(!key) throw new Error('OPENAI_API_KEY is missing in Render Environment');
+  const content=[{type:'input_text',text:aiPrompt(prompt,schema)},...images.map(x=>({type:'input_image',image_url:`data:${x.mimeType};base64,${x.data}`,detail:'high'}))];
+  const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:AI_MODELS.openai,input:[{role:'user',content}],text:{format:{type:'json_object'}},max_output_tokens:8192,store:false}),signal:AbortSignal.timeout(90000)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error?.message || `OpenAI HTTP ${r.status}`);
+  const raw=(j.output||[]).flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('');
+  return {model:AI_MODELS.openai,analysis:parseProviderJson(raw)};
+}
+async function callClaudeVision(prompt, schema, images) {
+  const key=process.env.ANTHROPIC_API_KEY;
+  if(!key) throw new Error('ANTHROPIC_API_KEY is missing in Render Environment');
+  const content=[{type:'text',text:aiPrompt(prompt,schema)},...images.map(x=>({type:'image',source:{type:'base64',media_type:x.mimeType,data:x.data}}))];
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'x-api-key':key,'anthropic-version':'2023-06-01','content-type':'application/json'},body:JSON.stringify({model:AI_MODELS.claude,max_tokens:8192,temperature:0,messages:[{role:'user',content}]}),signal:AbortSignal.timeout(90000)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error?.message || `Claude HTTP ${r.status}`);
+  const raw=(j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('');
+  return {model:AI_MODELS.claude,analysis:parseProviderJson(raw)};
+}
+function numPrice(v) { const n=Number(String(v??'').replace(/[^0-9.+-]/g,'')); return Number.isFinite(n)?n:null; }
+function getVote(a) {
+  const t=String(a?.setup_type||'NONE').toUpperCase();
+  if(['BUY_LIMIT','SELL_LIMIT','BUY_MARKET','SELL_MARKET'].includes(t)) return t;
+  const d=String(a?.direction||'').toUpperCase();
+  return a?.has_setup && ['BUY','SELL'].includes(d) ? `${d}_LIMIT` : 'NO_SETUP';
+}
+function levelsCompatible(a,b) {
+  for (const k of ['entry_price','sl_price','tp_price']) {
+    const x=numPrice(a?.[k]), y=numPrice(b?.[k]);
+    if(x===null || y===null || Math.abs(x-y)>(k==='tp_price'?8:3)) return false;
+  }
+  return true;
+}
+function buildThreeAiConsensus(results) {
+  const successful=Object.entries(results).filter(([,v])=>v.ok).map(([provider,v])=>({provider,...v}));
+  const votes=successful.map(x=>({provider:x.provider,model:x.model,vote:getVote(x.analysis),analysis:x.analysis}));
+  const counts={}; for(const x of votes) counts[x.vote]=(counts[x.vote]||0)+1;
+  const winning=Object.entries(counts).filter(([,n])=>n>=2).sort((a,b)=>b[1]-a[1])[0];
+  let final=null, consensus='NO_SETUP', reason='មិនមាន AI យ៉ាងតិច 2/3 យល់ស្របលើប្រភេទ Signal ដូចគ្នា។';
+  if(winning) {
+    consensus=winning[0];
+    const pair=votes.filter(x=>x.vote===consensus).slice(0,2);
+    if(consensus==='NO_SETUP') { final=pair[0].analysis; reason='AI យ៉ាងតិច 2/3 បោះឆ្នោត NO SETUP។'; }
+    else if(levelsCompatible(pair[0].analysis,pair[1].analysis)) { final=pair[0].analysis; reason='AI 2/3 យល់ស្របលើ direction/setup type ហើយ Entry/SL/TP មានភាពជិតគ្នា។'; }
+    else { consensus='NO_SETUP'; final=pair[0].analysis; reason='AI 2/3 យល់ស្របលើទិសដៅ ប៉ុន្តែ Entry/SL/TP ខុសគ្នាច្រើន ដូច្នេះបដិសេធ Signal។'; }
+  } else if(successful.length) { final=successful[0].analysis; }
+  if(!final) throw new Error('មិនមាន AI ណាមួយផ្តល់លទ្ធផលត្រឹមត្រូវ។ ពិនិត្យ API keys និង model settings នៅ Render។');
+  final={...final};
+  if(consensus==='NO_SETUP') { final.has_setup=false; final.direction='NONE'; final.setup_type='NONE'; final.no_setup_reason_km=[final.no_setup_reason_km,reason].filter(Boolean).join(' '); }
+  const report=['### លទ្ធផល 3-AI Vote',''];
+  for (const x of votes) {
+    const a=x.analysis||{};
+    const rationale=(x.vote==='NO_SETUP'?a.no_setup_reason_km:a.selection_reason_km)||a.no_setup_reason_km||'មិនបានបញ្ជាក់មូលហេតុ';
+    report.push(`- **${x.provider.toUpperCase()} (${x.model})**: ${x.vote}`);
+    report.push(`  - Entry: ${a.entry_price||'—'} | SL: ${a.sl_price||'—'} | TP1: ${a.tp_price||'—'}`);
+    report.push(`  - មូលហេតុ: ${String(rationale).slice(0,500)}`);
+    if (a.timeframe_analysis_km) report.push(`  - វិភាគ Timeframes: ${String(a.timeframe_analysis_km).slice(0,1400)}`);
+    if (a.setup_assessment_km) report.push(`  - ស្ថានភាព Setup: ${String(a.setup_assessment_km).slice(0,700)}`);
+  }
+  report.push('',`**Consensus: ${consensus}** — ${reason}`,`**AI ឆ្លើយបាន:** ${successful.length}/3`);
+  for(const [name,v] of Object.entries(results)) if(!v.ok) report.push(`- **${name.toUpperCase()}**: ERROR — ${v.error}`);
+  final.multi_ai_report_km=report.join('\n');
+  return {analysis:final,consensus,reason,votes:votes.map(x=>({provider:x.provider,model:x.model,vote:x.vote})),providerStatus:Object.fromEntries(Object.entries(results).map(([k,v])=>[k,{ok:v.ok,error:v.ok?null:v.error,model:v.model||AI_MODELS[k]}]))};
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = (req.headers.origin || '').replace(/\/$/, '');
   const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
@@ -304,8 +415,33 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       service: 'oanda-xauusd-api',
       credentialsConfigured: Boolean(TOKEN && ACCOUNT_ID),
-      environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo'
+      environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo',
+      aiProvidersConfigured: { gemini: Boolean(process.env.GEMINI_API_KEY), openai: Boolean(process.env.OPENAI_API_KEY), claude: Boolean(process.env.ANTHROPIC_API_KEY) }
     });
+  }
+
+
+  if (pathname === '/api/ai-consensus' && req.method === 'POST') {
+    if (!origin || !originAllowed) return sendJson(res,403,{error:'A permitted browser origin is required'});
+    if (aiRateLimited(req)) return sendJson(res,429,{error:'AI analysis rate limit reached. Please wait up to 10 minutes.'},{'Retry-After':'600'});
+    try {
+      const body=await jsonBody(req, 18_000_000);
+      const prompt=String(body.prompt||''); const schema=body.schema; const images=Array.isArray(body.images)?body.images:[];
+      if(!prompt || !schema || !images.length || images.length>4) return sendJson(res,400,{error:'prompt, schema and 1–4 images are required'});
+      for(const img of images) {
+        if(!['image/jpeg','image/png','image/webp','image/gif'].includes(img.mimeType) || typeof img.data!=='string' || !img.data.length || img.data.length>7_000_000) return sendJson(res,400,{error:'Invalid or oversized chart image'});
+      }
+      const jobs=await Promise.allSettled([
+        callGeminiVision(prompt,schema,images),callOpenAIVision(prompt,schema,images),callClaudeVision(prompt,schema,images)
+      ]);
+      const names=['gemini','openai','claude']; const results={};
+      jobs.forEach((job,i)=>{ const name=names[i]; results[name]=job.status==='fulfilled'?{ok:true,...job.value}:{ok:false,model:AI_MODELS[name],error:String(job.reason?.message||job.reason||'Provider failed')}; });
+      if (!Object.values(results).some(v=>v.ok)) {
+        return sendJson(res,502,{ok:false,error:'AI providers all failed. Check Render keys, billing, and model access.',providerStatus:Object.fromEntries(Object.entries(results).map(([k,v])=>[k,{ok:false,model:v.model,error:v.error}]))});
+      }
+      const consensus=buildThreeAiConsensus(results);
+      return sendJson(res,200,{ok:true,...consensus,generatedAt:new Date().toISOString()});
+    } catch(e) { return sendJson(res,e.message==='Request body too large'?413:500,{ok:false,error:e.message||'3-AI analysis failed'}); }
   }
 
   if (pathname === '/api/push-public-key' && req.method === 'GET') {
