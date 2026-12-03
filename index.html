@@ -430,7 +430,7 @@
 
           <div class="rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-gray-300">
             <strong class="text-neoncyan">3-AI Secure Analysis</strong>
-            <p class="mt-1">Gemini + OpenAI + Claude ដំណើរការតាម Render Server។ API Keys មិនត្រូវបានរក្សាទុកក្នុង Browser ទេ។</p>
+            <p class="mt-1">Gemini + Groq + OpenRouter ដំណើរការតាម Render Server។ API Keys មិនត្រូវបានរក្សាទុកក្នុង Browser ទេ។</p>
           </div>
 
           <label
@@ -1320,7 +1320,7 @@
         return new Promise((resolve) => {
           const img = new Image();
           img.onload = () => {
-            const maxSide = 1400;
+            const maxSide = 1100;
             let { width, height } = img;
             if (width > maxSide || height > maxSide) {
               if (width >= height) {
@@ -1336,7 +1336,7 @@
             canvas.height = height;
             const ctx = canvas.getContext("2d");
             ctx.drawImage(img, 0, 0, width, height);
-            const compressedUrl = canvas.toDataURL("image/jpeg", 0.86);
+            const compressedUrl = canvas.toDataURL("image/jpeg", 0.8);
             resolve({
               apiBase64: compressedUrl.split(",")[1],
               apiMimeType: "image/jpeg",
@@ -1363,7 +1363,7 @@
 
       async function makeChartCollage(items, panelPrefix = "Chart", originalUploadStart = 1) {
         const loaded = await Promise.all(items.map(loadApiImage));
-        const cellW = 1400, cellH = 820, labelH = 42, cols = loaded.length === 1 ? 1 : 2;
+        const cellW = 1100, cellH = 650, labelH = 36, cols = loaded.length === 1 ? 1 : 2;
         const rows = Math.ceil(loaded.length / cols);
         const canvas = document.createElement("canvas");
         canvas.width = cols * cellW;
@@ -1377,7 +1377,7 @@
           ctx.fillStyle = "#1f2937";
           ctx.fillRect(x, y, cellW, labelH);
           ctx.fillStyle = "#f9fafb";
-          ctx.font = "bold 24px Arial, sans-serif";
+          ctx.font = "bold 22px Arial, sans-serif";
           ctx.fillText(`${panelPrefix} ${String.fromCharCode(65 + index)} — original upload ${index + originalUploadStart}`, x + 18, y + 29);
           const scale = Math.min(cellW / img.width, cellH / img.height);
           const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
@@ -1389,7 +1389,7 @@
           ctx.lineWidth = 3;
           ctx.strokeRect(x + 2, y + 2, cellW - 4, cellH + labelH - 4);
         });
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
         return { mimeType: "image/jpeg", data: dataUrl.split(",")[1] };
       }
 
@@ -3126,7 +3126,7 @@ ${picCheckInstruction}`;
           if (userCancelledAnalysis) throw new Error("អ្នកប្រើប្រាស់បានបោះបង់ការវិភាគ។");
           const controller = new AbortController();
           activeAbortController = controller;
-          const timeoutId = setTimeout(() => controller.abort(), 100000);
+          const timeoutId = setTimeout(() => { controller._timedOut = true; controller.abort(); }, 110000);
           let consensusResponse;
           try {
             const response = await fetch(`${window.OANDA_API_BASE}/api/ai-consensus`, {
@@ -3142,6 +3142,13 @@ ${picCheckInstruction}`;
             });
             consensusResponse = await response.json().catch(() => ({}));
             if (!response.ok || !consensusResponse.ok) throw new Error(consensusResponse.error || `3-AI server error HTTP ${response.status}`);
+          } catch (fetchErr) {
+            if (fetchErr && fetchErr.name === "AbortError") {
+              throw new Error(controller._timedOut
+                ? "Server ឆ្លើយតបយូរពេក (>110 វិនាទី)។ Render ប្រហែលកំពុង wake up ឬ AI free-tier រវល់ — សូមរង់ចាំ 1 នាទី រួចព្យាយាមម្តងទៀត។"
+                : "ការវិភាគត្រូវបានបោះបង់។");
+            }
+            throw fetchErr;
           } finally {
             clearTimeout(timeoutId);
             if (activeAbortController === controller) activeAbortController = null;

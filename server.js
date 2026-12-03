@@ -370,7 +370,7 @@ async function callGeminiOnce(model, key, prompt, schema, images) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':key},
     body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{temperature:0,maxOutputTokens:8192,responseMimeType:'application/json',responseSchema:schema}}),
-    signal:AbortSignal.timeout(75000)
+    signal:AbortSignal.timeout(45000)
   });
   const j=await r.json().catch(()=>({}));
   if(!r.ok) throw httpError('Gemini', r, j);
@@ -384,7 +384,7 @@ async function callGeminiVision(prompt, schema, images) {
   const models = [AI_MODELS.gemini, ...GEMINI_FALLBACK_MODELS.filter(m => m !== AI_MODELS.gemini)];
   let lastErr;
   for (const model of models) {
-    try { return await withRetry(`Gemini ${model}`, () => callGeminiOnce(model, key, prompt, schema, images), { attempts: 3 }); }
+    try { return await withRetry(`Gemini ${model}`, () => callGeminiOnce(model, key, prompt, schema, images), { attempts: 2, baseDelay: 1500 }); }
     catch (e) { lastErr = e; if (!isTransientAiError(e.status, e.message) && !/not found|not supported|404/i.test(e.message)) break; }
   }
   throw lastErr;
@@ -395,20 +395,20 @@ async function callGroqVision(prompt, schema, images) {
   if(images.length>3) throw new Error('Groq vision accepts at most 3 images. The frontend should combine four charts into a single composite first.');
   const content=[{type:'text',text:aiPrompt(prompt,schema)},...images.map(x=>({type:'image_url',image_url:{url:`data:${x.mimeType};base64,${x.data}`}}))];
   return withRetry('Groq', async () => {
-    const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:AI_MODELS.groq,messages:[{role:'user',content}],temperature:0,max_completion_tokens:8192,response_format:{type:'json_object'},stream:false}),signal:AbortSignal.timeout(75000)});
+    const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:AI_MODELS.groq,messages:[{role:'user',content}],temperature:0,max_completion_tokens:8192,response_format:{type:'json_object'},stream:false}),signal:AbortSignal.timeout(40000)});
     const j=await r.json().catch(()=>({}));
     if(!r.ok) throw httpError('Groq', r, j);
     const contentOut=j.choices?.[0]?.message?.content || '';
     const raw=typeof contentOut==='string'?contentOut:Array.isArray(contentOut)?contentOut.map(x=>x.text||'').join(''):'';
     return {model:AI_MODELS.groq,analysis:parseProviderJson(raw)};
-  }, { attempts: 2, baseDelay: 4000 });
+  }, { attempts: 2, baseDelay: 2500 });
 }
 // OpenRouter: reasoning models can burn the whole token budget "thinking" (finish_reason: length) and
 // return empty content. Ask for low reasoning effort, give a larger budget, and retry / fall back.
 async function callOpenRouterOnce(model, key, prompt, schema, images, attempt) {
   const content=[{type:'text',text:aiPrompt(prompt,schema)+(attempt>0?'\n\nIMPORTANT: Think very briefly and output the final JSON object immediately.':'')},...images.map(x=>({type:'image_url',image_url:{url:`data:${x.mimeType};base64,${x.data}`}}))];
-  const body={model,messages:[{role:'user',content}],temperature:0,max_tokens:attempt>0?24000:16000,reasoning:{effort:attempt>0?'minimal':'low'},response_format:{type:'json_object'},stream:false};
-  const send=()=>fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json','HTTP-Referer':'https://domog168.github.io/xauusd-trading-monitor/','X-Title':'XAUUSD ICT SMC Monitor'},body:JSON.stringify(body),signal:AbortSignal.timeout(100000)});
+  const body={model,messages:[{role:'user',content}],temperature:0,max_tokens:attempt>0?16000:8000,reasoning:{effort:attempt>0?'minimal':'low'},response_format:{type:'json_object'},stream:false};
+  const send=()=>fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json','HTTP-Referer':'https://domog168.github.io/xauusd-trading-monitor/','X-Title':'XAUUSD ICT SMC Monitor'},body:JSON.stringify(body),signal:AbortSignal.timeout(50000)});
   let r=await send(); let j=await r.json().catch(()=>({}));
   if(r.status===400 && /response_format|json_object|reasoning|unsupported/i.test(JSON.stringify(j.error||j))) {
     // Model/provider rejects an optional parameter: retry without them.
@@ -430,7 +430,7 @@ async function callOpenRouterVision(prompt, schema, images) {
   const models=[AI_MODELS.openrouter,...OPENROUTER_FALLBACK_MODELS.filter(m=>m!==AI_MODELS.openrouter)];
   let lastErr;
   for (const model of models) {
-    try { return await withRetry(`OpenRouter ${model}`, i => callOpenRouterOnce(model, key, prompt, schema, images, i), { attempts: 2, baseDelay: 3000 }); }
+    try { return await withRetry(`OpenRouter ${model}`, i => callOpenRouterOnce(model, key, prompt, schema, images, i), { attempts: 2, baseDelay: 1500 }); }
     catch (e) { lastErr = e; }
   }
   throw lastErr;
@@ -532,11 +532,28 @@ const server = http.createServer(async (req, res) => {
       for(const img of images) {
         if(!['image/jpeg','image/png','image/webp','image/gif'].includes(img.mimeType) || typeof img.data!=='string' || !img.data.length || img.data.length>7_000_000) return sendJson(res,400,{error:'Invalid or oversized chart image'});
       }
-      const jobs=await Promise.allSettled([
-        callGeminiVision(prompt,schema,images),callGroqVision(prompt,schema,images),callOpenRouterVision(prompt,schema,images)
-      ]);
+      // Speed: cap each provider, and answer as soon as two providers agree (short grace for the third).
+      const capped=(name,p)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(`${name} took longer than 75s`)),75000))]);
       const names=['gemini','groq','openrouter']; const results={};
-      jobs.forEach((job,i)=>{ const name=names[i]; results[name]=job.status==='fulfilled'?{ok:true,...job.value}:{ok:false,model:AI_MODELS[name],error:String(job.reason?.message||job.reason||'Provider failed')}; });
+      const calls={gemini:callGeminiVision,groq:callGroqVision,openrouter:callOpenRouterVision};
+      const GRACE_MS=Number(process.env.AI_GRACE_MS||5000);
+      await new Promise(resolve=>{
+        let pending=names.length, done=false, grace=null;
+        const finish=()=>{ if(done) return; done=true; clearTimeout(grace); resolve(); };
+        const check=()=>{
+          const ok=Object.values(results).filter(v=>v.ok);
+          if(ok.length>=2 && !grace) {
+            const votes=ok.map(v=>getVote(v.analysis));
+            if(votes.some((v,i)=>votes.indexOf(v)!==i)) grace=setTimeout(finish,GRACE_MS);
+          }
+        };
+        names.forEach(name=>{
+          capped(name,calls[name](prompt,schema,images))
+            .then(v=>{ if(!done) results[name]={ok:true,...v}; }, e=>{ if(!done) results[name]={ok:false,model:AI_MODELS[name],error:String(e?.message||e||'Provider failed')}; })
+            .finally(()=>{ pending--; if(pending===0) finish(); else if(!done) check(); });
+        });
+      });
+      for(const name of names) if(!results[name]) results[name]={ok:false,model:AI_MODELS[name],error:'មិនបានរង់ចាំ — AI 2 ផ្សេងទៀតយល់ស្របរួចហើយ (ដើម្បីឱ្យលឿន)'};
       if (!Object.values(results).some(v=>v.ok)) {
         return sendJson(res,502,{ok:false,error:'All AI providers failed. Check Render API keys, free-tier quotas, and model availability.',providerStatus:Object.fromEntries(Object.entries(results).map(([k,v])=>[k,{ok:false,model:v.model,error:v.error}]))});
       }
