@@ -664,7 +664,7 @@
             </div>
 
             <div id="v45EvidencePanel" class="hidden rounded-xl p-3.5 bg-void/95 border border-neoncyan/25 space-y-3">
-              <div class="text-xs font-extrabold text-white">V45 INDEPENDENT ICT/SMC EVIDENCE</div>
+              <div class="text-xs font-extrabold text-white">OANDA ICT/SMC MARKET CONTEXT (INFO ONLY)</div>
               <div class="text-[10px] text-gray-400">ការផ្ទៀងផ្ទាត់ដោយ OANDA candles ដាច់ពី AI visual interpretation។ Score មិនមែន Win Rate ទេ។</div>
             </div>
 
@@ -1828,7 +1828,7 @@
         const labels={M15:"15m",M30:"30m",H1:"1H",H4:"4H"};
         const rows=Object.entries(report.by||{}).map(([tf,x])=>`<div class="rounded-lg bg-obsidian p-2"><div class="flex justify-between"><b class="text-xs">${labels[tf]}</b><b class="text-[10px] ${x.ready?(x.bias==="BULLISH"?"text-instgreen":x.bias==="BEARISH"?"text-instred":"text-gray-300"):"text-instamber"}">${x.ready?x.bias:"NO DATA"}</b></div><div class="text-[10px] text-gray-400 mt-1">${x.reason||x.reason=== ""?x.reason:"—"}</div><div class="text-[10px] text-neoncyan mt-1">Evidence ${x.score||0}/100</div></div>`).join("");
         const ok=report.hardPass;
-        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">V45 INDEPENDENT ICT/SMC EVIDENCE</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${ok?"STRUCTURE CONFIRMED":"NOT CONFIRMED"}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"BALANCED / VALIDATION REQUIRED":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>Independent structure checks passed. AI visual confirmation and execution filters are still required.</div>"}`;
+        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">OANDA ICT/SMC MARKET CONTEXT (INFO ONLY)</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${ok?"INFO AVAILABLE":"INFO INCOMPLETE"}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"BALANCED / VALIDATION REQUIRED":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>OANDA evidence is informational context only; it does not control the AI signal.</div>"}`;
         panel.classList.remove("hidden");
       }
       function validateSetupBeforeDisplay(parsed) {
@@ -1904,27 +1904,9 @@
         if (!detSym || !/XAU|GOLD/i.test(detSym)) {
           return fail(`មិនអាចបញ្ជាក់ Symbol ជា XAUUSD/Gold បានច្បាស់ (${detSym || "មិនបានរកឃើញ"}) ដូច្នេះ NO SETUP។`);
         }
-        const okStatus = (v) => {
-          const u = String(v || "").toUpperCase();
-          if (/NOT[_ ]?(CONFIRMED|VISIBLE|APPLICABLE)/.test(u)) return false;
-          return /\bCONFIRMED\b/.test(u);
-        };
+        // ICT/SMC checklist remains visible in the learning report. The AI is
+        // the sole setup decision-maker; this checklist cannot veto its signal.
         const validation = parsed.ict_validation || {};
-        const coreChecks = [
-          ["liquidity_sweep", "Liquidity Sweep"],
-          ["displacement", "Displacement"],
-          ["mss_confirmation", "MSS / CHoCH Candle Close"],
-          ["structure", "Market Structure"],
-          ["fvg_order_block", "FVG / Order Block POI"],
-        ];
-        const missingCore = coreChecks.filter(([key]) => !okStatus(validation[key])).map(([, label]) => label);
-        if (missingCore.length) {
-          return fail(`មិនទាន់មាន Confirmation គ្រប់គ្រាន់៖ ${missingCore.join(", ")}។ សូមរង់ចាំ មិនត្រូវបង្ខំ Signal ទេ (NO SETUP)។`);
-        }
-        const htfText = String(validation.htf_bias_confirmation || "").toUpperCase();
-        if (/BOTH\s+(H1\s+AND\s+H4|H1\/H4).{0,80}(OPPOS|BEARISH|BULLISH AGAINST)|H1.{0,50}AND.{0,50}H4.{0,80}(OPPOS|CONFLICT)/.test(htfText)) {
-          return fail("H1 និង H4 ទាំងពីរបង្ហាញ Bias ផ្ទុយនឹង Setup — Balanced Mode ក៏មិនអនុញ្ញាតឱ្យចូលប្រឆាំង HTF ទាំងពីរដែរ (NO SETUP)។");
-        }
         const entry = Number(
           String(parsed.entry_price ?? "").replace(/,/g, ""),
         );
@@ -1957,9 +1939,9 @@
         }
         const v45Evidence = v45ApplyIndependentValidation(parsed, normalizedDirection, entry, tp);
         renderV45EvidencePanel(v45Evidence);
-        if (!v45Evidence.hardPass) {
-          return fail("V45 Independent Evidence Engine មិនទាន់បញ្ជាក់ Structure ដោយ OANDA candles បានទេ៖ " + (v45Evidence.rejection_reasons || []).join("; ") + "។ សូមរង់ចាំ Setup ថ្មី; មិនត្រូវបង្ខំ Signal ទេ (NO SETUP)។");
-        }
+        // OANDA Evidence is informational only. It must NEVER approve, reject,
+        // downgrade, or rewrite the AI's selected signal. AI remains the decision-maker.
+        parsed.oanda_evidence_informational_only = true;
 
         const riskDistance = Math.abs(entry - sl);
         // V44: calculate the user's fixed $15 risk filter now, but apply it only AFTER
@@ -2972,7 +2954,9 @@ Return concise Khmer markdown. Explicitly distinguish levels plotted on the mast
           const riskSettings = getRiskSettings();
           promptText = `You are an advanced, disciplined ICT + SMC Gold (XAUUSD) analyst. Perform evidence-based visual chart analysis only; do not invent candle prices, levels, sweeps, or confirmations that are not visible.
 
-V45 INSTITUTIONAL EVIDENCE POLICY: Treat AI visual analysis as a hypothesis, not proof. The application independently validates OANDA M15/M30/H1/H4 candles. Never claim a sweep, MSS, displacement, FVG, OB, swing, or liquidity pool is confirmed unless its visible evidence is present. If screenshot interpretation conflicts with OANDA candle evidence, explicitly state the conflict and return NO_SETUP. Do not manufacture a directional bias to satisfy the schema. Prefer NO_SETUP over a weak or incomplete setup. Quality scores are evidence scores, never win probabilities.
+OANDA CONTEXT POLICY: OANDA candle evidence is an informational cross-check only. It MUST NOT veto, downgrade, replace, or force NO_SETUP when the AI chart analysis identifies a valid setup. If OANDA context differs from the uploaded chart, report the discrepancy in the learning report and explain possible feed/time differences; let the AI decide the signal from the uploaded 4H/1H/30m/15m charts and its ICT/SMC reasoning. Never claim a candle event is confirmed unless visible in the relevant source. Do not invent prices or levels. Quality scores are evidence scores, never win probabilities.
+
+TREND-AWARE DECISION POLICY: First identify the active 4H/1H market regime (uptrend, downtrend, or range) using swing structure, BOS/CHoCH and price action. In a clear uptrend, prioritize continuation BUY setups on pullbacks to valid 15m/30m bullish FVG/OB, discount/OTE or reclaimed structure; do not require a fresh major sell-side sweep if continuation structure and a valid retest/trigger are already present. In a clear downtrend, mirror this for SELL setups on rallies into bearish POI. Treat countertrend trades as lower-priority and require stronger reversal evidence. In a range, trade only clear range-edge liquidity reactions with confirmation. Do not return NO_SETUP merely because one supporting concept (OTE, AMD, IDM, killzone, perfect premium/discount, or OANDA evidence) is unavailable. Use NO_SETUP only when direction/structure is genuinely unclear, entry/SL/TP cannot be defensibly priced, the proposed entry is invalid/chasing, the structural stop is invalid, or realistic TP1 cannot meet minimum 1:1.5 R:R before an opposing HTF barrier. If a valid trend continuation setup exists, select BUY_LIMIT/SELL_LIMIT for a pullback or BUY_MARKET/SELL_MARKET only after a confirmed trigger near executable quote. Never invent a setup just to increase frequency.
 Analyze the provided charts in 4H, 1H, 30m, and 15m. Respect the uploaded timeframe labels and explain uncertainty whenever a chart is cropped, unclear, or missing.
 
 ADVANCED ICT + SMC FRAMEWORK — evaluate every item:
@@ -2986,8 +2970,8 @@ G) INDUCEMENT (IDM): Identify a plausible inducement swing/liquidity point befor
 H) KILLZONE + SESSION: Assess Asian range, London, and New York session context. Use chart timestamps if visible. The app clock is Cambodia time (UTC+7); do not equate fixed Cambodia hours with London/New York killzones because DST shifts. If chart time or date is unavailable, say session confirmation is unavailable.
 I) MULTI-TIMEFRAME CONFLUENCE: Use 4H for external bias/dealing range, 1H for structure and POIs, 30m for setup development, and 15m for trigger. State alignment/conflict per timeframe. A lower-TF signal must not override a clearly opposing HTF context without an explicit countertrend warning.
 
-STRICT SETUP SEQUENCE:
-Require a coherent narrative where applicable: HTF bias + Premium/Discount -> liquidity sweep (BSL for shorts / SSL for longs) -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Inducement and AMD are supporting context, not mandatory labels. Select exactly one of five outcomes: BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
+TREND-FIRST SETUP SEQUENCE:
+Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates. Inducement and AMD are supporting context, not mandatory labels. Select exactly one of five outcomes: BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
 TOP-DOWN & REACTION GUARD: If price on 15m/30m/1H is pushing into a major 4H/1H supply/resistance zone, prior swing high/low liquidity pool, or extended impulse leg without a clear pullback to a valid structure POI, flag "NEAR HTF REACTION / DO NOT CHASE" clearly and avoid forcing a weak setup.
 IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a concept exists on the current chart. For every concept explicitly state CONFIRMED / NOT_CONFIRMED / NOT_VISIBLE / NOT_APPLICABLE and cite the timeframe plus the visible swing/zone evidence.
 STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
