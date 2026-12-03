@@ -64,6 +64,7 @@
         overflow-x: hidden;
       }
 
+      .ic{width:1em;height:1em;display:inline-block;vertical-align:-.125em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
       .glass-panel {
         background: linear-gradient(
           145deg,
@@ -256,7 +257,7 @@
             id="btnDisciplineRules"
             class="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-semibold transition flex items-center gap-1.5"
           >
-            <span>🛡️</span>
+            <span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/></svg></span>
             <span class="hidden sm:inline">ក្បួនវិន័យ</span>
           </button>
         </div>
@@ -363,7 +364,7 @@
                 onclick="setAnalysisMode('signal')"
                 class="py-2 px-2.5 rounded-lg text-xs font-bold bg-neoncyan text-void transition flex items-center justify-center gap-1.5"
               >
-                <span>⚡</span>
+                <span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg></span>
                 <span>4-TF Signal</span>
               </button>
               <button
@@ -372,7 +373,7 @@
                 onclick="setAnalysisMode('keylevels')"
                 class="py-2 px-2.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white transition flex items-center justify-center gap-1.5"
               >
-                <span>🎯</span>
+                <span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg></span>
                 <span>Key Levels</span>
               </button>
             </div>
@@ -385,7 +386,7 @@
           >
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-bold text-instamber"
-                >🎯 ជ្រើសរើស Timeframe សម្រាប់រក Key Levels</span
+                > ជ្រើសរើស Timeframe សម្រាប់រក Key Levels</span
               >
               <span class="text-[10px] font-mono text-gray-400">HTF ZONES</span>
             </div>
@@ -507,7 +508,7 @@
               onclick="analyzeAndDrawSignalWithGemini(false)"
               class="flex-1 py-3 px-4 rounded-xl bg-neoncyan text-void font-extrabold text-sm hover:brightness-110 transition flex items-center justify-center gap-2 shadow-lg shadow-neoncyan/20"
             >
-              <span>⚡</span>
+              <span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg></span>
               <span id="btnAnalyzeLabel">វិភាគ 4-TF &amp; Confirm Signal</span>
             </button>
             <button
@@ -529,7 +530,7 @@
 
           <div class="p-3.5 rounded-xl bg-void/90 border border-neoncyan/25 space-y-3">
             <div class="flex items-center justify-between gap-2">
-              <span class="font-bold text-gray-200 text-sm">🎯 Trade Quality &amp; Execution Monitor</span>
+              <span class="font-bold text-gray-200 text-sm"> Trade Quality &amp; Execution Monitor</span>
               <span id="executionStatus" class="text-[10px] font-mono font-bold text-instamber">WAITING FOR ANALYSIS</span>
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-center font-mono">
@@ -664,10 +665,6 @@
               <div class="text-xs font-extrabold text-white">V45 INDEPENDENT ICT/SMC EVIDENCE</div>
               <div class="text-[10px] text-gray-400">ការផ្ទៀងផ្ទាត់ដោយ OANDA candles ដាច់ពី AI visual interpretation។ Score មិនមែន Win Rate ទេ។</div>
             </div>
-            <div class="rounded-xl p-3 bg-void/90 border border-white/10 space-y-2">
-              <div class="flex flex-wrap items-center justify-between gap-2"><b class="text-xs text-white">HISTORICAL ICT/SMC BACKTEST</b><button id="v45BacktestButton" type="button" onclick="runV45HistoricalBacktest()" class="px-3 py-1.5 rounded-lg bg-neoncyan/15 border border-neoncyan/30 text-neoncyan text-[10px] font-bold">Run 1,000 M15 Candles</button></div>
-              <div id="v45BacktestPanel" class="text-[10px] text-gray-400">ចុច Run ដើម្បីទាញយក Historical M15 candles និងធ្វើ simplified replay។</div>
-            </div>
 
             <div
               id="markedCanvasWrap"
@@ -726,7 +723,7 @@
           class="flex items-center justify-between border-b border-white/10 pb-3"
         >
           <h3 class="text-base font-bold text-neoncyan flex items-center gap-2">
-            <span>🛡️</span>
+            <span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/></svg></span>
             <span>វិន័យជួញដូរ Set &amp; Forget (ICT + SMC Rules)</span>
           </h3>
           <button
@@ -1658,7 +1655,7 @@
           if (isBuy && entry > eq) return { fail: `BUY Entry ${entry.toFixed(2)} នៅ Premium (លើ 50% EQ ${eq.toFixed(2)} នៃ Dealing Range ${drLo.toFixed(2)}–${drHi.toFixed(2)})។ ICT តម្រូវ BUY ក្នុង Discount (NO SETUP)។`, warn };
           if (!isBuy && entry < eq) return { fail: `SELL Entry ${entry.toFixed(2)} នៅ Discount (ក្រោម 50% EQ ${eq.toFixed(2)} នៃ Dealing Range ${drLo.toFixed(2)}–${drHi.toFixed(2)})។ ICT តម្រូវ SELL ក្នុង Premium (NO SETUP)។`, warn };
           if (entry > drHi + 1 || entry < drLo - 1) warn.push(`Entry ${entry.toFixed(2)} នៅក្រៅ Dealing Range ដែល AI ប្រើ (${drLo.toFixed(2)}–${drHi.toFixed(2)}) — ពិនិត្យ Range ឡើងវិញ។`);
-          warn.push(`✅ Premium/Discount៖ EQ ${eq.toFixed(2)} (Range ${drLo.toFixed(2)}–${drHi.toFixed(2)}) • ${isBuy ? "BUY ក្នុង Discount" : "SELL ក្នុង Premium"}`);
+          warn.push(` Premium/Discount៖ EQ ${eq.toFixed(2)} (Range ${drLo.toFixed(2)}–${drHi.toFixed(2)}) • ${isBuy ? "BUY ក្នុង Discount" : "SELL ក្នុង Premium"}`);
         } else {
           return { fail: "AI មិនបានផ្តល់ Dealing Range High/Low ដែលត្រឹមត្រូវ។ មិនអាចបញ្ជាក់ Premium/Discount តាម ICT បានទេ (NO SETUP).", warn };
         }
@@ -1798,60 +1795,6 @@
         panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">V45 INDEPENDENT ICT/SMC EVIDENCE</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${ok?"STRUCTURE CONFIRMED":"NOT CONFIRMED"}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"MODERATE":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>Independent structure checks passed. AI visual confirmation and execution filters are still required.</div>"}`;
         panel.classList.remove("hidden");
       }
-      async function runV45HistoricalBacktest() {
-        const panel=document.getElementById("v45BacktestPanel"),button=document.getElementById("v45BacktestButton");
-        if(button){button.disabled=true;button.textContent="Loading history...";}
-        if(panel) panel.textContent="កំពុងទាញយក Historical M15 candles ពី OANDA...";
-        try {
-          const apiBase=(window.OANDA_API_BASE||"").replace(/\/$/,"");
-          const res=await fetchWithTimeout(`${apiBase}/api/oanda-history?granularity=M15&count=1000`,30000);
-          if(!res.ok) throw new Error(`History API HTTP ${res.status}`);
-          const payload=await res.json();
-          const c=(payload.candles||[]).filter(x=>x.complete&&[x.open,x.high,x.low,x.close].every(Number.isFinite));
-          if(c.length<100) throw new Error(`ទទួលបានតែ ${c.length} candles; ត្រូវការ 100 ឡើងទៅ។`);
-          let trades=0,wins=0,losses=0,ambiguous=0,open=0,rejectedRisk=0,totalR=0,grossWinR=0,grossLossR=0,maxLossStreak=0,lossStreak=0;
-          let nextAllowed=30;
-          for(let i=30;i<c.length-10;i++){
-            if(i<nextAllowed) continue;
-            const prior=c.slice(i-20,i),x=c[i],priorHigh=Math.max(...prior.map(z=>z.high)),priorLow=Math.min(...prior.map(z=>z.low));
-            let dir=null,sl=null;
-            if(x.low<priorLow&&x.close>priorLow){dir="BUY";sl=x.low;}
-            else if(x.high>priorHigh&&x.close<priorHigh){dir="SELL";sl=x.high;}
-            if(!dir) continue;
-            const avgBody=prior.reduce((a,z)=>a+v45Body(z),0)/prior.length;
-            let triggerIndex=-1;
-            for(let j=i+1;j<=Math.min(i+3,c.length-1);j++){
-              const z=c[j],directional=dir==="BUY"?z.close>z.open:z.close<z.open;
-              const displacement=directional&&v45Body(z)>=avgBody*1.35&&v45Body(z)/v45Range(z)>=0.55;
-              const mss=dir==="BUY"?z.close>priorHigh:z.close<priorLow;
-              const a=c[j-2],fvg=dir==="BUY"?a.high<z.low:a.low>z.high;
-              if(displacement&&mss&&fvg){triggerIndex=j;break;}
-            }
-            if(triggerIndex<0) continue;
-            const spreadCost=Number(window.BACKTEST_SPREAD)||0.35,entry=c[triggerIndex].close+(dir==="BUY"?spreadCost:-spreadCost),risk=Math.abs(entry-sl);
-            if(!Number.isFinite(risk)||risk<=0) continue;
-            if(risk>MAX_SL_USD){rejectedRisk++;continue;}
-            const tp=entry+(dir==="BUY"?1:-1)*risk*1.5;
-            let outcome="OPEN",exitIndex=c.length-1;
-            for(let j=triggerIndex+1;j<c.length;j++){
-              const z=c[j],slHit=dir==="BUY"?z.low<=sl:z.high>=sl,tpHit=dir==="BUY"?z.high>=tp:z.low<=tp;
-              if(slHit&&tpHit){outcome="AMBIGUOUS";exitIndex=j;break;}
-              if(slHit){outcome="LOSS";exitIndex=j;break;}
-              if(tpHit){outcome="WIN";exitIndex=j;break;}
-            }
-            if(outcome==="AMBIGUOUS"){ambiguous++;outcome="LOSS";}
-            trades++;nextAllowed=exitIndex+1;
-            if(outcome==="WIN"){wins++;totalR+=1.5;grossWinR+=1.5;lossStreak=0;}
-            else if(outcome==="LOSS"){losses++;totalR-=1;grossLossR+=1;lossStreak++;maxLossStreak=Math.max(maxLossStreak,lossStreak);}
-            else open++;
-          }
-          const winRate=trades?wins/trades*100:null,profitFactor=grossLossR?grossWinR/grossLossR:(grossWinR?Infinity:null),avgR=trades?totalR/trades:null;
-          const pfText=profitFactor===Infinity?"∞":profitFactor===null?"N/A":profitFactor.toFixed(2);
-          if(panel) panel.innerHTML=`<div class="grid grid-cols-2 sm:grid-cols-4 gap-2"><div class="rounded bg-obsidian p-2"><div class="text-gray-500">TRADES</div><b class="text-white text-sm">${trades}</b></div><div class="rounded bg-obsidian p-2"><div class="text-gray-500">WIN RATE</div><b class="text-neoncyan text-sm">${winRate===null?"N/A":winRate.toFixed(1)+"%"}</b></div><div class="rounded bg-obsidian p-2"><div class="text-gray-500">PROFIT FACTOR</div><b class="text-white text-sm">${pfText}</b></div><div class="rounded bg-obsidian p-2"><div class="text-gray-500">AVG R / TRADE</div><b class="text-white text-sm">${avgR===null?"N/A":avgR.toFixed(2)+"R"}</b></div></div><div class="mt-2 text-gray-300">Wins ${wins} • Losses ${losses} • Open ${open} • Ambiguous ${ambiguous} • Rejected by $15 cap ${rejectedRisk} • Max consecutive losses ${maxLossStreak}</div><div class="mt-1 text-gray-500">Historical candles: ${c.length} • Gross result: ${totalR.toFixed(2)}R. This simplified M15 replay uses sweep + displacement + MSS + FVG and fixed 1.5R target. It excludes historical bid/ask spread, commission, slippage, news, session filters and full H1/H4 context; not a validated profitability estimate.</div>`;
-        } catch(err) { if(panel) panel.textContent="Backtest Error: "+err.message; }
-        finally {if(button){button.disabled=false;button.textContent="Run 1,000 M15 Candles";}}
-      }
-
       function validateSetupBeforeDisplay(parsed) {
         if (!parsed) return parsed;
         if (currentAnalysisMode === "keylevels") {
@@ -2080,7 +2023,7 @@
           );
           overCap.wait_plan_km = planLine;
           overCap.sltp_markdown =
-            `\n\n### 🎯 Trade Execution (ផែនការយោងប៉ុណ្ណោះ — មិនមែន Entry Signal)\n* **ទិសដៅ:** ${normalizedDirection} (${setupType})\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ • Gross Risk $${slLossUsd.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
+            `\n\n###  Trade Execution (ផែនការយោងប៉ុណ្ណោះ — មិនមែន Entry Signal)\n* **ទិសដៅ:** ${normalizedDirection} (${setupType})\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ • Gross Risk $${slLossUsd.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
             (tp2Ok ? `* **TP2:** ${tp2.toFixed(2)} (R:R 1:${rr2.toFixed(2)})\n` : "") +
             `* **Risk Filter:** $${slLossUsd.toFixed(2)} > $${MAX_SL_USD.toFixed(2)} — NO SETUP\n* **សកម្មភាពបន្ទាប់:** រង់ចាំ Entry/Retest ថ្មីដែល Structural SL មាន Risk ≤ $${MAX_SL_USD.toFixed(2)} ដោយមិនប្ដូរ SL anchor។\n`;
           overCap.fixed_lot = 0.01;
@@ -2092,9 +2035,9 @@
         }
 
         parsed.sltp_markdown =
-          `\n\n### 🎯 SL / TP ជាក់លាក់\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ)${parsed.sl_buffer ? ` • Buffer ${parsed.sl_buffer}` : ""}\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (${rewardDistance.toFixed(2)} ពិន្ទុ • R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
+          `\n\n###  SL / TP ជាក់លាក់\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ)${parsed.sl_buffer ? ` • Buffer ${parsed.sl_buffer}` : ""}\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (${rewardDistance.toFixed(2)} ពិន្ទុ • R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
           (tp2Ok ? `* **TP2:** ${tp2.toFixed(2)} (R:R 1:${rr2.toFixed(2)})\n` : "") +
-          (warn.length ? `\n**⚠️ ការត្រួតពិនិត្យ SL/TP**\n${warn.map((w) => "* " + w).join("\n")}\n` : "");
+          (warn.length ? `\n** ការត្រួតពិនិត្យ SL/TP**\n${warn.map((w) => "* " + w).join("\n")}\n` : "");
         const risk = getRiskSettings();
         const estimatedGrossRisk = riskDistance * risk.lot * risk.contractSize;
         // Fixed lot 0.01: report estimated gross cash loss only; never alter structural SL/TP.
@@ -2227,7 +2170,7 @@
             "rounded-xl p-3.5 text-xs bg-instamber/15 border border-instamber/50 text-amber-200 space-y-1.5";
           banner.innerHTML = `
             <div class="flex items-center gap-2 font-bold text-instamber text-sm">
-              <span>⚠️</span>
+              <span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18h.01"/></svg></span>
               <span>បញ្ជាក់ការពិនិត្យរូបភាព (Pic Check Warning)</span>
             </div>
             <p class="leading-relaxed">${messageKm}</p>
@@ -2709,6 +2652,7 @@
       }
 
       function displayParsedResult(parsed, options = {}) {
+        try { if (window.v46JournalLog) window.v46JournalLog(parsed); } catch (_) {}
         const preserveTradeState = options.preserveTradeState === true &&
           sameSignalIdentity(parsed, lastParsedResult);
         lastParsedResult = parsed;
@@ -3414,24 +3358,58 @@ ${picCheckInstruction}`;
             d.addEventListener("toggle", () => save(title, d.open));
             return d;
           };
-          const chart = document.getElementById("tradingview_xauusd");
-          const sec = chart && chart.closest("section");
-          if (sec) {
-            let open = pref("chart", !phone);
-            const btn = document.createElement("button"); btn.type = "button"; btn.className = "v46-toggle";
-            const paint = () => { btn.innerHTML = "<span>📈 Live Chart XAUUSD</span><span>" + (open ? "▾" : "▸") + "</span>"; sec.style.display = open ? "" : "none"; };
-            btn.onclick = () => { open = !open; save("chart", open); paint(); if (open) setTimeout(() => window.dispatchEvent(new Event("resize")), 80); };
-            sec.parentNode.insertBefore(btn, sec); paint();
-          }
           const key = document.getElementById("geminiKeyInput");
           const keyWrap = key && key.parentElement && key.parentElement.parentElement;
-          const kd = keyWrap && keyWrap.querySelector("label") ? fold(keyWrap, "⚙️ Gemini API Key", false) : null;
-          if (kd) setTimeout(() => { try { if (!key.value && localStorage.getItem("v46:⚙️ Gemini API Key") === null) kd.open = true; } catch (e) {} }, 700);
-          fold(document.getElementById("autoScannerPanel"), "🔭 Auto Market Scanner", !phone);
-          fold(document.getElementById("v45EvidencePanel"), "🧪 V45 Evidence (OANDA candles)", !phone);
-          const bt = document.getElementById("v45BacktestPanel");
-          fold(bt && bt.parentElement, "📊 Historical Backtest", false);
+          const kd = keyWrap && keyWrap.querySelector("label") ? fold(keyWrap, "Gemini API Key", false) : null;
+          if (kd) setTimeout(() => { try { if (!key.value && localStorage.getItem("v46:Gemini API Key") === null) kd.open = true; } catch (e) {} }, 700);
+          fold(document.getElementById("autoScannerPanel"), "Auto Market Scanner", !phone);
+          fold(document.getElementById("v45EvidencePanel"), "V45 Evidence (OANDA candles)", !phone);
         } catch (e) { console.warn("V46 UI init failed", e); }
+      })();
+    </script>
+    <script>
+      (function () {
+        try {
+          const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2705}\u{274C}\u{2728}\u{2757}\u{2B50}\u{2B55}\uFE0F]/gu;
+          if (window.marked && marked.parse) { const mp = marked.parse.bind(marked); marked.parse = (t, o) => mp(String(t == null ? "" : t).replace(EMOJI, ""), o); }
+          const KEY = "v46:journal", num = (v) => Number(String(v == null ? "" : v).replace(/,/g, ""));
+          const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } };
+          const store = (a) => { try { localStorage.setItem(KEY, JSON.stringify(a.slice(-200))); } catch (e) {} };
+          const host = document.getElementById("activeTradeMonitor"); if (!host) return;
+          const box = document.createElement("details"); box.className = "v46-fold"; box.id = "v46Journal";
+          const bc = "px-2.5 py-1 rounded-lg border border-white/10 bg-white/5 text-[10px] font-bold text-gray-200";
+          box.innerHTML = '<summary>Trade Journal</summary><div class="v46-body"><div id="v46JStats" class="grid grid-cols-4 gap-2 text-center mb-2"></div><div id="v46JList" class="space-y-1.5"></div><div class="flex gap-2 mt-2"><button type="button" id="v46JCsv" class="' + bc + '">Copy CSV</button><button type="button" id="v46JClear" class="' + bc + '">Clear</button></div></div>';
+          host.parentNode.insertBefore(box, host.nextSibling);
+          const stat = (l, v) => '<div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">' + l + '</div><div class="text-xs font-bold text-white">' + v + '</div></div>';
+          const render = () => {
+            const a = load(), w = a.filter(x => x.res === "WIN"), l = a.filter(x => x.res === "LOSS"), be = a.filter(x => x.res === "BE");
+            const closed = w.length + l.length + be.length, gw = w.reduce((s, x) => s + x.rr, 0), gl = l.length;
+            document.getElementById("v46JStats").innerHTML = stat("CLOSED", closed) + stat("WIN RATE", w.length + l.length ? Math.round(w.length / (w.length + l.length) * 100) + "%" : "--") + stat("AVG R", closed ? ((gw - gl) / closed).toFixed(2) : "--") + stat("PROFIT F.", gl ? (gw / gl).toFixed(2) : (gw ? "inf" : "--"));
+            const row = (x) => '<div class="rounded-lg bg-obsidian p-2 text-[10px] text-gray-300"><div class="flex justify-between"><b class="text-white">' + x.dir + " " + x.type.replace(/^(BUY|SELL)_/, "") + '</b><span>' + x.day + '</span></div><div class="font-mono">E ' + x.entry.toFixed(2) + " / SL " + x.sl.toFixed(2) + " / TP " + x.tp.toFixed(2) + " / 1:" + x.rr.toFixed(2) + '</div><div class="flex gap-1.5 mt-1">' + ["WIN", "LOSS", "BE"].map(r => '<button type="button" data-id="' + x.id + '" data-r="' + r + '" class="px-2 py-0.5 rounded border ' + (x.res === r ? "border-neoncyan text-neoncyan" : "border-white/10 text-gray-400") + '">' + r + "</button>").join("") + '<button type="button" data-id="' + x.id + '" data-r="DEL" class="ml-auto px-2 py-0.5 text-gray-500">Delete</button></div></div>';
+            document.getElementById("v46JList").innerHTML = a.length ? a.slice(-10).reverse().map(row).join("") : '<div class="text-[11px] text-gray-500">Signal ត្រឹមត្រូវនឹងត្រូវកត់ត្រាដោយស្វ័យប្រវត្តិ។ ចុច WIN / LOSS / BE ពេលចប់ Trade។</div>';
+          };
+          box.addEventListener("click", (e) => {
+            const t = e.target.closest("button[data-id]"); if (!t) return;
+            let a = load(); const id = Number(t.dataset.id);
+            if (t.dataset.r === "DEL") a = a.filter(x => x.id !== id); else a = a.map(x => x.id === id ? Object.assign(x, { res: x.res === t.dataset.r ? "" : t.dataset.r }) : x);
+            store(a); render();
+          });
+          document.getElementById("v46JClear").onclick = () => { if (confirm("លុប Journal ទាំងអស់?")) { store([]); render(); } };
+          document.getElementById("v46JCsv").onclick = () => {
+            const csv = "date,dir,type,entry,sl,tp,rr,result\n" + load().map(x => [x.t, x.dir, x.type, x.entry, x.sl, x.tp, x.rr.toFixed(2), x.res].join(",")).join("\n");
+            if (navigator.clipboard) navigator.clipboard.writeText(csv).catch(() => {});
+          };
+          window.v46JournalLog = (p) => {
+            if (!p || !p.has_setup || !p.direction || p.direction === "NONE") return;
+            const e = num(p.entry_price), s = num(p.sl_price), t = num(p.tp_price);
+            if (![e, s, t].every(Number.isFinite) || e === s) return;
+            const a = load(), day = new Date().toISOString().slice(0, 10), sig = [p.direction, p.setup_type, e, s, t].join("|");
+            if (a.some(x => x.sig === sig && x.day === day)) return;
+            a.push({ id: Date.now(), day, t: new Date().toISOString(), sig, dir: p.direction, type: String(p.setup_type || ""), entry: e, sl: s, tp: t, rr: Math.abs(t - e) / Math.abs(e - s), res: "" });
+            store(a); render();
+          };
+          render();
+        } catch (e) { console.warn("V46 journal init failed", e); }
       })();
     </script>
 </body>
