@@ -35,13 +35,24 @@ let inflight = null;
 
 // Simple per-IP rate limit: 120 requests / minute.
 const RATE_LIMIT = 120;
+const CANDLE_RATE_LIMIT = 30; // Dedicated OANDA candle endpoint limit per IP / minute.
 const hits = new Map();
-setInterval(() => hits.clear(), 60000).unref();
+const candleHits = new Map();
+setInterval(() => { hits.clear(); candleHits.clear(); }, 60000).unref();
+function requestIp(req) {
+  return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+}
 function rateLimited(req) {
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const ip = requestIp(req);
   const count = (hits.get(ip) || 0) + 1;
   hits.set(ip, count);
   return count > RATE_LIMIT;
+}
+function candleRateLimited(req) {
+  const ip = requestIp(req);
+  const count = (candleHits.get(ip) || 0) + 1;
+  candleHits.set(ip, count);
+  return count > CANDLE_RATE_LIMIT;
 }
 
 function sendJson(res, status, payload, extraHeaders = {}) {
@@ -583,7 +594,7 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/api/oanda-history' && req.method === 'GET') {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
-    if (rateLimited(req)) return sendJson(res, 429, { error: 'Too many requests. Please slow down.' }, { 'Retry-After': '30' });
+    if (rateLimited(req) || candleRateLimited(req)) return sendJson(res, 429, { error: 'Candle request rate limit reached. Please wait before retrying.' }, { 'Retry-After': '30' });
     if (!TOKEN) return sendJson(res, 503, { error: 'OANDA_TOKEN is not configured in Render Environment.' });
     try {
       const url = new URL(req.url || '/', 'http://localhost');
@@ -600,7 +611,7 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/api/oanda-candles' && req.method === 'GET') {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
-    if (rateLimited(req)) return sendJson(res, 429, { error: 'Too many requests. Please slow down.' }, { 'Retry-After': '30' });
+    if (rateLimited(req) || candleRateLimited(req)) return sendJson(res, 429, { error: 'Candle request rate limit reached. Please wait before retrying.' }, { 'Retry-After': '30' });
     if (!TOKEN) return sendJson(res, 503, { error: 'OANDA_TOKEN is not configured in Render Environment.' });
     try {
       const requested = (new URL(req.url || '/', 'http://localhost').searchParams.get('timeframes') || 'M15,M30,H1,H4')

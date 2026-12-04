@@ -784,7 +784,7 @@
 
     <script>
       const STORAGE_KEY = "ict_smc_gemini_api_key";
-      const RESULT_CACHE_PREFIX = "ict_smc_result_v15_strict_signal_types_";
+      const RESULT_CACHE_PREFIX = "ict_smc_result_v16_v552_candle_dst_";
       const MAX_IMAGES = 4;
       const ACTIVE_TRADE_STORAGE_KEY = "xauusd_active_trade_v2";
       let liveGoldPrice = null;
@@ -1716,13 +1716,13 @@
       }
 
       // ---- V41 data-driven guards (OANDA candles) ----
-      const STRICT_ICT = window.STRICT_ICT !== false; // V51
+      const STRICT_ICT = window.STRICT_ICT === true; // V55.1: OANDA evidence is informational unless explicitly enabled
       const STRICT_KILLZONE = window.STRICT_KILLZONE === true; // V52
       const VERIFY_STRICT = window.VERIFY_MODE === "strict"; // V53: default 'balanced'
       const okStatus = (v) => /^\s*CONFIRMED\b/i.test(String(v ?? "")); // V51: was called but never defined
       const MAX_SL_USD = Number(window.MAX_SL_USD) || 15; // V42: max estimated loss at fixed lot 0.01 (= $15 = 15 points). Single source of truth.
-      let oandaCandleCache = { at: 0, tf: {} };
-      function storeCandles(tf) { oandaCandleCache = { at: Date.now(), tf }; }
+      let oandaCandleCache = { at: 0, tf: {}, diagnostics: {} };
+      function storeCandles(tf, diagnostics = {}) { oandaCandleCache = { at: Date.now(), tf, diagnostics }; }
       async function ensureOandaCandles(force = false) {
         if (!force && Date.now() - oandaCandleCache.at < 60000) return;
         try {
@@ -1731,9 +1731,12 @@
           const r = await fetchWithTimeout(`${apiBase}/api/oanda-candles?timeframes=M15,M30,H1,H4&count=300`, 18000);
           if (!r.ok) return;
           const p = await r.json();
+          const diagnostics = diagnoseCandlePayload(p.timeframes || []);
           const tf = {};
-          (p.timeframes || []).forEach(i => { tf[i.granularity] = (i.candles || []).filter(c => c.complete); });
-          storeCandles(tf);
+          (p.timeframes || []).forEach(i => { tf[i.granularity] = (i.candles || []).filter(c => c.complete && [c.open,c.high,c.low,c.close].every(Number.isFinite)); });
+          storeCandles(tf, diagnostics);
+          const bad = Object.entries(diagnostics).filter(([,d]) => !d.ok || d.invalid > 0);
+          if (bad.length) console.warn("OANDA candle diagnostics:", bad);
         } catch (e) { console.warn("Candle prefetch failed:", e); }
       }
       function calcAtr(c, n = 14) {
@@ -1745,14 +1748,44 @@
         }
         return sum / n;
       }
+      function newYorkClock(date = new Date()) {
+        const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year:"numeric", month:"2-digit", day:"2-digit", weekday:"short", hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false, timeZoneName:"short" }).formatToParts(date);
+        const get = (t) => parts.find(p => p.type === t)?.value || "";
+        return { year:get("year"), month:get("month"), day:get("day"), weekday:get("weekday"), hour:Number(get("hour"))%24, minute:Number(get("minute")), second:Number(get("second")), zone:get("timeZoneName") };
+      }
       function currentKillzone() {
-        // New York time via Intl so DST is handled automatically.
-        const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit" }).formatToParts(new Date());
-        const get = (t) => Number(parts.find(p => p.type === t).value);
-        const t = (get("hour") % 24) + get("minute") / 60;
+        // New York time via IANA timezone database; EST/EDT changes are automatic.
+        const ny = newYorkClock();
+        const t = ny.hour + ny.minute / 60;
         if (t >= 2 && t < 5) return "London Killzone";
         if (t >= 7 && t < 10) return "New York Killzone";
         return null;
+      }
+      function buildSessionPromptContext(date = new Date()) {
+        const ny = newYorkClock(date), minuteOfDay = ny.hour * 60 + ny.minute;
+        const windows = [
+          { name:"London Silver Bullet", start:180, end:240 },
+          { name:"New York AM Silver Bullet", start:600, end:660 },
+          { name:"New York PM Silver Bullet", start:840, end:900 }
+        ];
+        const fmt = n => `${String(Math.floor(n/60)).padStart(2,"0")}:${String(n%60).padStart(2,"0")}`;
+        const status = windows.map(w => `${w.name} ${fmt(w.start)}-${fmt(w.end)} NY: ${minuteOfDay>=w.start&&minuteOfDay<w.end?"ACTIVE":minuteOfDay<w.start?"UPCOMING":"PASSED"}`).join("; ");
+        return `
+CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York ${ny.year}-${ny.month}-${ny.day} ${fmt(minuteOfDay)} ${ny.zone}; timezone=America/New_York. ICT Silver Bullet windows in New York local time: London 03:00-04:00; NY AM 10:00-11:00; NY PM 14:00-15:00. Current window status: ${status}. Current NY Killzone context: ${currentKillzone() || "OUTSIDE 02:00-05:00 London / 07:00-10:00 NY killzone"}. Treat these as time context only, never a mandatory gate for a valid trend continuation. The code-calculated clock and DST status are authoritative.`;
+      }
+      function diagnoseCandlePayload(timeframes) {
+        const now = Date.now(), result = {};
+        for (const item of (timeframes || [])) {
+          const all = Array.isArray(item.candles) ? item.candles : [];
+          const complete = all.filter(c => c && c.complete);
+          const valid = complete.filter(c => [c.open,c.high,c.low,c.close].every(Number.isFinite) && c.high >= Math.max(c.open,c.close,c.low) && c.low <= Math.min(c.open,c.close,c.high));
+          const times = valid.map(c => Date.parse(c.time)).filter(Number.isFinite);
+          let monotonic = true; for (let i=1;i<times.length;i++) if(times[i] <= times[i-1]) { monotonic=false; break; }
+          const latest = times.length ? Math.max(...times) : 0;
+          const ageMs = latest ? now-latest : Infinity;
+          result[item.granularity] = { received:all.length, complete:complete.length, valid:valid.length, invalid:complete.length-valid.length, latestAgeSec:latest?Math.round(ageMs/1000):null, monotonic, ok:valid.length>=45 && complete.length===valid.length && monotonic && latest>0 && ageMs>=-300000 && ageMs<6*60*60*1000 };
+        }
+        return result;
       }
       function newsBlackoutActive() {
         // window.NEWS_EVENTS in config.js: ISO UTC times of high-impact news. Blackout = 30 min before to 15 min after.
@@ -1787,13 +1820,14 @@
         const fresh = Date.now() - oandaCandleCache.at < 180000;
         const m15 = tf.M15, h1 = tf.H1, h4 = tf.H4;
         if (!fresh || !m15 || !h1 || !h4 || h4.length < 30) {
-          const r = soft("មិនអាចផ្ទៀងផ្ទាត់តម្លៃជាមួយ OANDA candles បាន (Backend/Feed មិនដំណើរការ)។ ពិនិត្យ Entry/SL/TP ដោយភ្នែក។");
-          return r || { warn };
+          // OANDA candle availability is context only; it must never veto an AI chart setup.
+          warn.push("OANDA candles មិនទាន់មាន ឬមិន Fresh — រំលងការប្រៀបធៀបនេះ ព្រោះវាជាព័ត៌មានបន្ថែម មិនមែនលក្ខខណ្ឌបដិសេធ Signal ទេ។");
+          return { warn };
         }
         const lastClose = m15[m15.length - 1].close;
         const atrH1 = calcAtr(h1), atrM15 = calcAtr(m15);
         if (atrH1 && Math.abs(entry - lastClose) > 3 * atrH1) {
-          return { fail: `Entry ឆ្ងាយពីតម្លៃ OANDA ពេក ($${Math.abs(entry - lastClose).toFixed(2)} > 3×ATR H1) — អាចអានតម្លៃពី Chart ខុស (NO SETUP)។`, warn };
+          warn.push(`Entry ខុសពី OANDA candle reference ចម្ងាយ $${Math.abs(entry - lastClose).toFixed(2)} (>3×ATR H1) — ពិនិត្យ feed/timeframe និង Chart ដោយភ្នែក។ OANDA មិនបដិសេធ Signal ទេ។`);
         }
         // V42: ATR checks are advisory only. SL/TP come from ICT+SMC structure, not from a self-set volatility rule.
         if (atrM15 && riskDistance < 0.8 * atrM15) {
@@ -1886,20 +1920,24 @@
         const sweepPresent=wantSeq.some(s=>s.sweep);
         const displacementMss=wantSeq.some(s=>s.displacement&&s.mss);
         const poiPresent=wantSeq.some(s=>s.fvg||s.ob);
-        const wantDone=wantSeq.filter(s=>s.complete), oppDone=oppSeq.filter(s=>s.complete&&s.barsAgo<=60);
+        const wantDone=wantSeq.filter(s=>s.complete&&s.barsAgo<=12), oppDone=oppSeq.filter(s=>s.complete&&s.barsAgo<=12);
         const lowerConfirmed=wantDone.length>0;
-        const wantLatest=wantDone.length?Math.max(...wantDone.map(s=>Date.parse(s.mssTime))):0;
-        // CONTRADICTED = a complete opposite-direction sequence that is NEWER than the best same-direction one.
-        const contradicted=oppDone.some(s=>Date.parse(s.mssTime)>wantLatest);
+        const wantLatest=wantDone.length?Math.max(...wantDone.map(s=>Date.parse(s.mssTime)||0)):0;
+        const oppLatest=oppDone.length?Math.max(...oppDone.map(s=>Date.parse(s.mssTime)||0)):0;
+        const dataFresh=Date.now()-oandaCandleCache.at<180000;
+        const diagnostics=oandaCandleCache.diagnostics||{};
+        const diagnosticsReady=["M15","M30","H1","H4"].every(k=>diagnostics[k]?.ok===true);
+        const ready=dataFresh&&diagnosticsReady&&Object.values(by).every(x=>x.ready);
+        // Only a fresh opposite sequence newer than a comparable fresh same-direction sequence is a provable contradiction.
+        // Missing/old same-side evidence is UNVERIFIED, never a veto.
+        const contradicted=ready && wantLatest>0 && oppLatest>0 && oppLatest>wantLatest;
         const higherConflict=(by.H1.ready&&by.H1.bias===opp)&&(by.H4.ready&&by.H4.bias===opp);
         const higherAligned=by.H1.ready&&by.H4.ready&&by.H1.bias===want&&by.H4.bias===want;
         const higherSupport=lower.length>0 && [by.H1,by.H4].some(x=>x.ready&&x.bias===want);
-        const dataFresh=Date.now()-oandaCandleCache.at<180000;
-        const ready=dataFresh&&Object.values(by).every(x=>x.ready);
         const verification=!ready?"UNVERIFIED":contradicted?"CONTRADICTED":lowerConfirmed?"VERIFIED":"UNVERIFIED";
         const components={mtf_alignment:higherAligned&&!higherConflict,htf_support:higherSupport,liquidity_sweep:sweepPresent,displacement_mss:displacementMss,poi_quality:poiPresent,premium_discount:false,tp_liquidity:false};
         const score=(components.mtf_alignment?20:components.htf_support?12:0)+(components.liquidity_sweep?20:0)+(components.displacement_mss?25:0)+(components.poi_quality?15:0);
-        return {version:V45_ENGINE_VERSION,ready,direction,by,lowerConfirmed,contradicted,verification,higherAligned,higherConflict,components,score,hardPass:ready&&lowerConfirmed&&!higherConflict&&!contradicted,generatedAt:new Date().toISOString()};
+        return {version:V45_ENGINE_VERSION,ready,direction,by,lowerConfirmed,contradicted,verification,higherAligned,higherConflict,components,score,candleDiagnostics:oandaCandleCache.diagnostics||{},hardPass:ready&&lowerConfirmed&&!higherConflict&&!contradicted,generatedAt:new Date().toISOString()};
       }
       function v45ApplyIndependentValidation(parsed, direction, entry, tp) {
         const report=v45BuildEvidenceReport(direction); parsed.v45_evidence=report;
@@ -1932,7 +1970,8 @@
         const labels={M15:"15m",M30:"30m",H1:"1H",H4:"4H"};
         const rows=Object.entries(report.by||{}).map(([tf,x])=>`<div class="rounded-lg bg-obsidian p-2"><div class="flex justify-between"><b class="text-xs">${labels[tf]}</b><b class="text-[10px] ${x.ready?(x.bias==="BULLISH"?"text-instgreen":x.bias==="BEARISH"?"text-instred":"text-gray-300"):"text-instamber"}">${x.ready?x.bias:"NO DATA"}</b></div><div class="text-[10px] text-gray-400 mt-1">${x.reason||x.reason=== ""?x.reason:"—"}</div><div class="text-[10px] text-neoncyan mt-1">Evidence ${x.score||0}/100</div></div>`).join("");
         const ok=report.hardPass;
-        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">OANDA ICT/SMC ${STRICT_ICT?"VERIFIER (STRICT)":"MARKET CONTEXT (INFO ONLY)"}</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${report.verification||(ok?"INFO AVAILABLE":"INFO INCOMPLETE")}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"BALANCED / VALIDATION REQUIRED":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>"+(STRICT_ICT?"OANDA candles verified the AI sequence.":"OANDA evidence is informational context only; it does not control the AI signal.")+"</div>"}`;
+        const diag=Object.entries(report.candleDiagnostics||{}).map(([tf,d])=>`${tf}: ${d.valid}/${d.complete} valid • age ${d.latestAgeSec??"—"}s • ${d.ok?"OK":"CHECK"}`).join(" | ");
+        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">OANDA ICT/SMC MARKET CONTEXT</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${report.verification||(ok?"INFO AVAILABLE":"INFO INCOMPLETE")}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"BALANCED / VALIDATION REQUIRED":"LOW"}</b></div><div class="text-[10px] text-gray-400">Candle diagnostics: ${diag||"No diagnostic data"}</div>${report.contradicted?"<div class='text-[10px] text-instred'>Fresh opposite OANDA sequence is newer than the same-side sequence.</div>":"<div class='text-[10px] text-instgreen'>OANDA is informational except for a verified newer opposite sequence.</div>"}`;
         panel.classList.remove("hidden");
       }
       // ---- V54: watch-level alert (no signal; tells you when price reaches a level worth re-analysing) ----
@@ -2080,6 +2119,9 @@
         }
         const v45Evidence = v45ApplyIndependentValidation(parsed, normalizedDirection, entry, tp);
         renderV45EvidencePanel(v45Evidence);
+        if (v45Evidence.ready && v45Evidence.contradicted) {
+          return fail("OANDA Candle Diagnostics បានរកឃើញលំដាប់ Structure ផ្ទុយថ្មីជាង និងប្រៀបធៀបបានជាមួយលំដាប់ទិស Signal។ សូមរង់ចាំ Chart ថ្មី/Confirmation (NO SETUP)។");
+        }
         const preWarn = [];
         // V55: OANDA evidence is displayed for context only. It never approves,
         // rejects, downgrades, or rewrites the AI-selected signal.
@@ -2885,13 +2927,13 @@
           if (loadingText) {
             loadingText.textContent =
               attempt === 0
-                ? `កំពុង Check Pic និងវិភាគជាមួយ ${modelName} (Max 20s)...`
-                : `Server រវល់ (${modelName}) — សាកម្តងទៀត (${attempt}/${maxRetries})...`;
+                ? `កំពុងពិនិត្យ Chart និងវិភាគជាមួយ ${modelName} (Max 16s)...`
+                : `Model រវល់ (${modelName}) — សាកម្តងទៀត (${attempt}/${maxRetries})...`;
           }
 
           const controller = new AbortController();
           activeAbortController = controller;
-          const timeoutId = setTimeout(() => controller.abort(), 20000);
+          const timeoutId = setTimeout(() => controller.abort(), 16000);
 
           try {
             const res = await fetch(endpoint, {
@@ -2902,7 +2944,7 @@
                 contents: [{ role: "user", parts }],
                 generationConfig: {
                   temperature: 0.0,
-                  maxOutputTokens: 4096,
+                  maxOutputTokens: 3072,
                   responseMimeType: "application/json",
                   responseSchema,
                 },
@@ -2935,7 +2977,7 @@
                 continue;
               }
               throw new Error(
-                `${modelName} ឆ្លើយតបយឺតលើស 20 វិនាទី (Timeout)។`,
+                `${modelName} ឆ្លើយតបយឺតលើស 16 វិនាទី (Timeout)។`,
               );
             }
             throw err;
@@ -2946,6 +2988,31 @@
             }
           }
         }
+      }
+
+      function containsThaiScript(value) {
+        return typeof value === "string" && /[\u0E00-\u0E7F]/.test(value);
+      }
+      function hasThaiInObject(value) {
+        if (typeof value === "string") return containsThaiScript(value);
+        if (Array.isArray(value)) return value.some(hasThaiInObject);
+        if (value && typeof value === "object") return Object.values(value).some(hasThaiInObject);
+        return false;
+      }
+      function replaceThaiTextInObject(value, key = "") {
+        if (typeof value === "string") {
+          if (!containsThaiScript(value)) return value;
+          if (key === "khmer_summary_markdown") return `### ការបង្ហាញភាសា\nAI បានឆ្លើយតបជាភាសាដែលមិនមែនជាភាសាខ្មែរ។ សូមចុចវិភាគម្ដងទៀត។ តម្លៃ Signal មិនត្រូវបានកែប្រែដោយការជំនួសភាសានេះទេ。`;
+          if (key === "ict_validation") return "NOT_VISIBLE — អត្ថបទភាសាមិនអាចអានបានច្បាស់; សូមពិនិត្យ Chart ដោយភ្នែក។";
+          return "មិនអាចបង្ហាញអត្ថបទនេះជាភាសាខ្មែរបានច្បាស់ទេ; សូមពិនិត្យ Chart ដោយភ្នែក។";
+        }
+        if (Array.isArray(value)) return value.map((item) => replaceThaiTextInObject(item, key));
+        if (value && typeof value === "object") {
+          const out = {};
+          for (const [k, v] of Object.entries(value)) out[k] = replaceThaiTextInObject(v, k);
+          return out;
+        }
+        return value;
       }
 
       async function analyzeAndDrawSignalWithGemini(forceFresh = false) {
@@ -3119,7 +3186,8 @@ D) FVG + ORDER BLOCK: Locate bullish/bearish FVGs and OBs, note timeframe, bound
 E) OTE: If a valid impulse leg is identifiable, map the 62%-79% retracement (include 70.5% when useful), state anchor swing points and whether OTE overlaps FVG/OB and premium/discount. If anchors are unclear, report OTE unavailable rather than guessing.
 F) AMD / POWER OF 3: Assess Accumulation, Manipulation (liquidity raid), and Distribution sequence. Identify the evidence and phase; do not force an AMD label if the sequence is not visible.
 G) INDUCEMENT (IDM): Identify a plausible inducement swing/liquidity point before the intended POI. Explain what liquidity may be taken before price reaches the true POI; mark uncertain IDM as unconfirmed.
-H) KILLZONE + SESSION: Assess Asian range, London, and New York session context. Use chart timestamps if visible. The app clock is Cambodia time (UTC+7); do not equate fixed Cambodia hours with London/New York killzones because DST shifts. If chart time or date is unavailable, say session confirmation is unavailable.
+H) KILLZONE + SESSION: Assess Asian range, London, and New York session context. Use the code-calculated New York clock below as the DST authority; do not calculate DST yourself. The app clock is Cambodia time (UTC+7), not the New York session clock. If chart timestamps differ or cannot be verified, state that limitation.
+${buildSessionPromptContext()}
 I) MULTI-TIMEFRAME CONFLUENCE: Use 4H for external bias/dealing range, 1H for structure and POIs, 30m for setup development, and 15m for trigger. State alignment/conflict per timeframe. A lower-TF signal must not override a clearly opposing HTF context without an explicit countertrend warning.
 
 ICT/SMC STRATEGY LIBRARY — SELECT ONLY WHAT THE CURRENT CHART ACTUALLY SUPPORTS:
@@ -3127,14 +3195,14 @@ Evaluate these models as optional playbooks, not a checklist. Never require all 
 1) ICT Silver Bullet: time-window-specific liquidity raid/displacement/FVG setup; use chart timestamps and DST-aware London/New York windows. If time cannot be verified, mark session condition unavailable and do not invent it.
 2) Turtle Soup: false break/sweep of a meaningful prior high/low or equal highs/lows followed by rejection back inside and confirmation.
 3) ICT Unicorn: valid breaker block overlapping a fair value gap; require clear bounds, direction and mitigation status.
-4) SMT Divergence: compare genuinely correlated instruments only when synchronized data is supplied/available (e.g. XAUUSD vs XAGUSD or DXY with careful inverse relationship); if no second instrument data, mark NOT_AVAILABLE and do not infer SMT.
+4) SMT Divergence: compare genuinely correlated instruments only when synchronized data is supplied/available (e.g. XAUUSD vs XAGUSD or DXY with careful inverse relationship); this app currently supplies only XAUUSD screenshots/OANDA candles, so mark NOT_AVAILABLE unless a second synchronized instrument feed/image is actually supplied; do not infer SMT from XAUUSD alone.
 5) Consequent Encroachment (CE): 50% midpoint of a valid FVG; use as a refinement/entry confluence, not a standalone signal.
 6) Draw on Liquidity (DOL): identify the most plausible external/internal liquidity objective from visible equal highs/lows, prior session/day/week levels and HTF swing pools; use it to guide direction and TP.
 7) Opening Range / Session Range Liquidity: use verified Asia/London/New York range highs/lows and subsequent sweep/reclaim; never assume session times from Cambodia clock without DST-aware conversion.
 8) OTE + Market Structure Alignment: map 62%-79% retracement (70.5% optional) of a clearly identified impulse leg and require alignment with trend/POI; OTE alone is not a setup.
 9) Breaker Block / Mitigation Block: identify a failed order block / breaker or a revisited valid order block, with clear bounds and invalidation; avoid labeling ordinary candles as blocks.
 10) Displacement + FVG Continuation: in a clear 4H/1H trend, use a meaningful 15m/30m pullback into a valid same-direction FVG/OB or reclaimed structure, followed by continuation evidence. This is a preferred trend-following model and does not require a fresh major reversal sweep.
-Also evaluate Judas Swing as a session manipulation context when chart time and range evidence support it. All strategy models are OPTIONAL and context-dependent; do not increase signal count by fabricating evidence. If none applies, use the existing core SMC/ICT reasoning rather than forcing a named model.
+Also evaluate Judas Swing as a session manipulation context when chart time and range evidence support it. Per-model execution rules: (i) Silver Bullet: only within the code-provided active NY-local window; identify raid, displacement and FVG; LIMIT only at a fresh FVG/CE retest, MARKET only after 15m/30m rejection + MSS/trigger; SL beyond sweep extreme/structural invalidation; TP at next unswept opposing liquidity. (ii) Turtle Soup: entry only after false break returns inside prior range and confirms with displacement/structure; SL beyond sweep extreme; TP toward opposing range liquidity. (iii) Unicorn: require overlapping valid breaker + FVG; entry on overlap retest; SL beyond breaker invalidation; TP at next opposing liquidity. (iv) CE: midpoint of a valid FVG is refinement only; never standalone. (v) DOL: choose nearest credible unswept liquidity pool as target, not as entry by itself. (vi) Opening Range: define range from verified session candles, wait for sweep/reclaim or breakout-retest; SL beyond range/trigger swing; TP to next liquidity. (vii) OTE: use 62%-79% retracement of a verified impulse, entry only with POI/structure confluence; SL beyond structural invalidation. (viii) Breaker/Mitigation: entry on retest only while zone remains valid; SL beyond block invalidation. (ix) Displacement+FVG continuation: in aligned trend, buy/sell pullback into fresh same-direction FVG/OB; SL behind protected swing/POI; TP to DOL. For every selected model state exact model, timeframe, zone, trigger, entry type, SL invalidation and TP liquidity objective; numeric prices only when visible and defensible. Optional concepts IFVG, BPR, Propulsion/Rejection Block and Liquidity Void may be supporting confluence only when clearly visible; never mandatory. All strategy models are OPTIONAL and context-dependent; do not increase signal count by fabricating evidence. If none applies, use the existing core SMC/ICT reasoning rather than forcing a named model.
 
 TREND-FIRST SETUP SEQUENCE:
 Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; ${STRICT_ICT ? "a liquidity sweep (internal or external), displacement and MSS/BOS are mandatory for continuation too; perfect OTE is supporting evidence only." : "a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates."} Inducement and AMD are supporting context, not mandatory labels. Select exactly one of five outcomes: BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
@@ -3344,6 +3412,10 @@ ${picCheckInstruction}`;
           };
         }
 
+        promptText += `
+
+MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every field ending in _km, message_km, labels, and reasons in natural Khmer Unicode only. English is allowed only for standard technical names/tickers such as XAUUSD, BUY LIMIT, SELL MARKET, BOS, MSS, FVG, OB, OTE, ICT and SMC. Do NOT use Thai script or Thai words. Keep the response concise and structured; never translate technical price values. If uncertain about Khmer wording, use simple Khmer rather than Thai.`;
+
         const parts = [
           { text: promptText },
           ...uploadedImages.slice(0, MAX_IMAGES).map((img) => ({
@@ -3354,11 +3426,14 @@ ${picCheckInstruction}`;
           })),
         ];
 
-        const modelsToTry = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // V52: stronger vision model first; lite as fallback
+        const modelsToTry = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // primary + fast fallback
+        // Start candle context fetch while Gemini analyses the uploaded charts; never wait for it to finish.
+        const oandaPrefetchPromise = currentAnalysisMode === "keylevels" ? Promise.resolve() : ensureOandaCandles(true);
 
         try {
           let data = null;
           let lastError = null;
+          let selectedModelName = "";
 
           for (const modelName of modelsToTry) {
             if (userCancelledAnalysis) break;
@@ -3368,8 +3443,9 @@ ${picCheckInstruction}`;
                 modelName,
                 parts,
                 responseSchema,
-                1,
+                0,
               );
+              selectedModelName = modelName;
               break;
             } catch (err) {
               lastError = err;
@@ -3382,12 +3458,23 @@ ${picCheckInstruction}`;
             );
           }
 
-          const rawContent =
-            data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-          await ensureOandaCandles(true);
-          const parsed = validateSetupBeforeDisplay(
-            parseJsonSafely(rawContent),
-          );
+          let rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          // Rare language repair: retry once only if Gemini returned Thai script.
+          if (containsThaiScript(rawContent) && selectedModelName) {
+            try {
+              if (loadingEl && document.getElementById("visionLoadingText")) document.getElementById("visionLoadingText").textContent = "កំពុងកែភាសាលទ្ធផលទៅជាភាសាខ្មែរ...";
+              const repairParts = [
+                { text: `${promptText}\n\nLANGUAGE REPAIR ONLY: The previous JSON below contains Thai script. Rewrite the same complete JSON using natural Khmer for all user-facing text. Preserve every verified price, direction, setup type, Entry, SL, TP, and evidence exactly; do not change the trading decision. Do not output Thai script. Previous JSON: ${rawContent}` },
+                ...uploadedImages.slice(0, MAX_IMAGES).map((img) => ({ inlineData: { mimeType: img.apiMimeType || img.mimeType, data: img.apiBase64 || img.base64 } }))
+              ];
+              const repaired = await callGeminiModelWithRetry(apiKey, selectedModelName, repairParts, responseSchema, 0);
+              const repairedText = repaired?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+              if (repairedText && !containsThaiScript(repairedText)) rawContent = repairedText;
+            } catch (languageErr) { console.warn("Khmer language repair failed:", languageErr); }
+          }
+          let parsedRaw = parseJsonSafely(rawContent);
+          if (hasThaiInObject(parsedRaw)) parsedRaw = replaceThaiTextInObject(parsedRaw);
+          const parsed = validateSetupBeforeDisplay(parsedRaw);
 
           try {
             sessionStorage.setItem(cacheKey, JSON.stringify(parsed));
@@ -3395,6 +3482,13 @@ ${picCheckInstruction}`;
           putPersistentAnalysisCache(cacheKey, parsed);
 
           displayParsedResult(parsed);
+          // Refresh the OANDA context panel when the parallel fetch completes; this never changes the signal.
+          Promise.resolve(oandaPrefetchPromise).then(() => {
+            if (lastParsedResult === parsed && parsed.direction && parsed.direction !== "NONE") {
+              const e = v45ApplyIndependentValidation(parsed, parsed.direction, Number(String(parsed.entry_price || "").replace(/,/g, "")), Number(String(parsed.tp_price || "").replace(/,/g, "")));
+              renderV45EvidencePanel(e);
+            }
+          }).catch((e) => console.warn("OANDA informational refresh failed:", e));
         } catch (err) {
           loadingEl.classList.add("hidden");
           outputEl.innerHTML = `<div class="p-4 rounded-xl bg-instred/15 border border-instred/40 text-instred text-xs">
