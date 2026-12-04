@@ -2081,34 +2081,10 @@
         const v45Evidence = v45ApplyIndependentValidation(parsed, normalizedDirection, entry, tp);
         renderV45EvidencePanel(v45Evidence);
         const preWarn = [];
-        if (STRICT_ICT) {
-          // V53 balanced gate: the AI must CONFIRM the core ICT/SMC sequence; OANDA may VERIFY it,
-          // or stay silent (UNVERIFIED -> allowed with a warning), but it REJECTS when it shows a
-          // newer opposite-direction sequence (the "falling knife" case) or HTF is fully against.
-          const need = [["liquidity_sweep", "Liquidity Sweep"], ["displacement", "Displacement"], ["mss_confirmation", "MSS/CHoCH"], ["fvg_order_block", "FVG/OB POI"]];
-          if (VERIFY_STRICT) need.push(["structure", "Structure"]);
-          const missing = need.filter(([k]) => !okStatus(validation[k])).map(([, n]) => n);
-          const planLine = `${normalizedDirection} • Entry ${entry.toFixed(2)} • SL ${sl.toFixed(2)} • TP1 ${tp.toFixed(2)}`;
-          const failRef = (msg) => {
-            const o = fail(msg + " (ផែនការយោង៖ " + planLine + " — មិនមែន Signal)");
-            o.wait_plan_km = planLine;
-            const w = buildWatch(normalizedDirection, entry, sl, tp, parsed.poi_low, parsed.poi_high);
-            if (w) { o.watch = w; o.wait_plan_km += ` • Alert នៅ ${w.level.toFixed(2)} (SL ≤ $${MAX_SL_USD})`; }
-            return o;
-          };
-          if (missing.length) return failRef(`ICT/SMC Gate៖ AI មិនទាន់ CONFIRMED សម្រាប់ ${missing.join(", ")} ។ រង់ចាំ Sweep → Displacement → MSS → FVG/OB ពិតប្រាកដ (NO SETUP)។`);
-          if (v45Evidence.higherConflict) return failRef("H1 និង H4 ទាំងពីរបង្ហាញ Structure ផ្ទុយពី Setup — មិនអនុញ្ញាត Countertrend (NO SETUP)។");
-          if (v45Evidence.contradicted) return failRef("OANDA M15/M30 បង្ហាញលំដាប់ Sweep→Displacement→MSS→FVG ទិសផ្ទុយដែលថ្មីជាង Setup របស់ AI — តម្លៃកំពុងរត់ប្រឆាំង។ កុំចូល (NO SETUP)។");
-          if (v45Evidence.verification === "UNVERIFIED") {
-            if (VERIFY_STRICT) return failRef("OANDA មិនអាចផ្ទៀងផ្ទាត់លំដាប់ Sweep→MSS→POI ទិសដូចគ្នាក្នុង candles ថ្មីៗបានទេ (Strict mode — NO SETUP)។");
-            preWarn.push("OANDA UNVERIFIED៖ មិនរកឃើញលំដាប់ទាំងមូលក្នុង candles ថ្មីៗ ប៉ុន្តែក៏គ្មានទិសផ្ទុយថ្មីជាងដែរ។ AI CONFIRMED — ពិនិត្យ Chart ដោយភ្នែកមុនចូល (Quality: MODERATE)។");
-            parsed.oanda_verification = "UNVERIFIED";
-            if (String(parsed.setup_quality || "").toUpperCase() === "HIGH") parsed.setup_quality = "MODERATE";
-          } else parsed.oanda_verification = v45Evidence.verification;
-        }
-        // OANDA Evidence is informational only (unless STRICT_ICT). It must NEVER approve, reject,
-        // downgrade, or rewrite the AI's selected signal. AI remains the decision-maker.
-        parsed.oanda_evidence_informational_only = !STRICT_ICT;
+        // V55: OANDA evidence is displayed for context only. It never approves,
+        // rejects, downgrades, or rewrites the AI-selected signal.
+        parsed.oanda_verification = v45Evidence.verification || "INFO_ONLY";
+        parsed.oanda_evidence_informational_only = true;
 
         const riskDistance = Math.abs(entry - sl);
         // V44: calculate the user's fixed $15 risk filter now, but apply it only AFTER
@@ -3146,6 +3122,20 @@ G) INDUCEMENT (IDM): Identify a plausible inducement swing/liquidity point befor
 H) KILLZONE + SESSION: Assess Asian range, London, and New York session context. Use chart timestamps if visible. The app clock is Cambodia time (UTC+7); do not equate fixed Cambodia hours with London/New York killzones because DST shifts. If chart time or date is unavailable, say session confirmation is unavailable.
 I) MULTI-TIMEFRAME CONFLUENCE: Use 4H for external bias/dealing range, 1H for structure and POIs, 30m for setup development, and 15m for trigger. State alignment/conflict per timeframe. A lower-TF signal must not override a clearly opposing HTF context without an explicit countertrend warning.
 
+ICT/SMC STRATEGY LIBRARY — SELECT ONLY WHAT THE CURRENT CHART ACTUALLY SUPPORTS:
+Evaluate these models as optional playbooks, not a checklist. Never require all models in one trade and never claim a model is confirmed without visible evidence. Use one primary model and optionally supporting confluences; state the model name, timeframe, key level/zone, trigger, invalidation and liquidity objective in selection_reason_km or learning_notes_km.
+1) ICT Silver Bullet: time-window-specific liquidity raid/displacement/FVG setup; use chart timestamps and DST-aware London/New York windows. If time cannot be verified, mark session condition unavailable and do not invent it.
+2) Turtle Soup: false break/sweep of a meaningful prior high/low or equal highs/lows followed by rejection back inside and confirmation.
+3) ICT Unicorn: valid breaker block overlapping a fair value gap; require clear bounds, direction and mitigation status.
+4) SMT Divergence: compare genuinely correlated instruments only when synchronized data is supplied/available (e.g. XAUUSD vs XAGUSD or DXY with careful inverse relationship); if no second instrument data, mark NOT_AVAILABLE and do not infer SMT.
+5) Consequent Encroachment (CE): 50% midpoint of a valid FVG; use as a refinement/entry confluence, not a standalone signal.
+6) Draw on Liquidity (DOL): identify the most plausible external/internal liquidity objective from visible equal highs/lows, prior session/day/week levels and HTF swing pools; use it to guide direction and TP.
+7) Opening Range / Session Range Liquidity: use verified Asia/London/New York range highs/lows and subsequent sweep/reclaim; never assume session times from Cambodia clock without DST-aware conversion.
+8) OTE + Market Structure Alignment: map 62%-79% retracement (70.5% optional) of a clearly identified impulse leg and require alignment with trend/POI; OTE alone is not a setup.
+9) Breaker Block / Mitigation Block: identify a failed order block / breaker or a revisited valid order block, with clear bounds and invalidation; avoid labeling ordinary candles as blocks.
+10) Displacement + FVG Continuation: in a clear 4H/1H trend, use a meaningful 15m/30m pullback into a valid same-direction FVG/OB or reclaimed structure, followed by continuation evidence. This is a preferred trend-following model and does not require a fresh major reversal sweep.
+Also evaluate Judas Swing as a session manipulation context when chart time and range evidence support it. All strategy models are OPTIONAL and context-dependent; do not increase signal count by fabricating evidence. If none applies, use the existing core SMC/ICT reasoning rather than forcing a named model.
+
 TREND-FIRST SETUP SEQUENCE:
 Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; ${STRICT_ICT ? "a liquidity sweep (internal or external), displacement and MSS/BOS are mandatory for continuation too; perfect OTE is supporting evidence only." : "a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates."} Inducement and AMD are supporting context, not mandatory labels. Select exactly one of five outcomes: BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
 TOP-DOWN & REACTION GUARD: If price on 15m/30m/1H is pushing into a major 4H/1H supply/resistance zone, prior swing high/low liquidity pool, or extended impulse leg without a clear pullback to a valid structure POI, flag "NEAR HTF REACTION / DO NOT CHASE" clearly and avoid forcing a weak setup.
@@ -3219,7 +3209,7 @@ Write a detailed, readable Khmer teaching report using the five dedicated schema
 The report MUST remain visible even when the independent validator converts an AI draft into NO SETUP. The validator's final NO SETUP decision is authoritative for trading; retain the educational narrative as context, clearly noting that it is NOT an executable signal. Never invent missing price levels, candles, timeframe events, or a trade plan.
 - Provide entry_y_ratio, sl_y_ratio, tp_y_ratio only when levels are clearly visible on image #1; ratios run top-to-bottom from 0.08 to 0.92. If no valid setup, use 0.5 for all ratios.
 - Avoid certainty language. This is chart interpretation, not a guaranteed signal or financial advice. Never claim a concept is confirmed if the image does not support it.
-- STATUS FORMAT: begin each ict_validation field with exactly one keyword: CONFIRMED, NOT_CONFIRMED, NOT_VISIBLE or NOT_APPLICABLE, then the evidence. BALANCED MODE: A setup requires direct evidence for liquidity_sweep, displacement, mss_confirmation, structure, and at least one valid fvg_order_block POI. These core events must form a coherent Sweep → Displacement → MSS → POI sequence across M15/M30; do not require every event to repeat independently on both timeframes. HTF bias may be aligned or neutral; reject only when BOTH H1 and H4 clearly oppose the proposed direction. Premium/Discount is a weighted quality factor, not an automatic veto by itself, but never invent range boundaries. For LIMIT require a confirmed FVG/OB POI and a valid pending limit price; the retest may still be pending. For MARKET require poi_retest and entry_trigger CONFIRMED on 15m/30m. Retain hard gates for structural SL, TP liquidity, minimum 1:1.5 R:R, price-side validation and the user's $15 risk cap. Set direction to exactly BUY or SELL (never append LIMIT/MARKET to direction). Set setup_type to BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NONE. Set detected_symbol explicitly and require XAUUSD/Gold.
+- STATUS FORMAT: begin each ict_validation field with exactly one keyword: CONFIRMED, NOT_CONFIRMED, NOT_VISIBLE or NOT_APPLICABLE, then the evidence. AI DECISION MODE: AI selects the setup using the complete chart context and the strategy library; no single optional concept (including sweep, OTE, AMD, IDM, killzone, SMT, Silver Bullet or CE) is a universal mandatory gate. Continuation setups may use trend + valid pullback/retest + continuation evidence without a fresh major sweep. Reversal setups should normally have stronger sweep + displacement + MSS evidence. HTF alignment is a weighted context; clearly opposing HTF structure requires explicit countertrend caution, not an automatic external OANDA veto. Premium/Discount is a weighted quality factor, not an automatic veto by itself, but never invent range boundaries. For LIMIT require a confirmed FVG/OB POI and a valid pending limit price; the retest may still be pending. For MARKET require poi_retest and entry_trigger CONFIRMED on 15m/30m. Retain hard gates for structural SL, TP liquidity, minimum 1:1.5 R:R, price-side validation and the user's $15 risk cap. Set direction to exactly BUY or SELL (never append LIMIT/MARKET to direction). Set setup_type to BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NONE. Set detected_symbol explicitly and require XAUUSD/Gold.
 - Set pic_check.detected_symbol to the symbol read from the charts (e.g. XAUUSD). If it is not XAUUSD/Gold, set has_mismatch=true.
 
 ${liveText} User note: "${userNote}".
