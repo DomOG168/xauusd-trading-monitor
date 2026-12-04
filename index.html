@@ -3057,12 +3057,11 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         return false;
       }
       function replaceThaiTextInObject(value, key = "") {
-        if (typeof value === "string") {
-          if (!containsForeignExplanation(value)) return value;
-          if (key === "khmer_summary_markdown") return `### ការបង្ហាញភាសា\nAI បានផ្តល់អត្ថបទមិនមែនជាភាសាខ្មែរ។ សូមវិភាគម្ដងទៀត។ តម្លៃ Signal មិនត្រូវបានកែប្រែដោយការជំនួសភាសានេះទេ។`;
-          if (key === "ict_validation") return "NOT_VISIBLE — អត្ថបទមិនមែនជាភាសាខ្មែរត្រូវបានលាក់; សូមពិនិត្យ Chart ដោយភ្នែក។";
-          return "អត្ថបទនេះត្រូវបានលាក់ ព្រោះមិនមែនជាភាសាខ្មែរ។ សូមពិនិត្យភស្តុតាងលើ Chart ដោយផ្ទាល់។";
-        }
+        // Preserve the AI's original field content. The previous blanket replacement
+        // hid entire explanations (including useful evidence) behind a generic notice.
+        // Khmer is still requested in the prompt and the language-repair retry remains;
+        // this fallback must never erase analysis content or alter the trading signal.
+        if (typeof value === "string") return value;
         if (Array.isArray(value)) return value.map((item) => replaceThaiTextInObject(item, key));
         if (value && typeof value === "object") {
           const out = {};
