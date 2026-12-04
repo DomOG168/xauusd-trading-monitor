@@ -1589,6 +1589,7 @@
         lastScannerAlertKey = "";
         lastScannedM15Candle = "";
         syncTradeToServer(true); // V51: user reset -> stop server alerts for the old trade
+        syncWatchToServer(null);
         try {
           localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY);
           Object.keys(localStorage).filter(k=>k.startsWith(RESULT_CACHE_PREFIX)).forEach(k=>localStorage.removeItem(k));
@@ -1717,6 +1718,7 @@
       // ---- V41 data-driven guards (OANDA candles) ----
       const STRICT_ICT = window.STRICT_ICT !== false; // V51
       const STRICT_KILLZONE = window.STRICT_KILLZONE === true; // V52
+      const VERIFY_STRICT = window.VERIFY_MODE === "strict"; // V53: default 'balanced'
       const okStatus = (v) => /^\s*CONFIRMED\b/i.test(String(v ?? "")); // V51: was called but never defined
       const MAX_SL_USD = Number(window.MAX_SL_USD) || 15; // V42: max estimated loss at fixed lot 0.01 (= $15 = 15 points). Single source of truth.
       let oandaCandleCache = { at: 0, tf: {} };
@@ -1726,7 +1728,7 @@
         try {
           const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
           if (!apiBase) return;
-          const r = await fetchWithTimeout(`${apiBase}/api/oanda-candles?timeframes=M15,M30,H1,H4`, 18000);
+          const r = await fetchWithTimeout(`${apiBase}/api/oanda-candles?timeframes=M15,M30,H1,H4&count=300`, 18000);
           if (!r.ok) return;
           const p = await r.json();
           const tf = {};
@@ -1823,67 +1825,81 @@
         }
         return {highs,lows};
       }
+      // V53: per-side sequence detection (Sweep -> Displacement -> MSS -> FVG/OB) over a longer window,
+      // so a newer opposite-direction sequence can be recognised as a contradiction.
+      function v45EvalSequence(c, side, si, avgBody) {
+        const n=c.length, bull=side==="BULLISH";
+        let di=-1;
+        for(let i=si+1;i<Math.min(n,si+13);i++){const x=c[i], dir=bull?x.close>x.open:x.close<x.open; if(dir && v45Body(x)>=avgBody*1.35 && v45Body(x)/v45Range(x)>=0.55){di=i;break;}}
+        let mi=-1, ref=null;
+        if(di>=0){
+          const before=c.slice(Math.max(0,si-25),si+1);
+          ref=bull?Math.max(...before.map(x=>x.high)):Math.min(...before.map(x=>x.low));
+          for(let i=di;i<n;i++){ if(bull?c[i].close>ref:c[i].close<ref){mi=i;break;} }
+        }
+        let fvgZone=null;
+        if(di>=0){ const end=Math.min(n-1,(mi>=0?mi:di)+3); for(let i=Math.max(2,di);i<=end;i++){const a=c[i-2],z=c[i]; if(bull&&a.high<z.low) fvgZone={low:a.high,high:z.low}; if(!bull&&a.low>z.high) fvgZone={low:z.high,high:a.low};} }
+        let obZone=null;
+        if(di>0){ for(let i=di-1;i>=Math.max(0,di-5);i--){const x=c[i]; if((bull&&x.close<x.open)||(!bull&&x.close>x.open)){obZone={low:x.low,high:x.high};break;}} }
+        const displacement=di>=0, mss=mi>=0, fvg=!!fvgZone, ob=!!obZone;
+        return {side, sweepIndex:si, displacement, mss, fvg, fvgZone, ob, obZone, mssLevel:ref,
+          mssTime: mi>=0?c[mi].time:null, mssIndex:mi, barsAgo: mi>=0?n-1-mi:null, complete: displacement&&mss&&(fvg||ob)};
+      }
       function v45AnalyzeTf(raw) {
         const c=(raw||[]).filter(x=>x && x.complete && [x.open,x.high,x.low,x.close].every(Number.isFinite));
-        if(c.length<45) return {ready:false,count:c.length,bias:"UNKNOWN",sweep:null,mss:false,displacement:false,fvg:false,ob:false,eqh:false,eql:false,score:0,reason:"ត្រូវការ Candle យ៉ាងតិច 45"};
+        if(c.length<45) return {ready:false,count:c.length,bias:"UNKNOWN",sweep:null,mss:false,displacement:false,fvg:false,ob:false,eqh:false,eql:false,bySide:{},score:0,reason:"ត្រូវការ Candle យ៉ាងតិច 45"};
         const atr=v45Atr(c,14), piv=v45Pivots(c), last=c[c.length-1], n=c.length;
-        const recentStart=Math.max(0,n-10), lookback=c.slice(Math.max(0,n-35),n-10);
-        const poolHigh=lookback.length?Math.max(...lookback.map(x=>x.high)):null;
-        const poolLow=lookback.length?Math.min(...lookback.map(x=>x.low)):null;
         const tol=Math.max(0.01,(atr||0.5)*0.12);
         const eqh=piv.highs.some((a,i)=>piv.highs.slice(i+1).some(b=>Math.abs(a.price-b.price)<=tol && b.i-a.i>=3));
         const eql=piv.lows.some((a,i)=>piv.lows.slice(i+1).some(b=>Math.abs(a.price-b.price)<=tol && b.i-a.i>=3));
-        let sweep=null, sweepIndex=-1;
-        for(let i=Math.max(20,n-50);i<n-2;i++){
+        const avgBody=c.slice(-31,-1).reduce((a,x)=>a+v45Body(x),0)/30;
+        const bySide={BULLISH:null,BEARISH:null};
+        const SCAN=Math.min(120,n-25);
+        for(let i=Math.max(20,n-SCAN);i<n-2;i++){
           const prior=c.slice(Math.max(0,i-20),i); if(prior.length<10) continue;
           const hi=Math.max(...prior.map(x=>x.high)), lo=Math.min(...prior.map(x=>x.low)), x=c[i];
-          if(x.low<lo && x.close>lo){sweep={side:"BULLISH",level:lo,extreme:x.low,time:x.time};sweepIndex=i;}
-          if(x.high>hi && x.close<hi){sweep={side:"BEARISH",level:hi,extreme:x.high,time:x.time};sweepIndex=i;}
+          const cands=[]; if(x.low<lo&&x.close>lo) cands.push(["BULLISH",lo,x.low]); if(x.high>hi&&x.close<hi) cands.push(["BEARISH",hi,x.high]);
+          for(const [side,level,extreme] of cands){
+            const seq=v45EvalSequence(c,side,i,avgBody); seq.sweep={side,level,extreme,time:x.time};
+            const cur=bySide[side];
+            // keep the latest COMPLETE sequence; otherwise the latest sweep seen
+            if(!cur || (seq.complete && (!cur.complete || seq.sweepIndex>cur.sweepIndex)) || (!cur.complete && !seq.complete && seq.sweepIndex>cur.sweepIndex)) bySide[side]=seq;
+          }
         }
-        let displacement=false, displacementIndex=-1;
-        const avgBody=c.slice(-31,-1).reduce((a,x)=>a+v45Body(x),0)/30;
-        if(sweepIndex>=0){ for(let i=sweepIndex+1;i<n;i++){const x=c[i], directional=sweep.side==="BULLISH"?x.close>x.open:x.close<x.open; if(directional && v45Body(x)>=avgBody*1.35 && v45Body(x)/v45Range(x)>=0.55){displacement=true;displacementIndex=i;break;}} }
-        let mss=false, mssLevel=null;
-        if(displacementIndex>=0){
-          const before=c.slice(Math.max(0,sweepIndex-25),sweepIndex+1);
-          const ref=sweep.side==="BULLISH"?Math.max(...before.map(x=>x.high)):Math.min(...before.map(x=>x.low));
-          const after=c.slice(displacementIndex);
-          mss=after.some(x=>sweep.side==="BULLISH"?x.close>ref:x.close<ref); mssLevel=ref;
-        }
-        let fvg=false,fvgZone=null;
-        const from=Math.max(2,displacementIndex>=0?displacementIndex: n-8);
-        for(let i=from;i<n;i++){
-          const a=c[i-2],z=c[i];
-          if(sweep?.side==="BULLISH" && a.high<z.low){fvg=true;fvgZone={low:a.high,high:z.low};}
-          if(sweep?.side==="BEARISH" && a.low>z.high){fvg=true;fvgZone={low:z.high,high:a.low};}
-        }
-        let ob=false,obZone=null;
-        if(displacementIndex>0){for(let i=displacementIndex-1;i>=Math.max(0,displacementIndex-5);i--){const x=c[i];if((sweep?.side==="BULLISH"&&x.close<x.open)||(sweep?.side==="BEARISH"&&x.close>x.open)){ob=true;obZone={low:x.low,high:x.high};break;}}}
+        const sides=Object.values(bySide).filter(Boolean);
+        const primary=sides.sort((p,q)=>(q.complete-p.complete)||((q.mssIndex??q.sweepIndex)-(p.mssIndex??p.sweepIndex)))[0]||null;
         const recentHighs=piv.highs.filter(x=>x.i>=n-60), recentLows=piv.lows.filter(x=>x.i>=n-60);
         let bias="NEUTRAL";
-        if(recentHighs.length>=2&&recentLows.length>=2){const h=recentHighs.slice(-2),l=recentLows.slice(-2);if(h[1].price>h[0].price&&l[1].price>l[0].price)bias="BULLISH";else if(h[1].price<h[0].price&&l[1].price<l[0].price)bias="BEARISH";}
-        const score=(sweep?25:0)+(displacement?20:0)+(mss?25:0)+(fvg?15:0)+(ob?5:0)+((eqh||eql)?5:0)+(bias!=="NEUTRAL"?5:0);
-        return {ready:true,count:c.length,atr,bias,sweep,mss,mssLevel,displacement,fvg,fvgZone,ob,obZone,eqh,eql,poolHigh,poolLow,score,lastClose:last.close,latestTime:last.time,reason:`${sweep?sweep.side+" sweep":"No sweep"} • ${displacement?"Displacement":"No displacement"} • ${mss?"MSS":"No MSS"} • ${fvg?"FVG":"No FVG"}`};
+        if(recentHighs.length>=2&&recentLows.length>=2){const hh=recentHighs.slice(-2),ll=recentLows.slice(-2);if(hh[1].price>hh[0].price&&ll[1].price>ll[0].price)bias="BULLISH";else if(hh[1].price<hh[0].price&&ll[1].price<ll[0].price)bias="BEARISH";}
+        const p=primary||{};
+        const score=(p.sweep?25:0)+(p.displacement?20:0)+(p.mss?25:0)+(p.fvg?15:0)+(p.ob?5:0)+((eqh||eql)?5:0)+(bias!=="NEUTRAL"?5:0);
+        const tag=(s)=>s?`${s.sweep?"sweep":"-"}•${s.displacement?"disp":"-"}•${s.mss?"MSS":"-"}•${(s.fvg||s.ob)?"POI":"-"}${s.complete?" ✓":""}`:"none";
+        return {ready:true,count:c.length,bySide,atr,bias,sweep:p.sweep||null,mss:!!p.mss,mssLevel:p.mssLevel||null,displacement:!!p.displacement,fvg:!!p.fvg,fvgZone:p.fvgZone||null,ob:!!p.ob,obZone:p.obZone||null,eqh,eql,score,lastClose:last.close,latestTime:last.time,
+          reason:`BULL ${tag(bySide.BULLISH)} | BEAR ${tag(bySide.BEARISH)}`};
       }
       function v45BuildEvidenceReport(direction) {
         const tf=oandaCandleCache.tf||{};
         const by={M15:v45AnalyzeTf(tf.M15),M30:v45AnalyzeTf(tf.M30),H1:v45AnalyzeTf(tf.H1),H4:v45AnalyzeTf(tf.H4)};
         const want=direction==="BUY"?"BULLISH":"BEARISH", opp=direction==="BUY"?"BEARISH":"BULLISH";
-        const lower=[by.M15,by.M30];
-        // Balanced mode: the complete sequence may be evidenced on either lower TF;
-        // do not require both M15 and M30 to independently repeat every event.
-        const sweepPresent=lower.some(x=>x.ready&&x.sweep?.side===want);
-        const displacementMss=lower.some(x=>x.ready&&x.displacement&&x.mss);
-        const poiPresent=lower.some(x=>x.ready&&(x.fvg||x.ob));
-        const lowerConfirmed=sweepPresent&&displacementMss&&poiPresent;
+        const lower=[by.M15,by.M30].filter(x=>x.ready);
+        const wantSeq=lower.map(x=>x.bySide[want]).filter(Boolean), oppSeq=lower.map(x=>x.bySide[opp]).filter(Boolean);
+        const sweepPresent=wantSeq.some(s=>s.sweep);
+        const displacementMss=wantSeq.some(s=>s.displacement&&s.mss);
+        const poiPresent=wantSeq.some(s=>s.fvg||s.ob);
+        const wantDone=wantSeq.filter(s=>s.complete), oppDone=oppSeq.filter(s=>s.complete&&s.barsAgo<=60);
+        const lowerConfirmed=wantDone.length>0;
+        const wantLatest=wantDone.length?Math.max(...wantDone.map(s=>Date.parse(s.mssTime))):0;
+        // CONTRADICTED = a complete opposite-direction sequence that is NEWER than the best same-direction one.
+        const contradicted=oppDone.some(s=>Date.parse(s.mssTime)>wantLatest);
         const higherConflict=(by.H1.ready&&by.H1.bias===opp)&&(by.H4.ready&&by.H4.bias===opp);
         const higherAligned=by.H1.ready&&by.H4.ready&&by.H1.bias===want&&by.H4.bias===want;
-        const higherSupport=lower.some(x=>x.ready) && [by.H1,by.H4].some(x=>x.ready&&x.bias===want);
+        const higherSupport=lower.length>0 && [by.H1,by.H4].some(x=>x.ready&&x.bias===want);
         const dataFresh=Date.now()-oandaCandleCache.at<180000;
         const ready=dataFresh&&Object.values(by).every(x=>x.ready);
+        const verification=!ready?"UNVERIFIED":contradicted?"CONTRADICTED":lowerConfirmed?"VERIFIED":"UNVERIFIED";
         const components={mtf_alignment:higherAligned&&!higherConflict,htf_support:higherSupport,liquidity_sweep:sweepPresent,displacement_mss:displacementMss,poi_quality:poiPresent,premium_discount:false,tp_liquidity:false};
         const score=(components.mtf_alignment?20:components.htf_support?12:0)+(components.liquidity_sweep?20:0)+(components.displacement_mss?25:0)+(components.poi_quality?15:0);
-        return {version:V45_ENGINE_VERSION,ready,direction,by,lowerConfirmed,higherAligned,higherConflict,components,score,hardPass:ready&&lowerConfirmed&&!higherConflict,generatedAt:new Date().toISOString()};
+        return {version:V45_ENGINE_VERSION,ready,direction,by,lowerConfirmed,contradicted,verification,higherAligned,higherConflict,components,score,hardPass:ready&&lowerConfirmed&&!higherConflict&&!contradicted,generatedAt:new Date().toISOString()};
       }
       function v45ApplyIndependentValidation(parsed, direction, entry, tp) {
         const report=v45BuildEvidenceReport(direction); parsed.v45_evidence=report;
@@ -1916,8 +1932,45 @@
         const labels={M15:"15m",M30:"30m",H1:"1H",H4:"4H"};
         const rows=Object.entries(report.by||{}).map(([tf,x])=>`<div class="rounded-lg bg-obsidian p-2"><div class="flex justify-between"><b class="text-xs">${labels[tf]}</b><b class="text-[10px] ${x.ready?(x.bias==="BULLISH"?"text-instgreen":x.bias==="BEARISH"?"text-instred":"text-gray-300"):"text-instamber"}">${x.ready?x.bias:"NO DATA"}</b></div><div class="text-[10px] text-gray-400 mt-1">${x.reason||x.reason=== ""?x.reason:"—"}</div><div class="text-[10px] text-neoncyan mt-1">Evidence ${x.score||0}/100</div></div>`).join("");
         const ok=report.hardPass;
-        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">OANDA ICT/SMC ${STRICT_ICT?"VERIFIER (STRICT)":"MARKET CONTEXT (INFO ONLY)"}</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${ok?"INFO AVAILABLE":"INFO INCOMPLETE"}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"BALANCED / VALIDATION REQUIRED":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>"+(STRICT_ICT?"OANDA candles verified the AI sequence.":"OANDA evidence is informational context only; it does not control the AI signal.")+"</div>"}`;
+        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">OANDA ICT/SMC ${STRICT_ICT?"VERIFIER (STRICT)":"MARKET CONTEXT (INFO ONLY)"}</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${report.verification||(ok?"INFO AVAILABLE":"INFO INCOMPLETE")}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"BALANCED / VALIDATION REQUIRED":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>"+(STRICT_ICT?"OANDA candles verified the AI sequence.":"OANDA evidence is informational context only; it does not control the AI signal.")+"</div>"}`;
         panel.classList.remove("hidden");
+      }
+      // ---- V54: watch-level alert (no signal; tells you when price reaches a level worth re-analysing) ----
+      function buildWatch(direction, entry, sl, tp, poiLow, poiHigh) {
+        const isBuy = direction === "BUY";
+        if (!isBuy && direction !== "SELL") return null;
+        if (![entry, sl, tp].every(Number.isFinite)) return null;
+        if (isBuy ? !(sl < entry && tp > entry) : !(sl > entry && tp < entry)) return null;
+        const r = getRiskSettings(); const perPt = Number(r.lot) * Number(r.contractSize);
+        if (!(perPt > 0)) return null;
+        const maxPts = MAX_SL_USD / perPt;
+        let level = entry, shifted = false;
+        // SL anchor is never moved. If the original entry makes the loss exceed the cap, watch the deeper level where it fits.
+        if (Math.abs(entry - sl) > maxPts * 0.95) { level = isBuy ? sl + maxPts * 0.92 : sl - maxPts * 0.92; shifted = true; }
+        if (shifted) {
+          // A deeper level is only meaningful if it is still INSIDE the FVG/OB the AI reported; otherwise skip the alert.
+          const lo = Number(String(poiLow ?? "").replace(/,/g, "")), hi = Number(String(poiHigh ?? "").replace(/,/g, ""));
+          if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return null;
+          if (level < lo - 0.5 || level > hi + 0.5) return null;
+        }
+        const risk = Math.abs(level - sl), reward = Math.abs(tp - level);
+        if (!(risk > 0) || reward / risk < (Number(window.MIN_RR) || 1.5)) return null;
+        return { direction, level: +level.toFixed(2), entryRef: +entry.toFixed(2), sl: +sl.toFixed(2), tp: +tp.toFixed(2), shifted, riskUsd: +(risk * perPt).toFixed(2), rr: +(reward / risk).toFixed(2) };
+      }
+      let watchSyncTimer = null;
+      function syncWatchToServer(watch) {
+        const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
+        if (!apiBase) return;
+        clearTimeout(watchSyncTimer);
+        watchSyncTimer = setTimeout(async () => {
+          try {
+            await fetch(`${apiBase}/api/watch-level`, {
+              method: "POST", keepalive: true,
+              headers: { "Content-Type": "application/json", ...(window.API_SECRET ? { "X-Api-Secret": window.API_SECRET } : {}) },
+              body: JSON.stringify(watch ? { watch } : { clear: true }),
+            });
+          } catch (e) { console.warn("Watch sync failed:", e.message); }
+        }, 400);
       }
       function validateSetupBeforeDisplay(parsed) {
         if (!parsed) return parsed;
@@ -2027,19 +2080,31 @@
         }
         const v45Evidence = v45ApplyIndependentValidation(parsed, normalizedDirection, entry, tp);
         renderV45EvidencePanel(v45Evidence);
+        const preWarn = [];
         if (STRICT_ICT) {
-          // V51 strict ICT/SMC gate: the AI's claimed sequence must be CONFIRMED and verifiable on OANDA candles.
-          const need = [["liquidity_sweep", "Liquidity Sweep"], ["displacement", "Displacement"], ["mss_confirmation", "MSS/CHoCH"], ["structure", "Structure"], ["fvg_order_block", "FVG/OB POI"]];
+          // V53 balanced gate: the AI must CONFIRM the core ICT/SMC sequence; OANDA may VERIFY it,
+          // or stay silent (UNVERIFIED -> allowed with a warning), but it REJECTS when it shows a
+          // newer opposite-direction sequence (the "falling knife" case) or HTF is fully against.
+          const need = [["liquidity_sweep", "Liquidity Sweep"], ["displacement", "Displacement"], ["mss_confirmation", "MSS/CHoCH"], ["fvg_order_block", "FVG/OB POI"]];
+          if (VERIFY_STRICT) need.push(["structure", "Structure"]);
           const missing = need.filter(([k]) => !okStatus(validation[k])).map(([, n]) => n);
-          if (missing.length) {
-            return fail(`ICT/SMC Strict Gate៖ ខ្វះភស្តុតាង CONFIRMED សម្រាប់ ${missing.join(", ")} ។ Setup ត្រូវមាន Sweep → Displacement → MSS → FVG/OB ជាក់ស្តែងមុនពេលបង្ហាញ Signal (NO SETUP)។`);
-          }
-          if (v45Evidence.higherConflict) {
-            return fail("H1 និង H4 ទាំងពីរបង្ហាញ Structure ផ្ទុយពី Setup — មិនអនុញ្ញាត Countertrend (NO SETUP)។");
-          }
-          if (v45Evidence.ready && !v45Evidence.lowerConfirmed) {
-            return fail("AI អះអាងថា Sweep/Displacement/MSS/POI មាន ប៉ុន្តែ OANDA candles (M15/M30) រកមិនឃើញលំដាប់នោះទិសដូចគ្នា។ មិនអាចផ្ទៀងផ្ទាត់ — NO SETUP។ ពិនិត្យ Chart ដោយភ្នែក ឬ Upload ម្តងទៀត។");
-          }
+          const planLine = `${normalizedDirection} • Entry ${entry.toFixed(2)} • SL ${sl.toFixed(2)} • TP1 ${tp.toFixed(2)}`;
+          const failRef = (msg) => {
+            const o = fail(msg + " (ផែនការយោង៖ " + planLine + " — មិនមែន Signal)");
+            o.wait_plan_km = planLine;
+            const w = buildWatch(normalizedDirection, entry, sl, tp, parsed.poi_low, parsed.poi_high);
+            if (w) { o.watch = w; o.wait_plan_km += ` • Alert នៅ ${w.level.toFixed(2)} (SL ≤ $${MAX_SL_USD})`; }
+            return o;
+          };
+          if (missing.length) return failRef(`ICT/SMC Gate៖ AI មិនទាន់ CONFIRMED សម្រាប់ ${missing.join(", ")} ។ រង់ចាំ Sweep → Displacement → MSS → FVG/OB ពិតប្រាកដ (NO SETUP)។`);
+          if (v45Evidence.higherConflict) return failRef("H1 និង H4 ទាំងពីរបង្ហាញ Structure ផ្ទុយពី Setup — មិនអនុញ្ញាត Countertrend (NO SETUP)។");
+          if (v45Evidence.contradicted) return failRef("OANDA M15/M30 បង្ហាញលំដាប់ Sweep→Displacement→MSS→FVG ទិសផ្ទុយដែលថ្មីជាង Setup របស់ AI — តម្លៃកំពុងរត់ប្រឆាំង។ កុំចូល (NO SETUP)។");
+          if (v45Evidence.verification === "UNVERIFIED") {
+            if (VERIFY_STRICT) return failRef("OANDA មិនអាចផ្ទៀងផ្ទាត់លំដាប់ Sweep→MSS→POI ទិសដូចគ្នាក្នុង candles ថ្មីៗបានទេ (Strict mode — NO SETUP)។");
+            preWarn.push("OANDA UNVERIFIED៖ មិនរកឃើញលំដាប់ទាំងមូលក្នុង candles ថ្មីៗ ប៉ុន្តែក៏គ្មានទិសផ្ទុយថ្មីជាងដែរ។ AI CONFIRMED — ពិនិត្យ Chart ដោយភ្នែកមុនចូល (Quality: MODERATE)។");
+            parsed.oanda_verification = "UNVERIFIED";
+            if (String(parsed.setup_quality || "").toUpperCase() === "HIGH") parsed.setup_quality = "MODERATE";
+          } else parsed.oanda_verification = v45Evidence.verification;
         }
         // OANDA Evidence is informational only (unless STRICT_ICT). It must NEVER approve, reject,
         // downgrade, or rewrite the AI's selected signal. AI remains the decision-maker.
@@ -2099,7 +2164,7 @@
           }
         }
 
-        const warn = [];
+        const warn = [...preWarn];
         {
           const dc = runDataChecks({ isBuy, entry, riskDistance, rewardDistance, setupType, parsed });
           if (dc.fail) return fail(dc.fail);
@@ -2153,6 +2218,7 @@
             `Setup បានឆ្លងការត្រួតពិនិត្យ ICT/SMC, Entry, TP និង R:R ប៉ុន្តែ Structural SL មាន Gross Risk $${slLossUsd.toFixed(2)} លើសកម្រិត $${MAX_SL_USD.toFixed(2)} ដែលអ្នកកំណត់ (Lot 0.01)។ NO SETUP — រង់ចាំ Entry ថ្មីដែលអាចរក្សា Structural SL ត្រឹមកម្រិត Risk។ មិនត្រូវបង្រួម SL ដោយបង្ខំ។`
           );
           overCap.wait_plan_km = planLine;
+          { const w = buildWatch(normalizedDirection, entry, sl, tp, parsed.poi_low, parsed.poi_high); if (w) { overCap.watch = w; overCap.wait_plan_km += ` • Alert នៅ ${w.level.toFixed(2)} (SL ដដែល ${w.sl.toFixed(2)} • ខាត $${w.riskUsd})`; } }
           overCap.sltp_markdown =
             `\n\n###  Trade Execution (ផែនការយោងប៉ុណ្ណោះ — មិនមែន Entry Signal)\n* **ទិសដៅ:** ${normalizedDirection} (${setupType})\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ • Gross Risk $${slLossUsd.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
             (tp2Ok ? `* **TP2:** ${tp2.toFixed(2)} (R:R 1:${rr2.toFixed(2)})\n` : "") +
@@ -2806,6 +2872,7 @@
         const preserveTradeState = options.preserveTradeState === true &&
           sameSignalIdentity(parsed, lastParsedResult);
         lastParsedResult = parsed;
+        syncWatchToServer(parsed && !parsed.has_setup ? parsed.watch || null : null); // V54: actionable setup or no plan -> clear old watch
         if (!preserveTradeState) {
           activeTradeMonitorState = parsed && parsed.has_setup ? "WAITING" : "NONE";
           activeTradeFinalPnl = null;
@@ -3139,7 +3206,7 @@ OUTPUT:
 - Do not call a pullback zone a confirmed entry trigger. Separate a pending limit idea from a confirmed trigger; do not issue an actionable setup if the required sweep/displacement/structure shift is not evidenced.
 - In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
 
-UNMITIGATED POI RULE: a LIMIT entry must use a FRESH, UNMITIGATED FVG/OB. Do not use an FVG/OB that price has already traded into/filled, unless you explicitly mark it PARTIALLY MITIGATED, explain why it is still valid, and lower the quality; otherwise return NO_SETUP. Never chase mid-leg price.
+POI BOUNDS: return poi_low and poi_high = the exact lower and upper price of the FVG/OB used for the entry (numbers only, no text); leave both empty only if no POI. UNMITIGATED POI RULE: a LIMIT entry must use a FRESH, UNMITIGATED FVG/OB. Do not use an FVG/OB that price has already traded into/filled, unless you explicitly mark it PARTIALLY MITIGATED, explain why it is still valid, and lower the quality; otherwise return NO_SETUP. Never chase mid-leg price.
 ${prevSetupCtx}
 
 MANDATORY LEARNING REPORT (DISPLAYED DIRECTLY BELOW THE EXISTING RESULT / NO SETUP SECTION):
@@ -3198,6 +3265,8 @@ ${picCheckInstruction}`;
               tp2_feasibility_score: { type: "NUMBER" },
               tp_feasibility_reason: { type: "STRING" },
               sl_reason: { type: "STRING" },
+              poi_low: { type: "STRING" },
+              poi_high: { type: "STRING" },
               dealing_range_high: { type: "STRING" },
               dealing_range_low: { type: "STRING" },
               tp_reason: { type: "STRING" },
@@ -3408,7 +3477,7 @@ ${picCheckInstruction}`;
         try {
           const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
           if (!apiBase) throw new Error("Backend URL មិនទាន់កំណត់ក្នុង config.js។");
-          const response = await fetchWithTimeout(`${apiBase}/api/oanda-candles?timeframes=M15,M30,H1,H4`, 18000);
+          const response = await fetchWithTimeout(`${apiBase}/api/oanda-candles?timeframes=M15,M30,H1,H4&count=300`, 18000);
           if (!response.ok) {
             const errData = await response.json().catch(() => ({}));
             throw new Error(errData.error || `Candle feed HTTP ${response.status}`);

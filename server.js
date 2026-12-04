@@ -421,6 +421,58 @@ async function watchActiveTrade() {
   } finally { tradeWatchBusy = false; }
 }
 
+// ===== V54 watch-level alert ===============================================
+// NOT a trade signal: when price reaches a level where a structurally valid plan would fit the $ cap,
+// push "re-run the analysis". The browser registers/clears the level after every analysis.
+const WATCH_KEY = 'xauusd:v54:watch-level';
+const WATCH_EXPIRY_MS = Math.max(1, Number(process.env.WATCH_EXPIRY_HOURS || 12)) * 3600000;
+const WATCH_BUFFER = Number(process.env.WATCH_BUFFER_USD || 1.5);   // alert when price is within this many $ of the level
+let serverWatch = null;
+let watchBusy = false;
+async function persistWatch() {
+  if (!redisReady()) return;
+  try { if (serverWatch) await redisCommand(['SET', WATCH_KEY, JSON.stringify(serverWatch)]); else await redisCommand(['DEL', WATCH_KEY]); }
+  catch (e) { console.error('V54 persist watch failed:', e.message); }
+}
+async function loadWatchFromRedis() {
+  if (!redisReady()) return;
+  try { const raw = await redisCommand(['GET', WATCH_KEY]); if (raw) serverWatch = JSON.parse(raw); } catch (e) { console.error('V54 load watch failed:', e.message); }
+}
+function sanitizeWatch(w) {
+  if (!w || typeof w !== 'object') return null;
+  const direction = String(w.direction || '').toUpperCase();
+  const level = num(w.level), sl = num(w.sl), tp = num(w.tp);
+  if (!['BUY', 'SELL'].includes(direction) || ![level, sl, tp].every(x => Number.isFinite(x) && x > 0)) return null;
+  const isBuy = direction === 'BUY';
+  if (isBuy ? !(sl < level && tp > level) : !(sl > level && tp < level)) return null;
+  return { id: `${direction}|${level}|${sl}|${tp}`, direction, level, sl, tp, shifted: !!w.shifted, riskUsd: num(w.riskUsd) || null,
+    state: 'WATCHING', armed: false, createdAt: new Date().toISOString() };
+}
+async function watchLevel() {
+  const w = serverWatch;
+  if (watchBusy || !w || !TOKEN || !ACCOUNT_ID || w.state === 'TRIGGERED') return;
+  watchBusy = true;
+  try {
+    const p = await getPrice();
+    if (!serverWatch || serverWatch.id !== w.id) return;
+    const isBuy = w.direction === 'BUY';
+    const px = isBuy ? p.ask : p.bid;
+    const age = Date.now() - Date.parse(w.createdAt);
+    const brokeSL = isBuy ? p.bid <= w.sl : p.ask >= w.sl;
+    if (age > WATCH_EXPIRY_MS || brokeSL) { serverWatch = null; await persistWatch(); console.log(`V54 watch cleared (${brokeSL ? 'SL level broken' : 'expired'})`); return; }
+    const within = isBuy ? px <= w.level + WATCH_BUFFER : px >= w.level - WATCH_BUFFER;
+    const far = isBuy ? px > w.level + WATCH_BUFFER + 3 : px < w.level - WATCH_BUFFER - 3;
+    if (!w.armed && far) { w.armed = true; await persistWatch(); }   // only alert when price ARRIVES, not when it is already there
+    if (w.armed && within) {
+      w.state = 'TRIGGERED'; await persistWatch();
+      const body = `${w.direction} watch level ${w.level.toFixed(2)} reached (price ${px.toFixed(2)}). SL anchor ${w.sl.toFixed(2)}${w.riskUsd ? `, risk about $${w.riskUsd}` : ''}, TP ${w.tp.toFixed(2)}. This is NOT a signal. Open the app and run a new analysis.${w.shifted ? ' Level is deeper than the original entry so the loss fits your cap; confirm it is still inside a valid FVG/OB.' : ''}`;
+      const sent = await pushToAll('XAUUSD WATCH LEVEL REACHED', body, tradeTag(w.id, 'watch'));
+      console.log(`V54 watch level reached: pushed to ${sent} device(s)`);
+    }
+  } catch (e) { console.error('V54 watch failed:', e.message); }
+  finally { watchBusy = false; }
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = (req.headers.origin || '').replace(/\/$/, '');
   const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
@@ -488,7 +540,7 @@ const server = http.createServer(async (req, res) => {
     } catch(e) { return sendJson(res,500,{ok:false,error:e.message}); }
   }
 
-  if (pathname === '/api/active-trade') {
+  if (pathname === '/api/active-trade' || pathname === '/api/watch-level') {
     if (API_SECRET && req.method !== 'OPTIONS' && req.headers['x-api-secret'] !== API_SECRET) return sendJson(res, 401, { error: 'Invalid API secret' });
     if (rateLimited(req)) return sendJson(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '30' });
   }
@@ -509,8 +561,24 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, trade: serverTrade });
     } catch (e) { return sendJson(res, 400, { error: e.message }); }
   }
+
+  if (pathname === '/api/watch-level' && req.method === 'POST') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    try {
+      const body = await jsonBody(req);
+      if (body.clear || !body.watch) { if (serverWatch) { serverWatch = null; await persistWatch(); } return sendJson(res, 200, { ok: true, watch: null }); }
+      const incoming = sanitizeWatch(body.watch);
+      if (!incoming) return sendJson(res, 400, { error: 'Invalid watch level.' });
+      if (!serverWatch || serverWatch.id !== incoming.id) { serverWatch = incoming; await persistWatch(); watchLevel(); }
+      return sendJson(res, 200, { ok: true, watch: serverWatch });
+    } catch (e) { return sendJson(res, 400, { error: e.message }); }
+  }
+  if (pathname === '/api/watch-level' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    return sendJson(res, 200, { watch: serverWatch });
+  }
   if (pathname === '/api/background-scanner-status' && req.method === 'GET') {
-    return sendJson(res,200,{...backgroundState,tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
+    return sendJson(res,200,{...backgroundState,tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
   }
 
   if (pathname === '/api/oanda-history' && req.method === 'GET') {
@@ -541,7 +609,8 @@ const server = http.createServer(async (req, res) => {
       if (!unique.length || unique.some(v => !CANDLE_GRANULARITIES.includes(v))) {
         return sendJson(res, 400, { error: 'timeframes must contain M15, M30, H1, or H4.' });
       }
-      const results = await Promise.all(unique.map(loadCandles));
+      const count = Math.max(100, Math.min(1000, Number(new URL(req.url || '/', 'http://localhost').searchParams.get('count')) || 300));
+      const results = await Promise.all(unique.map(tf => loadCandles(tf, count))); // V53: was loadCandles(tf, index) -> always 100
       return sendJson(res, 200, { instrument: 'XAU_USD', source: 'OANDA', fetchedAt: new Date().toISOString(), timeframes: results });
     } catch (error) {
       return sendJson(res, error.status || 502, { error: error.message || 'OANDA candle feed unavailable.' });
@@ -576,6 +645,6 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`OANDA API service listening on ${PORT}`);
   console.log(`Allowed browser origins: ${ALLOWED_ORIGINS.join(', ') || '(none configured)'}`);
-  if (TOKEN && ACCOUNT_ID) { tradeWatchState.enabled = true; loadTradeFromRedis().then(() => { watchActiveTrade(); setInterval(watchActiveTrade, TRADE_WATCH_MS).unref(); console.log('V51 trade watcher scheduled every 15 seconds.'); }); }
+  if (TOKEN && ACCOUNT_ID) { tradeWatchState.enabled = true; Promise.all([loadTradeFromRedis(), loadWatchFromRedis()]).then(() => { watchActiveTrade(); setInterval(() => { watchActiveTrade(); watchLevel(); }, TRADE_WATCH_MS).unref(); console.log('V51 trade watcher scheduled every 15 seconds.'); }); }
   if (TOKEN) { backgroundState.enabled=true; runBackgroundScan(); setInterval(runBackgroundScan, SCAN_INTERVAL_MS).unref(); console.log('V48 background scanner scheduled every 60 seconds.'); }
 });

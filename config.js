@@ -8,3 +8,5 @@ window.STRICT_ICT = true;
 // V52 options
 window.STRICT_KILLZONE = false; // true = LIMIT outside London/New York killzone is also NO SETUP (MARKET is always blocked outside killzone)
 window.API_SECRET = "";         // optional: same value as API_SECRET in Render env. NOTE: this file is public, so it only blocks casual abuse.
+// V53: 'balanced' (default) = AI CONFIRMED core sequence + OANDA verifies or stays silent; rejects on a newer opposite sequence. 'strict' = OANDA must also find the full sequence.
+window.VERIFY_MODE = "balanced";
