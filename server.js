@@ -269,6 +269,158 @@ async function runBackgroundScan() {
   finally { backgroundScanBusy=false; }
 }
 
+// ===== V51 server-side trade monitor =====================================
+// The browser sends the current signal to /api/active-trade. This watcher then
+// checks OANDA Bid/Ask every 15 s and pushes ENTRY / SL / TP / 1R alerts even
+// when the web app is closed. Logic mirrors updateActiveTradeMonitor() in index.html.
+const TRADE_KEY = 'xauusd:v51:active-trade';
+const TRADE_WATCH_MS = 15000;
+const STATE_RANK = { NONE: 0, WAITING: 1, ACTIVE: 2, STOPPED: 3, TARGET: 3, EXPIRED: 3 };
+const PENDING_EXPIRY_MS = Math.max(1, Number(process.env.PENDING_EXPIRY_HOURS || 24)) * 3600000; // unfilled LIMIT expires
+const API_SECRET = process.env.API_SECRET || ''; // optional shared secret for /api/active-trade
+let serverTrade = null;
+let tradeWatchBusy = false;
+let tradeWatchState = { enabled: false, lastCheck: null, lastError: null, lastEvent: null };
+const redisReady = () => Boolean(REDIS_URL && REDIS_TOKEN);
+const num = v => Number(String(v ?? '').replace(/,/g, ''));
+function tradeTag(id, key) { let h = 5381; for (const ch of String(id)) h = ((h << 5) + h + ch.charCodeAt(0)) >>> 0; return `xauusd-${h.toString(36)}-${key}`; }
+async function persistTrade() {
+  if (!redisReady()) return;
+  try { if (serverTrade) await redisCommand(['SET', TRADE_KEY, JSON.stringify(serverTrade)]); else await redisCommand(['DEL', TRADE_KEY]); }
+  catch (e) { console.error('V51 persist trade failed:', e.message); }
+}
+async function loadTradeFromRedis() {
+  if (!redisReady()) return;
+  try { const raw = await redisCommand(['GET', TRADE_KEY]); if (raw) serverTrade = JSON.parse(raw); } catch (e) { console.error('V51 load trade failed:', e.message); }
+}
+function sanitizeTrade(t) {
+  if (!t || typeof t !== 'object') return null;
+  const direction = String(t.direction || '').toUpperCase();
+  const entry = num(t.entry), sl = num(t.sl), tp = num(t.tp), lot = num(t.lot), contract = num(t.contract);
+  if (!['BUY', 'SELL'].includes(direction) || ![entry, sl, tp, lot, contract].every(x => Number.isFinite(x) && x > 0)) return null;
+  const isBuy = direction === 'BUY';
+  if (isBuy ? !(sl < entry && tp > entry) : !(sl > entry && tp < entry)) return null;
+  const state = Object.hasOwn(STATE_RANK, t.state) ? t.state : 'WAITING';
+  const f = t.flags || {};
+  return {
+    id: String(t.id || `${direction}|${entry}|${sl}|${tp}`).slice(0, 200),
+    direction, setupType: String(t.setupType || '').toUpperCase().slice(0, 20),
+    entry, sl, tp, lot, contract, state: state === 'NONE' ? 'WAITING' : state,
+    finalPnl: Number.isFinite(Number(t.finalPnl)) ? Number(t.finalPnl) : null,
+    flags: { entry: !!f.entry, sl: !!f.sl, tp: !!f.tp, be: !!f.be, inv: !!f.inv },
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+  };
+}
+function mergeTrade(incoming) {
+  // Same trade: never move the state backwards (server may already know entry/SL/TP was hit).
+  if (serverTrade && serverTrade.id === incoming.id) {
+    const keepServer = STATE_RANK[serverTrade.state] > STATE_RANK[incoming.state];
+    return {
+      ...incoming,
+      state: keepServer ? serverTrade.state : incoming.state,
+      finalPnl: keepServer ? serverTrade.finalPnl : (incoming.finalPnl ?? serverTrade.finalPnl),
+      createdAt: serverTrade.createdAt || incoming.createdAt,
+      flags: {
+        entry: serverTrade.flags.entry || incoming.flags.entry, sl: serverTrade.flags.sl || incoming.flags.sl,
+        tp: serverTrade.flags.tp || incoming.flags.tp, be: serverTrade.flags.be || incoming.flags.be,
+        inv: serverTrade.flags.inv || incoming.flags.inv
+      }
+    };
+  }
+  return incoming;
+}
+async function pushToAll(title, body, tag) {
+  if (!VAPID_PUBLIC || !VAPID_PRIVATE || !redisReady()) return 0;
+  const subs = await readSubscriptions(); if (!subs.length) return 0;
+  const payload = JSON.stringify({ title, body, tag, requireInteraction: true, data: { url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' } });
+  let sent = 0; const keep = [];
+  for (const sub of subs) {
+    try { await webpush.sendNotification(sub, payload, { TTL: 3600, urgency: 'high' }); sent++; keep.push(sub); }
+    catch (e) { if (e.statusCode !== 404 && e.statusCode !== 410) keep.push(sub); }
+  }
+  if (keep.length !== subs.length) await writeSubscriptions(keep).catch(() => {});
+  return sent;
+}
+async function entryTouchedSince(t, isBuy) {
+  // BUY LIMIT fills on Ask (candle low), SELL LIMIT on Bid (candle high).
+  const from = encodeURIComponent(t.createdAt || new Date(Date.now() - 3600000).toISOString());
+  const comp = isBuy ? 'A' : 'B';
+  const r = await fetch(`${HOST}/v3/instruments/XAU_USD/candles?granularity=M5&price=${comp}&count=500&from=${from}`, {
+    headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' }, signal: AbortSignal.timeout(10000)
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.errorMessage || `OANDA M5 HTTP ${r.status}`);
+  const side = isBuy ? 'ask' : 'bid';
+  return (body.candles || []).some(c => { const x = c[side]; if (!x) return false; return isBuy ? Number(x.l) <= t.entry : Number(x.h) >= t.entry; });
+}
+async function watchActiveTrade() {
+  const t = serverTrade;
+  if (tradeWatchBusy || !t || !TOKEN || !ACCOUNT_ID) return;
+  if (t.state === 'STOPPED' || t.state === 'TARGET' || t.state === 'EXPIRED') return;
+  tradeWatchBusy = true;
+  try {
+    const p = await getPrice();
+    if (!serverTrade || serverTrade.id !== t.id) return; // replaced while fetching
+    const isBuy = t.direction === 'BUY';
+    const isMarket = t.setupType.endsWith('_MARKET');
+    const entryTrigger = isBuy ? p.ask : p.bid;   // pending BUY fills on Ask, SELL on Bid
+    const closePrice = isBuy ? p.bid : p.ask;     // open position marked to close side
+    const events = [];
+    // V52: a pending LIMIT that is never filled must not wait forever.
+    if (t.state === 'WAITING' && !isMarket) {
+      const ranToTP = isBuy ? p.bid >= t.tp : p.ask <= t.tp;      // price left without (visibly) filling
+      const age = Date.now() - Date.parse(t.createdAt || t.updatedAt || new Date().toISOString());
+      const expired = age > PENDING_EXPIRY_MS;
+      if (ranToTP || expired) {
+        // Ticks are 15 s apart, so a quick wick through Entry could be missed. Check M5 candles since the signal.
+        const filledEarlier = await entryTouchedSince(t, isBuy).catch(() => false);
+        if (filledEarlier) {
+          t.state = 'ACTIVE';
+          if (!t.flags.entry) { t.flags.entry = true; events.push(['entry', 'XAUUSD ENTRY HIT', `${t.direction} LIMIT ${t.entry.toFixed(2)} was touched earlier (wick). Trade is ACTIVE — check your broker.`]); }
+        } else {
+          t.state = 'EXPIRED';
+          const why = ranToTP
+            ? `Price reached TP ${t.tp.toFixed(2)} without filling the LIMIT (${t.entry.toFixed(2)}). Setup missed — do not chase.`
+            : `LIMIT ${t.entry.toFixed(2)} not filled within ${Math.round(PENDING_EXPIRY_MS / 3600000)}h. Setup expired.`;
+          if (!t.flags.inv) { t.flags.inv = true; events.push(['inv', 'XAUUSD SETUP CANCELLED', why]); }
+        }
+      }
+    }
+    if (t.state === 'WAITING' && !isMarket && (isBuy ? entryTrigger <= t.entry : entryTrigger >= t.entry)) {
+      t.state = 'ACTIVE';
+      if (!t.flags.entry) { t.flags.entry = true; events.push(['entry', 'XAUUSD ENTRY HIT', `${t.direction} Entry ${t.entry.toFixed(2)} hit at ${entryTrigger.toFixed(2)}. Trade is now ACTIVE.`]); }
+    }
+    if (t.state === 'ACTIVE') {
+      const pnl = (isBuy ? closePrice - t.entry : t.entry - closePrice) * t.lot * t.contract;
+      const hitSL = isBuy ? closePrice <= t.sl : closePrice >= t.sl;
+      const hitTP = isBuy ? closePrice >= t.tp : closePrice <= t.tp;
+      if (hitSL) {
+        t.state = 'STOPPED'; t.finalPnl = pnl;
+        if (!t.flags.sl) { t.flags.sl = true; events.push(['sl', 'XAUUSD STOP LOSS', `SL touched at ${closePrice.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`]); }
+      } else if (hitTP) {
+        t.state = 'TARGET'; t.finalPnl = pnl;
+        if (!t.flags.tp) { t.flags.tp = true; events.push(['tp', 'XAUUSD TAKE PROFIT', `TP touched at ${closePrice.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`]); }
+      } else if (!t.flags.be && (isBuy ? closePrice - t.entry : t.entry - closePrice) >= Math.abs(t.entry - t.sl)) {
+        t.flags.be = true;
+        events.push(['be', 'XAUUSD MOVE TO BE', `Price reached 1R. Consider moving SL to breakeven (${t.entry.toFixed(2)}).`]);
+      }
+    }
+    tradeWatchState = { enabled: true, lastCheck: new Date().toISOString(), lastError: null, lastEvent: tradeWatchState.lastEvent };
+    if (events.length) {
+      t.updatedAt = new Date().toISOString();
+      await persistTrade(); // persist first so a restart cannot re-send the same alert
+      for (const [key, title, body] of events) {
+        const sent = await pushToAll(title, body, tradeTag(t.id, key));
+        tradeWatchState.lastEvent = { key, at: new Date().toISOString(), sent };
+        console.log(`V51 trade event ${key}: pushed to ${sent} device(s)`);
+      }
+    }
+  } catch (e) {
+    tradeWatchState = { ...tradeWatchState, enabled: true, lastCheck: new Date().toISOString(), lastError: e.message };
+    console.error('V51 trade watch failed:', e.message);
+  } finally { tradeWatchBusy = false; }
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = (req.headers.origin || '').replace(/\/$/, '');
   const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
@@ -278,7 +430,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Api-Secret');
     res.setHeader('Access-Control-Max-Age', '86400');
   }
 
@@ -335,8 +487,30 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res,200,{ok:sent>0,sent,failed,subscriptions:keep.length});
     } catch(e) { return sendJson(res,500,{ok:false,error:e.message}); }
   }
+
+  if (pathname === '/api/active-trade') {
+    if (API_SECRET && req.method !== 'OPTIONS' && req.headers['x-api-secret'] !== API_SECRET) return sendJson(res, 401, { error: 'Invalid API secret' });
+    if (rateLimited(req)) return sendJson(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '30' });
+  }
+  if (pathname === '/api/active-trade' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    return sendJson(res, 200, { trade: serverTrade, watcher: tradeWatchState });
+  }
+  if (pathname === '/api/active-trade' && req.method === 'POST') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    try {
+      const body = await jsonBody(req);
+      if (body.clear || !body.trade) { serverTrade = null; await persistTrade(); return sendJson(res, 200, { ok: true, trade: null }); }
+      const incoming = sanitizeTrade(body.trade);
+      if (!incoming) return sendJson(res, 400, { error: 'Invalid trade (direction / entry / SL / TP / lot).' });
+      serverTrade = mergeTrade(incoming);
+      await persistTrade();
+      watchActiveTrade(); // evaluate immediately instead of waiting for the next tick
+      return sendJson(res, 200, { ok: true, trade: serverTrade });
+    } catch (e) { return sendJson(res, 400, { error: e.message }); }
+  }
   if (pathname === '/api/background-scanner-status' && req.method === 'GET') {
-    return sendJson(res,200,{...backgroundState,subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
+    return sendJson(res,200,{...backgroundState,tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
   }
 
   if (pathname === '/api/oanda-history' && req.method === 'GET') {
@@ -402,5 +576,6 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`OANDA API service listening on ${PORT}`);
   console.log(`Allowed browser origins: ${ALLOWED_ORIGINS.join(', ') || '(none configured)'}`);
+  if (TOKEN && ACCOUNT_ID) { tradeWatchState.enabled = true; loadTradeFromRedis().then(() => { watchActiveTrade(); setInterval(watchActiveTrade, TRADE_WATCH_MS).unref(); console.log('V51 trade watcher scheduled every 15 seconds.'); }); }
   if (TOKEN) { backgroundState.enabled=true; runBackgroundScan(); setInterval(runBackgroundScan, SCAN_INTERVAL_MS).unref(); console.log('V48 background scanner scheduled every 60 seconds.'); }
 });

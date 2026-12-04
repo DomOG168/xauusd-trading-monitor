@@ -664,7 +664,7 @@
             </div>
 
             <div id="v45EvidencePanel" class="hidden rounded-xl p-3.5 bg-void/95 border border-neoncyan/25 space-y-3">
-              <div class="text-xs font-extrabold text-white">OANDA ICT/SMC MARKET CONTEXT (INFO ONLY)</div>
+              <div class="text-xs font-extrabold text-white">OANDA ICT/SMC VERIFIER</div>
               <div class="text-[10px] text-gray-400">ការផ្ទៀងផ្ទាត់ដោយ OANDA candles ដាច់ពី AI visual interpretation។ Score មិនមែន Win Rate ទេ។</div>
             </div>
 
@@ -792,7 +792,7 @@
       let liveGoldAsk = null;
       let activeTradeMonitorState = "NONE";
       let activeTradeFinalPnl = null;
-      let activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
+      let activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false, inv: false };
       let currentTVInterval = "15";
       let uploadedImages = [];
       let currentAnalysisMode = "signal"; // 'signal' | 'keylevels'
@@ -987,13 +987,83 @@
         }
       }
 
+      // V51: same tag format as the server push (xauusd-<tradeHash>-<event>) so a local
+      // notification and the server push for the same event replace each other, never double up.
+      function tradeTag(id, key) { let h = 5381; for (const ch of String(id)) h = ((h << 5) + h + ch.charCodeAt(0)) >>> 0; return `xauusd-${h.toString(36)}-${key}`; }
+      async function showLocalNotification(title, body, key) {
+        const t = buildServerTrade();
+        const tag = t ? tradeTag(t.id, key) : `xauusd-${key}`;
+        if (!("Notification" in window) || Notification.permission !== "granted") return;
+        try {
+          const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration("./") : null;
+          if (reg) { await reg.showNotification(title, { body, tag, icon: "./icon.png", badge: "./icon.png", vibrate: [200, 100, 200], requireInteraction: true }); return; }
+        } catch (_) {}
+        try { new Notification(title, { body, tag }); } catch (_) {}
+      }
       function notifyTradeEvent(title, body, key) {
         if (activeTradeAlertFlags[key]) return;
         activeTradeAlertFlags[key] = true;
         showToast(body);
-        if ("Notification" in window && Notification.permission === "granted") {
-          try { new Notification(title, { body, tag: `xauusd-${key}` }); } catch (_) {}
-        }
+        showLocalNotification(title, body, key);
+      }
+
+      // ---- V51: server-side trade monitor sync --------------------------------
+      // The backend watches Entry / SL / TP / 1R with OANDA Bid/Ask every 15 s and sends
+      // Web Push, so alerts arrive even when the app is closed or the phone is locked.
+      const TRADE_STATE_RANK = { NONE: 0, WAITING: 1, ACTIVE: 2, STOPPED: 3, TARGET: 3, EXPIRED: 3 };
+      function buildServerTrade() {
+        const p = lastParsedResult;
+        if (!p || !p.has_setup) return null;
+        const num = (x) => Number(String(x ?? "").replace(/,/g, ""));
+        const direction = String(p.direction || "").toUpperCase().includes("BUY") ? "BUY" : "SELL";
+        const entry = num(p.entry_price), sl = num(p.sl_price), tp = num(p.tp_price);
+        const risk = getRiskSettings();
+        if (![entry, sl, tp].every((x) => Number.isFinite(x) && x > 0)) return null;
+        const setupType = String(p.setup_type || (direction === "BUY" ? "BUY_LIMIT" : "SELL_LIMIT")).toUpperCase();
+        return {
+          id: `${direction}|${setupType}|${entry}|${sl}|${tp}`, direction, setupType, entry, sl, tp,
+          lot: Number(risk.lot), contract: Number(risk.contractSize),
+          state: activeTradeMonitorState, finalPnl: activeTradeFinalPnl, flags: activeTradeAlertFlags,
+        };
+      }
+      let tradeSyncTimer = null;
+      function syncTradeToServer(forceClear = false) {
+        const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
+        if (!apiBase) return;
+        clearTimeout(tradeSyncTimer);
+        tradeSyncTimer = setTimeout(async () => {
+          try {
+            const trade = forceClear ? null : buildServerTrade();
+            await fetch(`${apiBase}/api/active-trade`, {
+              method: "POST", headers: { "Content-Type": "application/json", ...(window.API_SECRET ? { "X-Api-Secret": window.API_SECRET } : {}) }, keepalive: true,
+              body: JSON.stringify(trade ? { trade } : { clear: true }),
+            });
+          } catch (e) { console.warn("Trade sync failed:", e.message); }
+        }, 400);
+      }
+      async function pullServerTradeState() {
+        try {
+          const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
+          const mine = buildServerTrade();
+          if (!apiBase || !mine) return;
+          const r = await fetch(`${apiBase}/api/active-trade`, { cache: "no-store", headers: window.API_SECRET ? { "X-Api-Secret": window.API_SECRET } : {} });
+          const data = await r.json();
+          const st = data && data.trade;
+          if (!r.ok || !st || st.id !== mine.id) return;
+          if ((TRADE_STATE_RANK[st.state] || 0) <= (TRADE_STATE_RANK[activeTradeMonitorState] || 0) && !(st.flags && (st.flags.entry || st.flags.sl || st.flags.tp || st.flags.be || st.flags.inv))) return;
+          const before = activeTradeMonitorState;
+          if ((TRADE_STATE_RANK[st.state] || 0) > (TRADE_STATE_RANK[before] || 0)) {
+            activeTradeMonitorState = st.state;
+            if (Number.isFinite(Number(st.finalPnl))) activeTradeFinalPnl = Number(st.finalPnl);
+          }
+          activeTradeAlertFlags = {
+            entry: activeTradeAlertFlags.entry || !!st.flags.entry, sl: activeTradeAlertFlags.sl || !!st.flags.sl,
+            tp: activeTradeAlertFlags.tp || !!st.flags.tp, be: activeTradeAlertFlags.be || !!st.flags.be, inv: activeTradeAlertFlags.inv || !!st.flags.inv,
+          };
+          if (activeTradeMonitorState !== before) showToast(`Server បានកត់ត្រាពេលអ្នកនៅក្រៅ App៖ ${before} → ${activeTradeMonitorState}`);
+          saveActiveTradeMonitor();
+          updateActiveTradeMonitor();
+        } catch (e) { console.warn("Pull trade state failed:", e.message); }
       }
 
       async function enableTradeNotifications() {
@@ -1011,7 +1081,7 @@
           if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(keyData.publicKey)});
           const save=await fetch(`${apiBase}/api/push-subscribe`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:sub.toJSON()})});
           const result=await save.json(); if(!save.ok) throw new Error(result.error||'រក្សាទុក Subscription មិនបាន។');
-          showToast('បានបើក Background Alerts។ Backend នឹងស្កេនរៀងរាល់ 60 វិនាទី។');
+          syncTradeToServer(); showToast('បានបើក Background Alerts។ Backend នឹងតាមដាន Entry/SL/TP រៀងរាល់ 15 វិនាទី ទោះបិទ App។');
         } catch(e) { showToast('មិនអាចបើក Background Alerts៖ '+e.message); console.error(e); }
       }
 
@@ -1062,6 +1132,7 @@
       // Called from every place that changes the trade/signal state.
       function saveActiveTradeMonitor() {
         if (!lastParsedResult) return;
+        syncTradeToServer(); // V51
         try {
           const snapshot = {
             savedAt: Date.now(),
@@ -1108,12 +1179,12 @@
 
         lastParsedResult = saved.parsed;
         const hasSetup = !!saved.parsed.has_setup;
-        activeTradeMonitorState = hasSetup && ["WAITING", "ACTIVE", "STOPPED", "TARGET"].includes(saved.state)
+        activeTradeMonitorState = hasSetup && ["WAITING", "ACTIVE", "STOPPED", "TARGET", "EXPIRED"].includes(saved.state)
           ? saved.state : (hasSetup ? "WAITING" : "NONE");
         activeTradeFinalPnl = Number.isFinite(Number(saved.finalPnl)) ? Number(saved.finalPnl) : null;
         activeTradeAlertFlags = {
           entry: !!saved.alertFlags?.entry, sl: !!saved.alertFlags?.sl,
-          tp: !!saved.alertFlags?.tp, be: !!saved.alertFlags?.be,
+          tp: !!saved.alertFlags?.tp, be: !!saved.alertFlags?.be, inv: !!saved.alertFlags?.inv,
         };
 
         renderImagePreviews();
@@ -1197,6 +1268,18 @@
         const isMarketSetup = setupType.endsWith("_MARKET");
         const touchedEntry = isBuy ? entryTriggerPrice <= entry : entryTriggerPrice >= entry;
         if (activeTradeMonitorState === "NONE") activeTradeMonitorState = "WAITING";
+        if (activeTradeMonitorState === "WAITING" && !isMarketSetup && !touchedEntry && (isBuy ? closePrice >= tp : closePrice <= tp)) {
+          // V52: price reached TP without filling the LIMIT -> setup missed (server double-checks wicks with M5 candles).
+          activeTradeMonitorState = "EXPIRED";
+          notifyTradeEvent("XAUUSD SETUP CANCELLED", `Price reached TP ${tp.toFixed(2)} without filling LIMIT ${entry.toFixed(2)}. Setup missed — do not chase.`, "inv");
+          saveActiveTradeMonitor();
+        }
+        if (activeTradeMonitorState === "EXPIRED") {
+          setBadge("SETUP CANCELLED", "bg-white/10 text-gray-300");
+          setText("monitorPnl", "--");
+          if (message) message.textContent = "LIMIT មិនត្រូវបានបំពេញ ហើយ Setup ត្រូវលុបចោល (តម្លៃទៅដល់ TP/SL ឬផុតកំណត់)។ កុំដេញតម្លៃ — រង់ចាំ Setup ថ្មី។";
+          return;
+        }
         if (activeTradeMonitorState === "WAITING" && !isMarketSetup && touchedEntry) {
           activeTradeMonitorState = "ACTIVE";
           notifyTradeEvent("XAUUSD ENTRY HIT", `${direction} Entry hit at ${entryTriggerPrice.toFixed(2)}. Trade monitor is ACTIVE.`, "entry");
@@ -1502,9 +1585,10 @@
         lastParsedResult = null;
         activeTradeMonitorState = "NONE";
         activeTradeFinalPnl = null;
-        activeTradeAlertFlags = { entry:false, sl:false, tp:false, be:false };
+        activeTradeAlertFlags = { entry:false, sl:false, tp:false, be:false, inv:false };
         lastScannerAlertKey = "";
         lastScannedM15Candle = "";
+        syncTradeToServer(true); // V51: user reset -> stop server alerts for the old trade
         try {
           localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY);
           Object.keys(localStorage).filter(k=>k.startsWith(RESULT_CACHE_PREFIX)).forEach(k=>localStorage.removeItem(k));
@@ -1631,6 +1715,9 @@
       }
 
       // ---- V41 data-driven guards (OANDA candles) ----
+      const STRICT_ICT = window.STRICT_ICT !== false; // V51
+      const STRICT_KILLZONE = window.STRICT_KILLZONE === true; // V52
+      const okStatus = (v) => /^\s*CONFIRMED\b/i.test(String(v ?? "")); // V51: was called but never defined
       const MAX_SL_USD = Number(window.MAX_SL_USD) || 15; // V42: max estimated loss at fixed lot 0.01 (= $15 = 15 points). Single source of truth.
       let oandaCandleCache = { at: 0, tf: {} };
       function storeCandles(tf) { oandaCandleCache = { at: Date.now(), tf }; }
@@ -1687,8 +1774,9 @@
         }
         const isMarket = setupType.endsWith("_MARKET");
         const soft = (msg) => { if (isMarket) return { fail: msg, warn }; warn.push(msg); return null; };
+        const hardKz = (msg) => (isMarket || STRICT_KILLZONE) ? { fail: msg, warn } : soft(msg);
         const kz = currentKillzone();
-        if (!kz) { const r = soft("ឥឡូវនេះនៅក្រៅ Killzone (London 02-05 / New York 07-10 ម៉ោង NY)។ Market Entry ត្រូវរង់ចាំ Killzone (NO SETUP)។"); if (r) return r; }
+        if (!kz) { const r = hardKz("ឥឡូវនេះនៅក្រៅ Killzone (London 02-05 / New York 07-10 ម៉ោង NY)។ Market Entry ត្រូវរង់ចាំ Killzone (NO SETUP)។"); if (r) return r; }
         if (newsBlackoutActive()) { const r = soft("ជិតពេល News ធំ (ក្នុង config.js NEWS_EVENTS)។ កុំចូល Market ជុំវិញ News (NO SETUP)។"); if (r) return r; }
         if (isMarket && Number.isFinite(liveGoldAsk) && Number.isFinite(liveGoldBid) && liveGoldAsk - liveGoldBid > 1.0) {
           return { fail: `Spread ធំពេក ($${(liveGoldAsk - liveGoldBid).toFixed(2)}) សម្រាប់ Market Entry (NO SETUP)។`, warn };
@@ -1746,7 +1834,7 @@
         const eqh=piv.highs.some((a,i)=>piv.highs.slice(i+1).some(b=>Math.abs(a.price-b.price)<=tol && b.i-a.i>=3));
         const eql=piv.lows.some((a,i)=>piv.lows.slice(i+1).some(b=>Math.abs(a.price-b.price)<=tol && b.i-a.i>=3));
         let sweep=null, sweepIndex=-1;
-        for(let i=n-20;i<n-2;i++){
+        for(let i=Math.max(20,n-50);i<n-2;i++){
           const prior=c.slice(Math.max(0,i-20),i); if(prior.length<10) continue;
           const hi=Math.max(...prior.map(x=>x.high)), lo=Math.min(...prior.map(x=>x.low)), x=c[i];
           if(x.low<lo && x.close>lo){sweep={side:"BULLISH",level:lo,extreme:x.low,time:x.time};sweepIndex=i;}
@@ -1828,7 +1916,7 @@
         const labels={M15:"15m",M30:"30m",H1:"1H",H4:"4H"};
         const rows=Object.entries(report.by||{}).map(([tf,x])=>`<div class="rounded-lg bg-obsidian p-2"><div class="flex justify-between"><b class="text-xs">${labels[tf]}</b><b class="text-[10px] ${x.ready?(x.bias==="BULLISH"?"text-instgreen":x.bias==="BEARISH"?"text-instred":"text-gray-300"):"text-instamber"}">${x.ready?x.bias:"NO DATA"}</b></div><div class="text-[10px] text-gray-400 mt-1">${x.reason||x.reason=== ""?x.reason:"—"}</div><div class="text-[10px] text-neoncyan mt-1">Evidence ${x.score||0}/100</div></div>`).join("");
         const ok=report.hardPass;
-        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">OANDA ICT/SMC MARKET CONTEXT (INFO ONLY)</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${ok?"INFO AVAILABLE":"INFO INCOMPLETE"}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"BALANCED / VALIDATION REQUIRED":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>OANDA evidence is informational context only; it does not control the AI signal.</div>"}`;
+        panel.innerHTML=`<div class="flex items-center justify-between gap-2"><b class="text-xs text-white">OANDA ICT/SMC ${STRICT_ICT?"VERIFIER (STRICT)":"MARKET CONTEXT (INFO ONLY)"}</b><span class="text-[10px] font-bold ${ok?"text-instgreen":"text-instamber"}">${ok?"INFO AVAILABLE":"INFO INCOMPLETE"}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${rows}</div><div class="flex items-center justify-between text-xs"><span class="text-gray-400">Deterministic Quality Score (not win probability)</span><b class="text-neoncyan">${report.score}/100 • ${report.score>=85?"HIGH":report.score>=70?"BALANCED / VALIDATION REQUIRED":"LOW"}</b></div>${report.rejection_reasons?.length?`<ul class="text-[10px] text-instamber list-disc pl-4">${report.rejection_reasons.map(x=>`<li>${x}</li>`).join("")}</ul>`:"<div class='text-[10px] text-instgreen'>"+(STRICT_ICT?"OANDA candles verified the AI sequence.":"OANDA evidence is informational context only; it does not control the AI signal.")+"</div>"}`;
         panel.classList.remove("hidden");
       }
       function validateSetupBeforeDisplay(parsed) {
@@ -1939,9 +2027,23 @@
         }
         const v45Evidence = v45ApplyIndependentValidation(parsed, normalizedDirection, entry, tp);
         renderV45EvidencePanel(v45Evidence);
-        // OANDA Evidence is informational only. It must NEVER approve, reject,
+        if (STRICT_ICT) {
+          // V51 strict ICT/SMC gate: the AI's claimed sequence must be CONFIRMED and verifiable on OANDA candles.
+          const need = [["liquidity_sweep", "Liquidity Sweep"], ["displacement", "Displacement"], ["mss_confirmation", "MSS/CHoCH"], ["structure", "Structure"], ["fvg_order_block", "FVG/OB POI"]];
+          const missing = need.filter(([k]) => !okStatus(validation[k])).map(([, n]) => n);
+          if (missing.length) {
+            return fail(`ICT/SMC Strict Gate៖ ខ្វះភស្តុតាង CONFIRMED សម្រាប់ ${missing.join(", ")} ។ Setup ត្រូវមាន Sweep → Displacement → MSS → FVG/OB ជាក់ស្តែងមុនពេលបង្ហាញ Signal (NO SETUP)។`);
+          }
+          if (v45Evidence.higherConflict) {
+            return fail("H1 និង H4 ទាំងពីរបង្ហាញ Structure ផ្ទុយពី Setup — មិនអនុញ្ញាត Countertrend (NO SETUP)។");
+          }
+          if (v45Evidence.ready && !v45Evidence.lowerConfirmed) {
+            return fail("AI អះអាងថា Sweep/Displacement/MSS/POI មាន ប៉ុន្តែ OANDA candles (M15/M30) រកមិនឃើញលំដាប់នោះទិសដូចគ្នា។ មិនអាចផ្ទៀងផ្ទាត់ — NO SETUP។ ពិនិត្យ Chart ដោយភ្នែក ឬ Upload ម្តងទៀត។");
+          }
+        }
+        // OANDA Evidence is informational only (unless STRICT_ICT). It must NEVER approve, reject,
         // downgrade, or rewrite the AI's selected signal. AI remains the decision-maker.
-        parsed.oanda_evidence_informational_only = true;
+        parsed.oanda_evidence_informational_only = !STRICT_ICT;
 
         const riskDistance = Math.abs(entry - sl);
         // V44: calculate the user's fixed $15 risk filter now, but apply it only AFTER
@@ -2707,7 +2809,7 @@
         if (!preserveTradeState) {
           activeTradeMonitorState = parsed && parsed.has_setup ? "WAITING" : "NONE";
           activeTradeFinalPnl = null;
-          activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false };
+          activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false, inv: false };
         }
         saveActiveTradeMonitor();
         updateRiskSettingsUI();
@@ -2952,11 +3054,18 @@ Return concise Khmer markdown. Explicitly distinguish levels plotted on the mast
           };
         } else {
           const riskSettings = getRiskSettings();
+          let prevSetupCtx = "";
+          try {
+            const pv = lastParsedResult;
+            if (pv && pv.has_setup && ["WAITING", "ACTIVE"].includes(activeTradeMonitorState)) {
+              prevSetupCtx = `PREVIOUS ACTIVE SETUP (keep stable): ${pv.direction} ${pv.setup_type || ""} Entry ${pv.entry_price} SL ${pv.sl_price} TP1 ${pv.tp_price}${pv.tp2_price ? " TP2 " + pv.tp2_price : ""}; monitor state ${activeTradeMonitorState}. STABILITY RULE: do NOT flip direction or invent a new setup because price moved a few dollars, spread changed or a wick printed. Keep the previous Entry/SL/TP unchanged and say the plan is still valid, unless (a) a candle CLOSE has broken the previous SL/invalidation, (b) a structural break (BOS/MSS) against it is visible, or (c) a clearly stronger fresh unmitigated POI exists — then explain which and replace it. Report what changed on the new chart (price, candle, wick, distance to POI).`;
+            }
+          } catch (_) {}
           promptText = `You are an advanced, disciplined ICT + SMC Gold (XAUUSD) analyst. Perform evidence-based visual chart analysis only; do not invent candle prices, levels, sweeps, or confirmations that are not visible.
 
-OANDA CONTEXT POLICY: OANDA candle evidence is an informational cross-check only. It MUST NOT veto, downgrade, replace, or force NO_SETUP when the AI chart analysis identifies a valid setup. If OANDA context differs from the uploaded chart, report the discrepancy in the learning report and explain possible feed/time differences; let the AI decide the signal from the uploaded 4H/1H/30m/15m charts and its ICT/SMC reasoning. Never claim a candle event is confirmed unless visible in the relevant source. Do not invent prices or levels. Quality scores are evidence scores, never win probabilities.
+${STRICT_ICT ? "OANDA VERIFICATION POLICY (STRICT ICT/SMC): after you answer, the app independently searches OANDA M15/M30/H1/H4 candles for the Sweep -> Displacement -> MSS -> FVG/OB sequence you claim, in the same direction. If it cannot be found the signal becomes NO SETUP, so mark a concept CONFIRMED only when it is directly visible and unambiguous. If the uploaded chart and OANDA differ, say so and return NO_SETUP rather than guessing. Never invent prices or levels. Quality scores are evidence scores, never win probabilities." : "OANDA CONTEXT POLICY: OANDA candle evidence is an informational cross-check only. It MUST NOT veto, downgrade, replace, or force NO_SETUP when the AI chart analysis identifies a valid setup. If OANDA context differs from the uploaded chart, report the discrepancy in the learning report and explain possible feed/time differences; let the AI decide the signal from the uploaded 4H/1H/30m/15m charts and its ICT/SMC reasoning. Never claim a candle event is confirmed unless visible in the relevant source. Do not invent prices or levels. Quality scores are evidence scores, never win probabilities."} 
 
-TREND-AWARE DECISION POLICY: First identify the active 4H/1H market regime (uptrend, downtrend, or range) using swing structure, BOS/CHoCH and price action. In a clear uptrend, prioritize continuation BUY setups on pullbacks to valid 15m/30m bullish FVG/OB, discount/OTE or reclaimed structure; do not require a fresh major sell-side sweep if continuation structure and a valid retest/trigger are already present. In a clear downtrend, mirror this for SELL setups on rallies into bearish POI. Treat countertrend trades as lower-priority and require stronger reversal evidence. In a range, trade only clear range-edge liquidity reactions with confirmation. Do not return NO_SETUP merely because one supporting concept (OTE, AMD, IDM, killzone, perfect premium/discount, or OANDA evidence) is unavailable. Use NO_SETUP only when direction/structure is genuinely unclear, entry/SL/TP cannot be defensibly priced, the proposed entry is invalid/chasing, the structural stop is invalid, or realistic TP1 cannot meet minimum 1:1.5 R:R before an opposing HTF barrier. If a valid trend continuation setup exists, select BUY_LIMIT/SELL_LIMIT for a pullback or BUY_MARKET/SELL_MARKET only after a confirmed trigger near executable quote. Never invent a setup just to increase frequency.
+TREND-AWARE DECISION POLICY: First identify the active 4H/1H market regime (uptrend, downtrend, or range) using swing structure, BOS/CHoCH and price action. In a clear uptrend, prioritize continuation BUY setups on pullbacks to valid 15m/30m bullish FVG/OB, discount/OTE or reclaimed structure; ${STRICT_ICT ? "a sweep of internal/inducement liquidity before the pullback POI is still required, as are displacement and a structure break." : "do not require a fresh major sell-side sweep if continuation structure and a valid retest/trigger are already present."} In a clear downtrend, mirror this for SELL setups on rallies into bearish POI. Treat countertrend trades as lower-priority and require stronger reversal evidence. In a range, trade only clear range-edge liquidity reactions with confirmation. Do not return NO_SETUP merely because one supporting concept (OTE, AMD, IDM, killzone, or perfect premium/discount) is unavailable. Use NO_SETUP only when direction/structure is genuinely unclear, entry/SL/TP cannot be defensibly priced, the proposed entry is invalid/chasing, the structural stop is invalid, or realistic TP1 cannot meet minimum 1:1.5 R:R before an opposing HTF barrier. If a valid trend continuation setup exists, select BUY_LIMIT/SELL_LIMIT for a pullback or BUY_MARKET/SELL_MARKET only after a confirmed trigger near executable quote. Never invent a setup just to increase frequency.
 Analyze the provided charts in 4H, 1H, 30m, and 15m. Respect the uploaded timeframe labels and explain uncertainty whenever a chart is cropped, unclear, or missing.
 
 ADVANCED ICT + SMC FRAMEWORK — evaluate every item:
@@ -2971,7 +3080,7 @@ H) KILLZONE + SESSION: Assess Asian range, London, and New York session context.
 I) MULTI-TIMEFRAME CONFLUENCE: Use 4H for external bias/dealing range, 1H for structure and POIs, 30m for setup development, and 15m for trigger. State alignment/conflict per timeframe. A lower-TF signal must not override a clearly opposing HTF context without an explicit countertrend warning.
 
 TREND-FIRST SETUP SEQUENCE:
-Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates. Inducement and AMD are supporting context, not mandatory labels. Select exactly one of five outcomes: BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
+Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; ${STRICT_ICT ? "a liquidity sweep (internal or external), displacement and MSS/BOS are mandatory for continuation too; perfect OTE is supporting evidence only." : "a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates."} Inducement and AMD are supporting context, not mandatory labels. Select exactly one of five outcomes: BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
 TOP-DOWN & REACTION GUARD: If price on 15m/30m/1H is pushing into a major 4H/1H supply/resistance zone, prior swing high/low liquidity pool, or extended impulse leg without a clear pullback to a valid structure POI, flag "NEAR HTF REACTION / DO NOT CHASE" clearly and avoid forcing a weak setup.
 IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a concept exists on the current chart. For every concept explicitly state CONFIRMED / NOT_CONFIRMED / NOT_VISIBLE / NOT_APPLICABLE and cite the timeframe plus the visible swing/zone evidence.
 STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
@@ -3029,6 +3138,9 @@ OUTPUT:
 - BUY_LIMIT must be below current executable Ask; SELL_LIMIT must be above current executable Bid. The app validates BUY_LIMIT against live Ask and SELL_LIMIT against live Bid. BUY_MARKET entry must match current Ask and SELL_MARKET entry must match current Bid within $0.50, with entry_trigger CONFIRMED. If any condition fails, return NO SETUP.
 - Do not call a pullback zone a confirmed entry trigger. Separate a pending limit idea from a confirmed trigger; do not issue an actionable setup if the required sweep/displacement/structure shift is not evidenced.
 - In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
+
+UNMITIGATED POI RULE: a LIMIT entry must use a FRESH, UNMITIGATED FVG/OB. Do not use an FVG/OB that price has already traded into/filled, unless you explicitly mark it PARTIALLY MITIGATED, explain why it is still valid, and lower the quality; otherwise return NO_SETUP. Never chase mid-leg price.
+${prevSetupCtx}
 
 MANDATORY LEARNING REPORT (DISPLAYED DIRECTLY BELOW THE EXISTING RESULT / NO SETUP SECTION):
 Write a detailed, readable Khmer teaching report using the five dedicated schema fields below. Do not return only a short generic reason. Keep the same real-timeframe order and bullet style requested by the user:
@@ -3183,7 +3295,7 @@ ${picCheckInstruction}`;
           })),
         ];
 
-        const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+        const modelsToTry = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // V52: stronger vision model first; lite as fallback
 
         try {
           let data = null;
@@ -3360,7 +3472,7 @@ ${picCheckInstruction}`;
         loadSavedGeminiKey();
         updateRiskSettingsUI();
         updateActiveTradeMonitor();
-        restoreActiveTradeMonitor();
+        restoreActiveTradeMonitor().then(() => pullServerTradeState());
         updateCambodiaKillzoneClock();
         fetchLiveGoldPrice(true);
         initTradingViewWidget(currentTVInterval);
@@ -3373,6 +3485,7 @@ ${picCheckInstruction}`;
       if (testPushBtn) testPushBtn.addEventListener("click", testPushNotification);
       startEngineApp();
       if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./service-worker.js').catch(e=>console.warn('Service worker registration failed',e));
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pullServerTradeState(); });
       setInterval(updateCambodiaKillzoneClock, 1000);
       setInterval(() => fetchLiveGoldPrice(false), 2000);
       window.addEventListener("load", () => {
