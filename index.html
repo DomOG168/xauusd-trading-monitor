@@ -515,11 +515,11 @@
             </button>
             <button
               type="button"
-              onclick="analyzeAndDrawSignalWithGemini(false)"
-              title="បង្ហាញលទ្ធផលដែលបានរក្សាទុកសម្រាប់រូបដដែល"
+              onclick="analyzeAndDrawSignalWithGemini(true)"
+              title="វិភាគថ្មីម្ដងទៀត ហើយប្រៀបធៀបជាមួយលទ្ធផលមុន"
               class="py-3 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs text-neoncyan font-bold transition"
             >
-              Re-Run
+              វិភាគថ្មី
             </button>
             <button
               type="button"
@@ -784,7 +784,7 @@
 
     <script>
       const STORAGE_KEY = "ict_smc_gemini_api_key";
-      const RESULT_CACHE_PREFIX = "ict_smc_result_v16_v552_candle_dst_";
+      const RESULT_CACHE_PREFIX = "ict_smc_result_v553_exact_image_";
       const MAX_IMAGES = 4;
       const ACTIVE_TRADE_STORAGE_KEY = "xauusd_active_trade_v2";
       let liveGoldPrice = null;
@@ -1590,12 +1590,10 @@
         lastScannedM15Candle = "";
         syncTradeToServer(true); // V51: user reset -> stop server alerts for the old trade
         syncWatchToServer(null);
-        try {
-          localStorage.removeItem(ACTIVE_TRADE_STORAGE_KEY);
-          Object.keys(localStorage).filter(k=>k.startsWith(RESULT_CACHE_PREFIX)).forEach(k=>localStorage.removeItem(k));
-          Object.keys(sessionStorage).filter(k=>k.startsWith(RESULT_CACHE_PREFIX)).forEach(k=>sessionStorage.removeItem(k));
-        } catch (_) {}
-        try { const db=await sessionDb(); await new Promise(resolve=>{const tx=db.transaction(SESSION_STORE,"readwrite");tx.objectStore(SESSION_STORE).clear();tx.oncomplete=tx.onerror=tx.onabort=()=>{db.close();resolve();};}); } catch (_) {}
+        // Reset clears the visible/current trade session only. Exact-image analysis
+        // cache is intentionally preserved so re-uploading the same charts reuses
+        // the same saved decision instead of asking the model to reinterpret them.
+        try { await clearSavedSession(); } catch (_) {}
         renderImagePreviews();
         resetOverlayAndOutput();
         resetActiveTradeMonitorUI();
@@ -1604,7 +1602,7 @@
         const status=document.getElementById("executionStatus"); if(status) status.textContent="WAITING FOR ANALYSIS";
         const badge=document.getElementById("scannerStatusBadge"); if(badge) badge.textContent="SCANNING";
         updateRiskSettingsUI();
-        showToast("Reset រួចរាល់៖ រូបភាព, Signal, Trade Monitor និង Saved Analysis ត្រូវបានសម្អាត។ Settings/API និង Lessons នៅរក្សាដដែល។");
+        showToast("Reset រួចរាល់៖ រូបភាព និង Trade Monitor ត្រូវបានសម្អាត។ Saved Analysis សម្រាប់រូបដដែលនៅរក្សាទុក ដើម្បីប្រើឡើងវិញ។");
       }
 
       function cancelActiveAnalysis(silent = false) {
@@ -1675,20 +1673,54 @@
         if (spread && Number.isFinite(liveGoldBid) && Number.isFinite(liveGoldAsk)) spread.textContent = `$${(liveGoldAsk-liveGoldBid).toFixed(2)}`;
       }
 
-      function computeAnalysisCacheKey(userNote) {
-        const normalizedNote = (userNote || "")
-          .replace(/\|\s*Live XAUUSD:\s*[\d.]+/i, "")
-          .replace(/Live XAUUSD:\s*[\d.]+/i, "")
-          .trim()
-          .toLowerCase();
-        const imgSignatures = uploadedImages
-          .slice(0, MAX_IMAGES)
-          .map(
-            (img) =>
-              `${img.mimeType}:${img.base64.length}:${img.base64.slice(0, 48)}:${img.base64.slice(-48)}`,
-          )
-          .join("||");
-        return `${RESULT_CACHE_PREFIX}${currentAnalysisMode}|${selectedKeyLevelTF}|${normalizedNote}|${imgSignatures}`;
+      async function computeAnalysisCacheKey(userNote) {
+        const normalizedNote = (userNote || "").trim().toLowerCase().replace(/\s+/g, " ");
+        const imageParts = uploadedImages.slice(0, MAX_IMAGES).map((img) =>
+          `${img.mimeType || img.apiMimeType || "image/unknown"}:${img.base64 || ""}`
+        );
+        const fingerprintInput = `${currentAnalysisMode}|${selectedKeyLevelTF}|${normalizedNote}|${imageParts.join("\n--IMAGE--\n")}`;
+        let imageHash;
+        if (window.crypto?.subtle && window.TextEncoder) {
+          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fingerprintInput));
+          imageHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+        } else {
+          // Deterministic fallback for older/insecure browser contexts. The full
+          // content is folded into two independent 32-bit rolling hashes.
+          let h1 = 2166136261, h2 = 2246822519;
+          for (let i = 0; i < fingerprintInput.length; i++) {
+            const c = fingerprintInput.charCodeAt(i);
+            h1 = Math.imul(h1 ^ c, 16777619);
+            h2 = Math.imul(h2 ^ (c + i), 3266489917);
+          }
+          imageHash = `fallback-${(h1 >>> 0).toString(16)}${(h2 >>> 0).toString(16)}`;
+        }
+        return {
+          imageHash,
+          key: `${RESULT_CACHE_PREFIX}${currentAnalysisMode}|${selectedKeyLevelTF}|${imageHash}`,
+        };
+      }
+
+      function analysisDecisionSummary(parsed) {
+        if (!parsed) return "មិនមានលទ្ធផលមុន";
+        if (!parsed.has_setup) return "NO SETUP";
+        return `${parsed.direction || "?"} ${parsed.setup_type || ""} | Entry ${parsed.entry_price || "—"} | SL ${parsed.sl_price || "—"} | TP ${parsed.tp_price || "—"}`;
+      }
+
+      function buildAnalysisComparisonNote(previous, current) {
+        if (!previous) return "";
+        const fields = [
+          ["Direction", previous.direction, current.direction],
+          ["Setup", previous.setup_type, current.setup_type],
+          ["Entry", previous.entry_price, current.entry_price],
+          ["SL", previous.sl_price, current.sl_price],
+          ["TP", previous.tp_price, current.tp_price],
+        ];
+        const changed = fields.filter(([, a, b]) => String(a ?? "") !== String(b ?? ""));
+        if (!changed.length && !!previous.has_setup === !!current.has_setup) {
+          return "### ការប្រៀបធៀបនឹងការវិភាគមុន\nលទ្ធផល Signal ដដែល៖ មិនមានការផ្លាស់ប្តូរ Direction, Entry, SL ឬ TP ទេ។";
+        }
+        const detail = changed.map(([name, a, b]) => `- ${name}: ${a ?? "—"} → ${b ?? "—"}`).join("\n");
+        return `### ការប្រៀបធៀបនឹងការវិភាគមុន\nលទ្ធផលមុន៖ ${analysisDecisionSummary(previous)}\nលទ្ធផលថ្មី៖ ${analysisDecisionSummary(current)}\n${detail}\nសូមពិនិត្យភស្តុតាង Chart និង Live Price Snapshot មុនសម្រេចចិត្ត។`;
       }
 
       function sameSignalIdentity(a, b) {
@@ -2035,6 +2067,11 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           parsed.direction = "NONE";
           parsed.setup_quality = "NONE";
           parsed.no_setup_reason_km = reasonKm;
+          parsed.final_signal_status = "NO_SETUP";
+          parsed.final_signal_reason_km = reasonKm;
+          parsed.setup_assessment_km = `លទ្ធផលចុងក្រោយរបស់ប្រព័ន្ធ៖ NO SETUP។ ${reasonKm}\n\nទោះបីមានភស្តុតាងខ្លះដូចជា Trend ឬ Liquidity Sweep ក៏ដោយ វាមិនមានន័យថា Entry អាចអនុវត្តបានភ្លាមៗទេ។`;
+          parsed.setup_diagnostic_km = `${String(parsed.setup_diagnostic_km || "").trim()}\n\n**ការត្រួតពិនិត្យចុងក្រោយរបស់កម្មវិធី៖ NO SETUP**\n${reasonKm}`.trim();
+          parsed.conditional_plan_km = `**ស្ថានភាពចុងក្រោយ៖ NO SETUP — មិនមានបញ្ជាទិញ/លក់ដែលអាចអនុវត្តបាននៅពេលនេះ។**\n\n${reasonKm}\n\nសូមរង់ចាំការបញ្ជាក់ថ្មី មុនកំណត់ Entry, SL និង TP។`;
           parsed.khmer_summary_markdown = `### លទ្ធផលចុងក្រោយ៖ NO SETUP\n\n${reasonKm}\n\nមិនត្រូវយក Entry / SL / TP ពីការវិភាគដំបូងទៅចូល Trade ទេ។ សូមរង់ចាំ Setup ថ្មីដែលឆ្លងកាត់ការផ្ទៀងផ្ទាត់ទាំងអស់។`;
           parsed.sltp_markdown = "";
           parsed.wait_plan_km = "";
@@ -2064,6 +2101,11 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           }
           // Keep the final decision consistent with the signal badge; do not leave an AI draft trade plan visible.
           parsed.has_setup = false; parsed.direction = "NONE"; parsed.setup_quality = "NONE";
+          parsed.final_signal_status = "NO_SETUP";
+          parsed.final_signal_reason_km = parsed.no_setup_reason_km;
+          parsed.setup_assessment_km = `លទ្ធផលចុងក្រោយ៖ NO SETUP។ ${parsed.no_setup_reason_km}`;
+          parsed.setup_diagnostic_km = `${String(parsed.setup_diagnostic_km || "").trim()}\n\n**លទ្ធផលចុងក្រោយ៖ NO SETUP**\n${parsed.no_setup_reason_km}`.trim();
+          parsed.conditional_plan_km = `**NO SETUP — មិនមាន Entry ដែលអាចអនុវត្តបាននៅពេលនេះ។**\n${parsed.no_setup_reason_km}`;
           parsed.khmer_summary_markdown = `### លទ្ធផលចុងក្រោយ៖ NO SETUP\n\n${parsed.no_setup_reason_km}\n\nAnalysis មិនបានបញ្ជាក់ Setup ដែលអាចចូល Trade បានទេ។ សូមរង់ចាំការបញ្ជាក់ថ្មី។`;
           parsed.sltp_markdown = ""; parsed.wait_plan_km = "";
           parsed.entry_price = ""; parsed.sl_price = ""; parsed.tp_price = ""; parsed.tp2_price = "";
@@ -2863,6 +2905,9 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           }
         }
         if (parsed && parsed.sltp_markdown && currentAnalysisMode !== "keylevels") md += parsed.sltp_markdown;
+        if (currentAnalysisMode !== "keylevels" && parsed && parsed.has_setup === false) {
+          md += `\n\n### ស្ថានភាព Signal ចុងក្រោយ\n\n**NO SETUP — មិនត្រូវចូល Trade តាមផែនការនេះទេ។**\n\n${parsed.final_signal_reason_km || parsed.no_setup_reason_km || "មិនមានលក្ខខណ្ឌគ្រប់គ្រាន់សម្រាប់ Entry ដែលអាចអនុវត្តបាន។"}`;
+        }
         // V50: show the teaching report directly beneath the existing signal/result section.
         if (currentAnalysisMode !== "keylevels") {
           const picOk = parsed?.pic_check?.is_valid_chart === true && parsed?.pic_check?.has_mismatch === false;
@@ -2927,13 +2972,14 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           if (loadingText) {
             loadingText.textContent =
               attempt === 0
-                ? `កំពុងពិនិត្យ Chart និងវិភាគជាមួយ ${modelName} (Max 16s)...`
+                ? `កំពុងពិនិត្យ Chart និងវិភាគជាមួយ ${modelName} (អតិបរមា 24 វិនាទី)...`
                 : `Model រវល់ (${modelName}) — សាកម្តងទៀត (${attempt}/${maxRetries})...`;
           }
 
           const controller = new AbortController();
           activeAbortController = controller;
-          const timeoutId = setTimeout(() => controller.abort(), 16000);
+          const requestTimeoutMs = 24000;
+          const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs);
 
           try {
             const res = await fetch(endpoint, {
@@ -2973,12 +3019,14 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
             }
             if (err?.name === "AbortError") {
               if (attempt < maxRetries) {
-                await sleep(500);
+                await sleep(700);
                 continue;
               }
-              throw new Error(
-                `${modelName} ឆ្លើយតបយឺតលើស 16 វិនាទី (Timeout)។`,
-              );
+              throw new Error(`${modelName} មិនបានឆ្លើយតបក្នុងរយៈពេល 24 វិនាទី (Timeout)។`);
+            }
+            if (attempt < maxRetries && (err instanceof TypeError || /network|fetch failed|temporar/i.test(String(err?.message || "")))) {
+              await sleep(700);
+              continue;
             }
             throw err;
           } finally {
@@ -2993,18 +3041,27 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
       function containsThaiScript(value) {
         return typeof value === "string" && /[\u0E00-\u0E7F]/.test(value);
       }
+      function containsVietnameseText(value) {
+        if (typeof value !== "string") return false;
+        // Khmer output may contain English ICT/SMC terms, but Vietnamese diacritics
+        // and common Vietnamese words are never valid in Khmer explanation fields.
+        return /[ăâđêôơưàáạảãầấậẩẫằắặẳẵèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ]/i.test(value) || /\b(thị trường|không|và|được|trong|của|này|giá|tăng|giảm)\b/i.test(value);
+      }
+      function containsForeignExplanation(value) {
+        return typeof value === "string" && (containsThaiScript(value) || containsVietnameseText(value));
+      }
       function hasThaiInObject(value) {
-        if (typeof value === "string") return containsThaiScript(value);
+        if (typeof value === "string") return containsForeignExplanation(value);
         if (Array.isArray(value)) return value.some(hasThaiInObject);
         if (value && typeof value === "object") return Object.values(value).some(hasThaiInObject);
         return false;
       }
       function replaceThaiTextInObject(value, key = "") {
         if (typeof value === "string") {
-          if (!containsThaiScript(value)) return value;
-          if (key === "khmer_summary_markdown") return `### ការបង្ហាញភាសា\nAI បានឆ្លើយតបជាភាសាដែលមិនមែនជាភាសាខ្មែរ។ សូមចុចវិភាគម្ដងទៀត។ តម្លៃ Signal មិនត្រូវបានកែប្រែដោយការជំនួសភាសានេះទេ。`;
-          if (key === "ict_validation") return "NOT_VISIBLE — អត្ថបទភាសាមិនអាចអានបានច្បាស់; សូមពិនិត្យ Chart ដោយភ្នែក។";
-          return "មិនអាចបង្ហាញអត្ថបទនេះជាភាសាខ្មែរបានច្បាស់ទេ; សូមពិនិត្យ Chart ដោយភ្នែក។";
+          if (!containsForeignExplanation(value)) return value;
+          if (key === "khmer_summary_markdown") return `### ការបង្ហាញភាសា\nAI បានផ្តល់អត្ថបទមិនមែនជាភាសាខ្មែរ។ សូមវិភាគម្ដងទៀត។ តម្លៃ Signal មិនត្រូវបានកែប្រែដោយការជំនួសភាសានេះទេ។`;
+          if (key === "ict_validation") return "NOT_VISIBLE — អត្ថបទមិនមែនជាភាសាខ្មែរត្រូវបានលាក់; សូមពិនិត្យ Chart ដោយភ្នែក។";
+          return "អត្ថបទនេះត្រូវបានលាក់ ព្រោះមិនមែនជាភាសាខ្មែរ។ សូមពិនិត្យភស្តុតាងលើ Chart ដោយផ្ទាល់។";
         }
         if (Array.isArray(value)) return value.map((item) => replaceThaiTextInObject(item, key));
         if (value && typeof value === "object") {
@@ -3019,10 +3076,6 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         const apiKey = (
           document.getElementById("geminiKeyInput")?.value || ""
         ).trim();
-        if (!apiKey) {
-          showToast("សូមបញ្ចូល Gemini API Key ជាមុនសិន!");
-          return;
-        }
         if (uploadedImages.length === 0) {
           showToast("សូម Upload ឬ Paste រូបភាព Chart ជាមុនសិន!");
           return;
@@ -3041,26 +3094,34 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         const btn = document.getElementById("btnAnalyzeVision");
         const userNote = document.getElementById("visionUserNote").value.trim();
 
-        const cacheKey = computeAnalysisCacheKey(userNote);
-        if (!forceFresh) {
-          try {
-            let cachedParsed = null;
-            const cachedRaw = sessionStorage.getItem(cacheKey);
-            if (cachedRaw) cachedParsed = JSON.parse(cachedRaw);
-            if (!cachedParsed) cachedParsed = await getPersistentAnalysisCache(cacheKey);
-            if (cachedParsed) {
-              // Cached analysis was validated when first generated. Do not re-run
-              // live-price-dependent validation: that could mutate the original signal.
-              emptyEl.classList.add("hidden");
-              displayParsedResult(cachedParsed, {
-                preserveTradeState: sameSignalIdentity(cachedParsed, lastParsedResult)
-              });
-              showToast("បានយក Signal ដើមពី Cache — មិនវិភាគបង្កើត Signal ថ្មីទេ!");
-              return;
-            }
-          } catch (cacheErr) {
-            console.warn("Analysis cache read failed:", cacheErr);
-          }
+        const cacheInfo = await computeAnalysisCacheKey(userNote);
+        const cacheKey = cacheInfo.key;
+        let previousCachedParsed = null;
+        try {
+          const cachedRaw = sessionStorage.getItem(cacheKey);
+          if (cachedRaw) previousCachedParsed = JSON.parse(cachedRaw);
+          if (!previousCachedParsed) previousCachedParsed = await getPersistentAnalysisCache(cacheKey);
+        } catch (cacheErr) {
+          console.warn("Analysis cache read failed:", cacheErr);
+        }
+        if (!forceFresh && previousCachedParsed) {
+          // Same exact uploaded image bytes + same note/mode/TFs => reuse the
+          // immutable saved analysis. Live price changes do not silently rewrite it.
+          emptyEl.classList.add("hidden");
+          displayParsedResult(previousCachedParsed, {
+            preserveTradeState: sameSignalIdentity(previousCachedParsed, lastParsedResult)
+          });
+          const snap = previousCachedParsed.analysis_meta?.livePriceSnapshot;
+          const drift = snap !== null && snap !== undefined && Number.isFinite(Number(snap)) && Number.isFinite(Number(liveGoldPrice))
+            ? Math.abs(Number(liveGoldPrice) - Number(snap)) : null;
+          showToast(drift !== null && drift >= 2
+            ? `បានយកការវិភាគដែលបានរក្សាទុក។ ចំណាំ៖ Live Price ខុសពី Snapshot ដើម $${drift.toFixed(2)} — សូមពិនិត្យសុពលភាពមុន Trade។`
+            : "បានយកលទ្ធផលដើមសម្រាប់រូបភាពដដែល — មិនហៅ AI វិភាគឡើងវិញទេ។");
+          return;
+        }
+        if (!apiKey) {
+          showToast("សូមបញ្ចូល Gemini API Key ដើម្បីធ្វើការវិភាគថ្មី។ លទ្ធផលដែលបានរក្សាទុកនៅតែអាចប្រើឡើងវិញបាន។");
+          return;
         }
 
         emptyEl.classList.add("hidden");
@@ -3081,8 +3142,9 @@ MANDATORY IMAGE VERIFICATION ("pic_check"):
 1. Check every uploaded image (#1 to #${uploadedImages.length}) to verify:
    - Is it actually a financial candlestick/trading chart (specifically XAUUSD / Gold)?
    - What exact timeframe(s) are visible on each image (e.g., 15m, 30m, 1H, 4H, 1D)?
-   - Does the uploaded image match the user's note/expected timeframes, and is the chart price consistent with ${liveText || "current market price"}?
-2. If ANY image is NOT a trading chart, is the wrong symbol, has duplicate/wrong timeframes compared to what was requested or noted, or shows an outdated/mismatched price, set "has_mismatch": true (and "is_valid_chart": false if not a chart) and clearly explain in Khmer in "message_km" what is wrong or mismatched!`;
+   - Does the uploaded image match the user's note/expected timeframes?
+2. Set "has_mismatch": true ONLY for an objectively wrong symbol, non-chart image, missing/duplicate/wrong requested timeframe, or unreadable/invalid chart. Set "is_valid_chart": false only if it is not a valid trading chart.
+3. IMPORTANT PRICE-TIME RULE: ${liveText || "The current live price may be unavailable."} The screenshot candle/last price is a historical snapshot and naturally may differ from the current live quote. NEVER set has_mismatch=true, reject the chart, or force NO_SETUP solely because screenshot price differs from live price. Instead report the screenshot's visible price and live quote separately in Khmer as context; do not rewrite screenshot structure or price levels using the live quote.`;
 
         let promptText = "";
         let responseSchema = null;
@@ -3443,7 +3505,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
                 modelName,
                 parts,
                 responseSchema,
-                0,
+                1,
               );
               selectedModelName = modelName;
               break;
@@ -3459,12 +3521,12 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           }
 
           let rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-          // Rare language repair: retry once only if Gemini returned Thai script.
-          if (containsThaiScript(rawContent) && selectedModelName) {
+          // Rare language repair: retry once only if Gemini returned Thai/Vietnamese text.
+          if (containsForeignExplanation(rawContent) && selectedModelName) {
             try {
               if (loadingEl && document.getElementById("visionLoadingText")) document.getElementById("visionLoadingText").textContent = "កំពុងកែភាសាលទ្ធផលទៅជាភាសាខ្មែរ...";
               const repairParts = [
-                { text: `${promptText}\n\nLANGUAGE REPAIR ONLY: The previous JSON below contains Thai script. Rewrite the same complete JSON using natural Khmer for all user-facing text. Preserve every verified price, direction, setup type, Entry, SL, TP, and evidence exactly; do not change the trading decision. Do not output Thai script. Previous JSON: ${rawContent}` },
+                { text: `${promptText}\n\nLANGUAGE REPAIR ONLY: The previous JSON below contains non-Khmer language text (Thai or Vietnamese). Rewrite the same complete JSON using natural Khmer for all user-facing explanations. Keep standard ICT/SMC technical terms in English where appropriate. Preserve every verified price, direction, setup type, Entry, SL, TP, and evidence exactly; do not change the trading decision. Do not output Thai or Vietnamese. Previous JSON: ${rawContent}` },
                 ...uploadedImages.slice(0, MAX_IMAGES).map((img) => ({ inlineData: { mimeType: img.apiMimeType || img.mimeType, data: img.apiBase64 || img.base64 } }))
               ];
               const repaired = await callGeminiModelWithRetry(apiKey, selectedModelName, repairParts, responseSchema, 0);
@@ -3475,6 +3537,20 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           let parsedRaw = parseJsonSafely(rawContent);
           if (hasThaiInObject(parsedRaw)) parsedRaw = replaceThaiTextInObject(parsedRaw);
           const parsed = validateSetupBeforeDisplay(parsedRaw);
+          parsed.analysis_meta = {
+            imageHash: cacheInfo.imageHash,
+            analyzedAt: new Date().toISOString(),
+            model: selectedModelName,
+            livePriceSnapshot: Number.isFinite(Number(liveGoldPrice)) ? Number(liveGoldPrice) : null,
+            mode: currentAnalysisMode,
+            timeframeSelection: selectedKeyLevelTF,
+          };
+          const analysisTimeLabel = new Date(parsed.analysis_meta.analyzedAt).toLocaleString("km-KH", { timeZone: "Asia/Phnom_Penh" });
+          parsed.khmer_summary_markdown = `${parsed.khmer_summary_markdown || ""}\n\n---\n\n### ព័ត៌មានការវិភាគ\n- ម៉ោងវិភាគ៖ ${analysisTimeLabel} (Cambodia)\n- AI Model៖ ${selectedModelName}\n- Live Price Snapshot៖ ${parsed.analysis_meta.livePriceSnapshot ?? "មិនមាន"}`;
+          if (forceFresh && previousCachedParsed) {
+            const comparison = buildAnalysisComparisonNote(previousCachedParsed, parsed);
+            if (comparison) parsed.khmer_summary_markdown = `${parsed.khmer_summary_markdown || ""}\n\n---\n\n${comparison}`;
+          }
 
           try {
             sessionStorage.setItem(cacheKey, JSON.stringify(parsed));
@@ -3491,9 +3567,15 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           }).catch((e) => console.warn("OANDA informational refresh failed:", e));
         } catch (err) {
           loadingEl.classList.add("hidden");
-          outputEl.innerHTML = `<div class="p-4 rounded-xl bg-instred/15 border border-instred/40 text-instred text-xs">
-          <strong>បញ្ហាវិភាគ / Check Pic៖</strong> ${err.message}
-        </div>`;
+          const rawError = String(err?.message || "Unknown error");
+          const lowerError = rawError.toLowerCase();
+          let friendlyError = "ការវិភាគមិនបានបញ្ចប់ទេ។ សូមពិនិត្យការតភ្ជាប់ និងសាកម្ដងទៀត។";
+          if (/timeout|មិនបានឆ្លើយតប/.test(lowerError)) friendlyError = "AI ឆ្លើយតបយឺតពេក។ សូមរង់ចាំបន្តិច រួចចុចវិភាគម្ដងទៀត។ មិនមាន Signal ថ្មីត្រូវបានបង្កើតទេ។";
+          else if (/high demand|overloaded|503|429|quota|rate limit|unavailable/.test(lowerError)) friendlyError = "សេវា Gemini កំពុងរវល់ ឬមានកម្រិតប្រើប្រាស់។ សូមរង់ចាំបន្តិច រួចសាកម្ដងទៀត។ មិនមាន Signal ថ្មីត្រូវបានបង្កើតទេ។";
+          else if (/api key|unauthorized|permission|403|401/.test(lowerError)) friendlyError = "Gemini API Key មិនត្រឹមត្រូវ ឬគ្មានសិទ្ធិប្រើ Model នេះ។ សូមពិនិត្យ API Key នៅក្នុងការកំណត់។";
+          else if (/failed to fetch|network|internet/.test(lowerError)) friendlyError = "មិនអាចភ្ជាប់ទៅសេវា Gemini បានទេ។ សូមពិនិត្យ Internet រួចសាកម្ដងទៀត។";
+          const safeError = rawError.replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+          outputEl.innerHTML = `<div class="p-4 rounded-xl bg-instred/15 border border-instred/40 text-instred text-xs"><strong>ការវិភាគមិនបានសម្រេច៖</strong><p class="mt-2">${friendlyError}</p><details class="mt-2"><summary class="cursor-pointer">ព័ត៌មានបច្ចេកទេស</summary><pre class="mt-2 whitespace-pre-wrap">${safeError}</pre></details></div>`;
           outputEl.classList.remove("hidden");
         } finally {
           btn.disabled = false;
