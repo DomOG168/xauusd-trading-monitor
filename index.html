@@ -2990,6 +2990,8 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
                 contents: [{ role: "user", parts }],
                 generationConfig: {
                   temperature: 0.0,
+                  topK: 1,
+                  seed: 55,
                   maxOutputTokens: 3072,
                   responseMimeType: "application/json",
                   responseSchema,
@@ -3294,6 +3296,7 @@ Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentag
 - BUY: SL beyond the true protected swing low / sell-side sweep extreme / lower invalidation edge of the actual bullish OB/FVG supporting entry. SELL: mirror this above protected swing high / buy-side sweep extreme / upper invalidation edge of bearish OB/FVG.
 - Compare post-sweep protected 15m/30m swing, actual entry POI invalidation edge, and sweep extreme. Choose the nearest candidate ONLY if a candle close beyond it genuinely invalidates the setup; otherwise use the next valid farther anchor or return NO_SETUP.
 - Add a volatility-aware buffer outside the anchor, informed by visible wick/ATR when available and live spread. No universal fixed buffer. Never put SL inside the POI, directly on obvious liquidity, or so close that ordinary spread/noise invalidates it.
+- SL DISTANCE DISCIPLINE: choose the NEAREST structural anchor that genuinely invalidates the setup on a candle close; never default to a farther HTF swing. For LIMIT orders, place Entry at the edge/optimal zone of the confirmed FVG/OB (or OTE overlap) so the Entry-to-SL distance stays as small as the structure allows, without moving the SL anchor or removing the buffer. For a counter-trend setup, the SL goes just beyond the liquidity-sweep wick extreme plus the volatility-aware buffer, not beyond a more distant external swing. If the nearest valid anchor still cannot satisfy minimum 1:1.5 R:R or the $15 cap, return NO_SETUP instead of squeezing the SL.
 - sl_reason must state exact anchor, timeframe, buffer and why nearer candidates are invalid. If chart resolution cannot support reliable price, return NO_SETUP.
 - "Safe" is relative to setup invalidation; no SL is guaranteed safe. Do not arbitrarily widen/tighten an active trade. Post-entry adjustment must be justified by new structure; BE guidance at 1R, or 1.5R only with a confirming structure shift.
 - If SL loss is above 85% of the $15 cap but not above $15, mark WIDE REVIEW. The $15 cap is a final user-defined eligibility filter, not a requirement to force the structural anchor or its buffer inside the cap. If the true anchor + proper buffer exceeds $15, still output the full structural levels (app shows NO SETUP + reference-only Trade Execution); never remove the buffer or move SL to pass. The app treats Premium/Discount as a weighted quality factor and enforces Killzone for MARKET; SL < 0.8xATR(M15) and TP1 > 3xATR(H1) from OANDA candles are warnings only. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
