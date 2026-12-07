@@ -1673,28 +1673,6 @@
         if (spread && Number.isFinite(liveGoldBid) && Number.isFinite(liveGoldAsk)) spread.textContent = `$${(liveGoldAsk-liveGoldBid).toFixed(2)}`;
       }
 
-      // V55.5: a saved analysis is reused only while it is fresh and still executable against the live quote.
-      const CACHE_MAX_AGE_MIN = Number(window.CACHE_MAX_AGE_MIN) > 0 ? Number(window.CACHE_MAX_AGE_MIN) : 20;
-      function cachedAnalysisStaleReason(parsed) {
-        if (!parsed) return "";
-        const at = Date.parse(parsed.analysis_meta?.analyzedAt || "");
-        if (!Number.isFinite(at)) return "មិនមានម៉ោងវិភាគ";
-        const ageMin = (Date.now() - at) / 60000;
-        if (ageMin > CACHE_MAX_AGE_MIN) return `ចាស់ ${Math.round(ageMin)} នាទី (កម្រិត ${CACHE_MAX_AGE_MIN} នាទី)`;
-        if (!parsed.has_setup) return "";
-        const num = (x) => Number(String(x ?? "").replace(/,/g, ""));
-        const isBuy = String(parsed.direction || "").toUpperCase() === "BUY";
-        const type = String(parsed.setup_type || "").toUpperCase();
-        const entry = num(parsed.entry_price), sl = num(parsed.sl_price), tp = num(parsed.tp_price);
-        const ask = Number(liveGoldAsk), bid = Number(liveGoldBid);
-        if (!Number.isFinite(ask) || !Number.isFinite(bid)) return ""; // no live quote -> cannot re-check
-        if (Number.isFinite(sl) && (isBuy ? bid <= sl : ask >= sl)) return "តម្លៃបានបំបែក SL រួចហើយ";
-        if (Number.isFinite(tp) && (isBuy ? bid >= tp : ask <= tp)) return "តម្លៃបានដល់ TP រួចហើយ";
-        if (type.endsWith("_LIMIT") && Number.isFinite(entry) && (isBuy ? !(entry < ask) : !(entry > bid))) return "Limit លែងស្ថិតខាងត្រឹមត្រូវនៃតម្លៃបច្ចុប្បន្ន";
-        if (type.endsWith("_MARKET") && Number.isFinite(entry) && Math.abs(entry - (isBuy ? ask : bid)) > 0.5) return "Market Entry ឆ្ងាយពី quote បច្ចុប្បន្ន";
-        return "";
-      }
-
       async function computeAnalysisCacheKey(userNote) {
         const normalizedNote = (userNote || "").trim().toLowerCase().replace(/\s+/g, " ");
         const imageParts = uploadedImages.slice(0, MAX_IMAGES).map((img) =>
@@ -3125,10 +3103,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         } catch (cacheErr) {
           console.warn("Analysis cache read failed:", cacheErr);
         }
-        // An active/pending trade for the SAME signal is always reopened as-is (never replaced by a re-run).
-        const keepForTrade = !!previousCachedParsed && sameSignalIdentity(previousCachedParsed, lastParsedResult) && ["WAITING", "ACTIVE"].includes(activeTradeMonitorState);
-        const staleReason = (!forceFresh && previousCachedParsed && !keepForTrade) ? cachedAnalysisStaleReason(previousCachedParsed) : "";
-        if (!forceFresh && previousCachedParsed && (!staleReason || !apiKey)) {
+        if (!forceFresh && previousCachedParsed) {
           // Same exact uploaded image bytes + same note/mode/TFs => reuse the
           // immutable saved analysis. Live price changes do not silently rewrite it.
           emptyEl.classList.add("hidden");
@@ -3138,13 +3113,11 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           const snap = previousCachedParsed.analysis_meta?.livePriceSnapshot;
           const drift = snap !== null && snap !== undefined && Number.isFinite(Number(snap)) && Number.isFinite(Number(liveGoldPrice))
             ? Math.abs(Number(liveGoldPrice) - Number(snap)) : null;
-          if (staleReason) showToast(`⚠ លទ្ធផលដែលបានរក្សាទុក ${staleReason} — កុំប្រើជា Signal។ បញ្ចូល API Key ហើយចុច Re-Run ដើម្បីវិភាគថ្មី។`);
-          else showToast(drift !== null && drift >= 2
+          showToast(drift !== null && drift >= 2
             ? `បានយកការវិភាគដែលបានរក្សាទុក។ ចំណាំ៖ Live Price ខុសពី Snapshot ដើម $${drift.toFixed(2)} — សូមពិនិត្យសុពលភាពមុន Trade។`
             : "បានយកលទ្ធផលដើមសម្រាប់រូបភាពដដែល — មិនហៅ AI វិភាគឡើងវិញទេ។");
           return;
         }
-        if (staleReason) showToast(`លទ្ធផលដែលបានរក្សាទុក ${staleReason} — កំពុងវិភាគថ្មី។`);
         if (!apiKey) {
           showToast("សូមបញ្ចូល Gemini API Key ដើម្បីធ្វើការវិភាគថ្មី។ លទ្ធផលដែលបានរក្សាទុកនៅតែអាចប្រើឡើងវិញបាន។");
           return;
@@ -3562,7 +3535,6 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           }
           let parsedRaw = parseJsonSafely(rawContent);
           if (hasThaiInObject(parsedRaw)) parsedRaw = replaceThaiTextInObject(parsedRaw);
-          try { await Promise.race([oandaPrefetchPromise, new Promise((res) => setTimeout(res, 4000))]); } catch (_) {} // V55.5: let candles arrive (max 4s) before the validator/veto runs
           const parsed = validateSetupBeforeDisplay(parsedRaw);
           parsed.analysis_meta = {
             imageHash: cacheInfo.imageHash,
@@ -3574,7 +3546,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           };
           const analysisTimeLabel = new Date(parsed.analysis_meta.analyzedAt).toLocaleString("km-KH", { timeZone: "Asia/Phnom_Penh" });
           parsed.khmer_summary_markdown = `${parsed.khmer_summary_markdown || ""}\n\n---\n\n### ព័ត៌មានការវិភាគ\n- ម៉ោងវិភាគ៖ ${analysisTimeLabel} (Cambodia)\n- AI Model៖ ${selectedModelName}\n- Live Price Snapshot៖ ${parsed.analysis_meta.livePriceSnapshot ?? "មិនមាន"}`;
-          if ((forceFresh || staleReason) && previousCachedParsed) {
+          if (forceFresh && previousCachedParsed) {
             const comparison = buildAnalysisComparisonNote(previousCachedParsed, parsed);
             if (comparison) parsed.khmer_summary_markdown = `${parsed.khmer_summary_markdown || ""}\n\n---\n\n${comparison}`;
           }

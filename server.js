@@ -34,8 +34,8 @@ let cache = { at: 0, payload: null };
 let inflight = null;
 
 // Simple per-IP rate limit: 120 requests / minute.
-const RATE_LIMIT = 300; // V55.5: PC + phone + several tabs poll price every 2 s each
-const CANDLE_RATE_LIMIT = 60; // Dedicated OANDA candle endpoint limit per IP / minute.
+const RATE_LIMIT = 120;
+const CANDLE_RATE_LIMIT = 30; // Dedicated OANDA candle endpoint limit per IP / minute.
 const hits = new Map();
 const candleHits = new Map();
 setInterval(() => { hits.clear(); candleHits.clear(); }, 60000).unref();
