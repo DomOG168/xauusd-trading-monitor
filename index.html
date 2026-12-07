@@ -790,6 +790,7 @@
       let liveGoldPrice = null;
       let liveGoldBid = null;
       let liveGoldAsk = null;
+      let liveGoldQuoteAt = 0;
       let activeTradeMonitorState = "NONE";
       let activeTradeFinalPnl = null;
       let activeTradeAlertFlags = { entry: false, sl: false, tp: false, be: false, inv: false };
@@ -940,8 +941,9 @@
         const parsed = Number(priceVal);
         if (!Number.isFinite(parsed) || parsed <= 100) return false;
         liveGoldPrice = Number(parsed.toFixed(3));
-        liveGoldBid = Number.isFinite(Number(bid)) ? Number(bid) : null;
-        liveGoldAsk = Number.isFinite(Number(ask)) ? Number(ask) : null;
+        liveGoldBid = Number.isFinite(Number(bid)) && Number(bid) > 0 ? Number(bid) : null;
+        liveGoldAsk = Number.isFinite(Number(ask)) && Number(ask) > 0 ? Number(ask) : null;
+        liveGoldQuoteAt = Number.isFinite(liveGoldBid) && Number.isFinite(liveGoldAsk) ? Date.now() : 0;
         if (tickerEl) tickerEl.textContent = liveGoldPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
         if (sourceEl) sourceEl.textContent = sourceLabel;
         if (dotEl) dotEl.className = isLiveFeed ? "w-2.5 h-2.5 rounded-full bg-instgreen animate-ping" : "w-2.5 h-2.5 rounded-full bg-instred";
@@ -2043,6 +2045,151 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           } catch (e) { console.warn("Watch sync failed:", e.message); }
         }, 400);
       }
+      // V55.4.2: execution-only structure verification. OANDA never chooses or reverses AI direction.
+      function verifyOandaTradeStructure({ direction, setupType, entry, sl, tp, poiLow, poiHigh }) {
+        const tf = oandaCandleCache.tf || {};
+        const fresh = Date.now() - oandaCandleCache.at < 180000;
+        const m15 = (tf.M15 || []).filter(c => c.complete);
+        const m30 = (tf.M30 || []).filter(c => c.complete);
+        const h1 = (tf.H1 || []).filter(c => c.complete);
+        const h4 = (tf.H4 || []).filter(c => c.complete);
+        const out = { available:false, warnings:[], poi:null, slAnchor:null, tpPool:null, tpScore:null };
+        if (!fresh || m15.length < 45 || m30.length < 45 || h1.length < 45 || h4.length < 45) {
+          out.warnings.push("OANDA Candle មិនទាន់ Fresh/គ្រប់ 4 TF — ការផ្ទៀងផ្ទាត់ POI/SL/TP ដោយឯករាជ្យត្រូវបានរំលង; មិនប្រើវាបដិសេធទិស AI ទេ។");
+          return out;
+        }
+        out.available = true;
+        const buy = direction === "BUY";
+        const num = v => Number(String(v ?? "").replace(/,/g, ""));
+        const lo = num(poiLow), hi = num(poiHigh);
+        const overlaps = (a,b,c,d) => Math.max(0, Math.min(b,d)-Math.max(a,c)) / Math.max(1e-8, Math.min(b-a,d-c));
+        const zoneMatches = (z) => Number.isFinite(lo) && Number.isFinite(hi) && hi > lo && entry >= lo-0.15 && entry <= hi+0.15 && overlaps(lo,hi,z.low,z.high) >= 0.60;
+        const zones = [];
+        // Recent, still-unmitigated FVGs on M15/M30.
+        for (const [name, candles] of [["M15",m15],["M30",m30]]) {
+          const start = Math.max(2, candles.length-100);
+          for (let i=start; i<candles.length-1; i++) {
+            const a=candles[i-2], c=candles[i];
+            let z=null;
+            if (buy && a.high < c.low) z={low:a.high,high:c.low,type:"FVG",tf:name,index:i};
+            if (!buy && a.low > c.high) z={low:c.high,high:a.low,type:"FVG",tf:name,index:i};
+            if (!z || !zoneMatches(z)) continue;
+            const later=candles.slice(i+1);
+            const mitigated=later.some(k => buy ? k.low <= z.high : k.high >= z.low);
+            if (!mitigated) zones.push(z);
+          }
+          // Recent displacement-origin order blocks: last opposing candle before displacement.
+          const avg = candles.slice(-31,-1).reduce((a,c)=>a+Math.abs(c.close-c.open),0)/Math.max(1,Math.min(30,candles.length-1));
+          for (let i=Math.max(1,candles.length-80); i<candles.length-1; i++) {
+            const ob=candles[i], impulse=candles[i+1];
+            const opposing = buy ? ob.close < ob.open : ob.close > ob.open;
+            const impulseDir = buy ? impulse.close > impulse.open : impulse.close < impulse.open;
+            const impulseRange=Math.max(1e-8,impulse.high-impulse.low);
+            if (!opposing || !impulseDir || Math.abs(impulse.close-impulse.open)<avg*1.35 || Math.abs(impulse.close-impulse.open)/impulseRange<0.55) continue;
+            const z={low:ob.low,high:ob.high,type:"OB",tf:name,index:i};
+            if (!zoneMatches(z)) continue;
+            const later=candles.slice(i+2);
+            const mitigated=later.some(k => buy ? k.low <= z.high : k.high >= z.low);
+            if (!mitigated) zones.push(z);
+          }
+        }
+        if (setupType.endsWith("_LIMIT")) {
+          if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi<=lo || entry<lo-0.15 || entry>hi+0.15) {
+            out.fail="LIMIT Entry មិនស្ថិតក្នុងព្រំដែន POI ដែល AI រាយការណ៍ (poi_low/poi_high) ទេ។";
+            return out;
+          }
+          if (!zones.length) {
+            out.fail="OANDA M15/M30 មិនអាចផ្ទៀងផ្ទាត់ Fresh, Unmitigated FVG/OB ដែលត្រូវនឹង LIMIT POI បានទេ។ សូមពិនិត្យ Chart/POI មុនចូល។";
+            return out;
+          }
+          out.poi=zones.sort((a,b)=>b.index-a.index)[0];
+        }
+        // Protected swing anchor: SL must sit beyond the nearest recent confirmed M15/M30 pivot.
+        const pivots=[];
+        for (const [name,candles] of [["M15",m15],["M30",m30]]) {
+          const pv=v45Pivots(candles.slice(-100),2,2);
+          const arr=buy?pv.lows:pv.highs;
+          for (const x of arr) {
+            const price=x.price;
+            if (buy ? price<entry : price>entry) pivots.push({price,tf:name,index:x.i});
+          }
+        }
+        if (pivots.length) {
+          pivots.sort((a,b)=>buy?b.price-a.price:a.price-b.price);
+          const anchor=pivots[0]; out.slAnchor=anchor;
+          if (buy ? !(sl < anchor.price) : !(sl > anchor.price)) {
+            out.fail=`Structural SL មិនស្ថិតក្រោយ Protected Swing ${anchor.tf} (${anchor.price.toFixed(2)}) ទេ។`;
+            return out;
+          }
+        } else {
+          out.warnings.push("មិនរកឃើញ Protected Swing ដែលអាចផ្ទៀងផ្ទាត់ពី OANDA M15/M30 បាន; SL Anchor ត្រូវពិនិត្យតាម Chart ដោយផ្ទាល់។");
+        }
+        // TP must be before the nearest opposing HTF liquidity pool, never beyond it.
+        const pools=[];
+        for (const [name,candles] of [["H1",h1],["H4",h4]]) {
+          const recent=candles.slice(-180), pv=v45Pivots(recent,3,3);
+          const arr=buy?pv.highs:pv.lows;
+          for (const x of arr) {
+            const later=recent.slice(x.i+1);
+            const swept=later.some(k=>buy?k.high>x.price:k.low<x.price);
+            if (!swept && (buy ? x.price>entry : x.price<entry)) pools.push({price:x.price,tf:name,index:x.i});
+          }
+        }
+        if (!pools.length) {
+          out.fail="មិនមាន External Liquidity Pool ដែលមិនទាន់ត្រូវ Sweep លើ H1/H4 ដើម្បីគាំទ្រ TP1។";
+          return out;
+        }
+        pools.sort((a,b)=>buy?a.price-b.price:b.price-a.price);
+        const pool=pools[0]; out.tpPool=pool;
+        if (buy ? tp>=pool.price : tp<=pool.price) {
+          out.fail=`TP1 ឆ្លងកាត់ ឬដាក់ត្រង់ External Liquidity ${pool.tf} (${pool.price.toFixed(2)})។ ត្រូវដាក់គោលដៅមុន Liquidity នោះ។`;
+          return out;
+        }
+        // Detect opposing HTF FVG/OB zones between entry and TP; TP must stop before their near edge.
+        const barriers=[];
+        for (const [name,candles] of [["H1",h1], ["H4",h4]]) {
+          const start=Math.max(2,candles.length-180);
+          for (let i=start;i<candles.length-1;i++) {
+            const a=candles[i-2], c=candles[i];
+            let z=null;
+            if (buy && a.low>c.high) z={low:c.high,high:a.low,type:"bearish FVG",tf:name};
+            if (!buy && a.high<c.low) z={low:a.high,high:c.low,type:"bullish FVG",tf:name};
+            if (z && (buy ? z.high>entry && z.low<tp : z.low<entry && z.high>tp)) barriers.push(z);
+            // Opposing order block: last bullish candle before bearish displacement (BUY), mirrored for SELL.
+            const ob=candles[i], impulse=candles[i+1];
+            const obOpposing=buy ? ob.close>ob.open : ob.close<ob.open;
+            const impulseOpposing=buy ? impulse.close<impulse.open : impulse.close>impulse.open;
+            const impulseRange=Math.max(1e-8,impulse.high-impulse.low);
+            const avgBody=candles.slice(-31,-1).reduce((sum,k)=>sum+Math.abs(k.close-k.open),0)/Math.max(1,Math.min(30,candles.length-1));
+            if (obOpposing && impulseOpposing && Math.abs(impulse.close-impulse.open)>=avgBody*1.35 && Math.abs(impulse.close-impulse.open)/impulseRange>=0.55) {
+              const zone={low:ob.low,high:ob.high,type:buy?"bearish OB":"bullish OB",tf:name};
+              const later=candles.slice(i+2);
+              const mitigated=later.some(k=>buy?k.high>=zone.low:k.low<=zone.high);
+              if (!mitigated && (buy ? zone.high>entry && zone.low<tp : zone.low<entry && zone.high>tp)) barriers.push(zone);
+            }
+          }
+        }
+        if (barriers.length) {
+          const barrier=barriers.sort((a,b)=>buy?a.low-b.low:b.high-a.high)[0];
+          out.fail=`TP1 ឆ្លងកាត់ Opposing HTF ${barrier.type} (${barrier.tf}: ${barrier.low.toFixed(2)}–${barrier.high.toFixed(2)})។ ត្រូវកំណត់ TP មុន POI នេះ។`;
+          return out;
+        }
+        // Deterministic feasibility score; this is evidence coverage, not a win probability.
+        const h1Bias=v45AnalyzeTf(h1).bias, h4Bias=v45AnalyzeTf(h4).bias;
+        const aligned=(buy?h1Bias==="BULLISH"&&h4Bias==="BULLISH":h1Bias==="BEARISH"&&h4Bias==="BEARISH");
+        const lower=v45AnalyzeTf(m15), mid=v45AnalyzeTf(m30);
+        const continuation=(buy?lower.bias==="BULLISH"||mid.bias==="BULLISH":lower.bias==="BEARISH"||mid.bias==="BEARISH");
+        const atr=calcAtr(h1,14), distance=Math.abs(tp-entry);
+        const reasonable=Number.isFinite(atr)&&atr>0&&distance<=3*atr;
+        const score=(aligned?25:0)+25+20+(reasonable?15:0)+(continuation?15:0);
+        out.tpScore=score;
+        if (score<60) {
+          out.fail=`TP1 មានភស្តុតាងគាំទ្រត្រឹម ${score}/100 ប៉ុណ្ណោះ (ពិន្ទុផ្ទៀងផ្ទាត់ Structure មិនមែន Win Probability)។`;
+          return out;
+        }
+        return out;
+      }
+
       function validateSetupBeforeDisplay(parsed) {
         if (!parsed) return parsed;
         if (currentAnalysisMode === "keylevels") {
@@ -2198,12 +2345,11 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         if (setupType.endsWith("_LIMIT")) {
           // Validate pending limit placement against the executable side of the quote:
           // BUY LIMIT is compared with Ask; SELL LIMIT is compared with Bid.
-          const executable = isBuy
-            ? (Number.isFinite(liveGoldAsk) ? liveGoldAsk : liveGoldPrice)
-            : (Number.isFinite(liveGoldBid) ? liveGoldBid : liveGoldPrice);
-          if (!Number.isFinite(executable) || executable <= 0) {
-            return fail("មិនមាន OANDA executable Ask/Bid សម្រាប់ផ្ទៀងផ្ទាត់ LIMIT។ សូមរង់ចាំ Live Feed (NO SETUP)។");
+          const executable = isBuy ? liveGoldAsk : liveGoldBid;
+          if (!Number.isFinite(executable) || executable <= 0 || !liveGoldQuoteAt || Date.now()-liveGoldQuoteAt>30000) {
+            return fail("មិនមាន OANDA Bid/Ask ពិតប្រាកដ ឬ Quote ចាស់ជាង 30 វិនាទី សម្រាប់ផ្ទៀងផ្ទាត់ LIMIT។ សូមរង់ចាំ Live Feed (NO SETUP)។");
           }
+
           if (isBuy && entry >= executable) {
             return fail(`BUY LIMIT ត្រូវនៅក្រោម Ask $${executable.toFixed(2)} ដើម្បីរង់ចាំ Pullback។ Entry មិនមែនជា Limit ដែលត្រឹមត្រូវទេ (NO SETUP)។`);
           }
@@ -2214,10 +2360,11 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           if (!okStatus(validation.poi_retest) || !okStatus(validation.entry_trigger)) {
             return fail("Market Entry ត្រូវមាន POI Retest និង Entry Trigger ដែលបាន CONFIRMED នៅ 15M/30M។ មិនត្រូវ Chase Price ទេ (NO SETUP)។");
           }
-          const executable = isBuy ? (Number.isFinite(liveGoldAsk) ? liveGoldAsk : liveGoldPrice) : (Number.isFinite(liveGoldBid) ? liveGoldBid : liveGoldPrice);
-          if (!Number.isFinite(executable) || executable <= 0) {
-            return fail("មិនមាន OANDA Live Bid/Ask សម្រាប់ផ្ទៀងផ្ទាត់ Market Entry។ សូមរង់ចាំ Live Feed (NO SETUP)។");
+          const executable = isBuy ? liveGoldAsk : liveGoldBid;
+          if (!Number.isFinite(executable) || executable <= 0 || !liveGoldQuoteAt || Date.now()-liveGoldQuoteAt>30000) {
+            return fail("មិនមាន OANDA Bid/Ask ពិតប្រាកដ ឬ Quote ចាស់ជាង 30 វិនាទី សម្រាប់ផ្ទៀងផ្ទាត់ Market Entry។ សូមរង់ចាំ Live Feed (NO SETUP)។");
           }
+
           const marketGap = Math.abs(entry - executable);
           if (marketGap > 0.50) {
             return fail(`Market Entry ខុសពីតម្លៃអនុវត្តបច្ចុប្បន្ន $${marketGap.toFixed(2)}។ មិនត្រូវ Chase Price; រង់ចាំ Trigger ថ្មី (NO SETUP)។`);
@@ -2225,6 +2372,31 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         }
 
         const warn = [...preWarn];
+        const structureCheck = verifyOandaTradeStructure({
+          direction: normalizedDirection, setupType, entry, sl, tp,
+          poiLow: parsed.poi_low, poiHigh: parsed.poi_high
+        });
+        if (structureCheck.fail) return fail(structureCheck.fail);
+        warn.push(...structureCheck.warnings);
+        if (structureCheck.poi) {
+          parsed.oanda_poi_verification = `${structureCheck.poi.type} ${structureCheck.poi.tf} FRESH / UNMITIGATED`;
+          warn.push(`OANDA ផ្ទៀងផ្ទាត់ LIMIT POI៖ ${structureCheck.poi.type} ${structureCheck.poi.tf} នៅក្នុង Zone និងមិនទាន់ Mitigate។`);
+        }
+        if (structureCheck.slAnchor) {
+          parsed.oanda_sl_anchor = structureCheck.slAnchor;
+          warn.push(`OANDA ផ្ទៀងផ្ទាត់ SL Anchor៖ Protected Swing ${structureCheck.slAnchor.tf} ${structureCheck.slAnchor.price.toFixed(2)}; SL ស្ថិតក្រោយ Anchor។`);
+        }
+        if (structureCheck.tpPool) {
+          parsed.oanda_tp_liquidity = structureCheck.tpPool;
+          warn.push(`OANDA ផ្ទៀងផ្ទាត់ TP1៖ មុន Unswept External Liquidity ${structureCheck.tpPool.tf} ${structureCheck.tpPool.price.toFixed(2)} និងគ្មាន Opposing HTF POI កាត់ផ្លូវ។`);
+        }
+        if (structureCheck.tpScore !== null) {
+          parsed.tp1_feasibility_score = structureCheck.tpScore;
+          parsed.tp1_feasibility_source = "OANDA + Structure (rule-based)";
+          parsed.tp_feasibility_reason = `ពិន្ទុផ្ទៀងផ្ទាត់ដោយ Candle/Structure: HTF alignment, liquidity pool, opposing POI និង volatility។ នេះមិនមែនជា Win Probability ទេ។`;
+        } else {
+          parsed.tp1_feasibility_source = "AI draft only — OANDA evidence unavailable";
+        }
         {
           const dc = runDataChecks({ isBuy, entry, riskDistance, rewardDistance, setupType, parsed });
           if (dc.fail) return fail(dc.fail);
@@ -2554,7 +2726,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           ${
             parsed.tp1_feasibility_score !== undefined && parsed.tp1_feasibility_score !== null
               ? `<div class="rounded-lg border border-neoncyan/20 bg-neoncyan/5 p-2.5 space-y-1">
-                  <div class="flex items-center justify-between gap-2 text-[11px]"><strong class="text-neoncyan">TP1 FEASIBILITY (AI self-score, មិនមែនប្រូបាប៊ីលីតេ)</strong><strong class="font-mono text-white">${Math.max(0, Math.min(100, Math.round(Number(parsed.tp1_feasibility_score))))}%</strong></div>
+                  <div class="flex items-center justify-between gap-2 text-[11px]"><strong class="text-neoncyan">TP1 FEASIBILITY (${parsed.tp1_feasibility_source || "AI draft only — not independently verified"})</strong><strong class="font-mono text-white">${Math.max(0, Math.min(100, Math.round(Number(parsed.tp1_feasibility_score))))}%</strong></div>
                   <div class="h-1.5 rounded-full bg-white/10 overflow-hidden"><div class="h-full rounded-full bg-neoncyan" style="width:${Math.max(0, Math.min(100, Number(parsed.tp1_feasibility_score)))}%"></div></div>
                   ${parsed.tp2_feasibility_score !== undefined && parsed.tp2_feasibility_score !== null && parsed.tp2_feasibility_score !== "" ? `<div class="flex justify-between text-[10px] text-gray-300"><span>TP2 feasibility</span><strong>${Math.max(0, Math.min(100, Math.round(Number(parsed.tp2_feasibility_score))))}%</strong></div>` : ""}
                   <p class="text-[10px] text-gray-400">${parsed.tp_feasibility_reason || "ពិន្ទុតាម Liquidity, HTF barriers, volatility និង MTF confluence។"}</p>
@@ -3104,11 +3276,15 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           console.warn("Analysis cache read failed:", cacheErr);
         }
         if (!forceFresh && previousCachedParsed) {
-          // Same exact uploaded image bytes + same note/mode/TFs => reuse the
-          // immutable saved analysis. Live price changes do not silently rewrite it.
+          // Reuse the same saved AI interpretation, but re-check only current execution validity
+          // (fresh Bid/Ask, POI, structural SL and TP) under the current validator version.
+          await Promise.race([ensureOandaCandles(false), new Promise(resolve => setTimeout(resolve, 1800))]);
+          let cachedForDisplay = previousCachedParsed;
+          try { cachedForDisplay = validateSetupBeforeDisplay(JSON.parse(JSON.stringify(previousCachedParsed))); }
+          catch (cacheValidationError) { console.warn("Cached execution re-validation skipped:", cacheValidationError); }
           emptyEl.classList.add("hidden");
-          displayParsedResult(previousCachedParsed, {
-            preserveTradeState: sameSignalIdentity(previousCachedParsed, lastParsedResult)
+          displayParsedResult(cachedForDisplay, {
+            preserveTradeState: sameSignalIdentity(cachedForDisplay, lastParsedResult)
           });
           const snap = previousCachedParsed.analysis_meta?.livePriceSnapshot;
           const drift = snap !== null && snap !== undefined && Number.isFinite(Number(snap)) && Number.isFinite(Number(liveGoldPrice))
@@ -3301,7 +3477,7 @@ Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentag
 - TP1 is the nearest realistic liquidity objective reachable BEFORE a major opposing 4H/1H OB/FVG/supply-demand barrier. Put TP slightly BEFORE that pool for fill likelihood. Do not choose a distant target just to inflate R:R.
 - TP2 is optional: next major external liquidity only when there is clear room beyond TP1 and no unmitigated opposing HTF barrier in between. Otherwise tp2_price="".
 - Score target feasibility using five factors: (a) alignment with 4H/1H draw on liquidity (25 points), (b) clearly visible unswept target liquidity (25), (c) no opposing HTF POI before target (20), (d) distance reasonable relative to visible recent volatility/ATR and session range (15), (e) 15m/30m displacement and MTF/session support (15). Give integer 0-100 for TP1 and, if valid, TP2. Explain factors adding/reducing score; if a factor cannot be assessed, do not award its points.
-- These are RULE-BASED FEASIBILITY SCORES, NOT statistical probabilities, win rates, or guarantees. Never say "80% chance to hit" or imply backtested probability. Label "TP Feasibility Score (%)" only.
+- These are RULE-BASED FEASIBILITY SCORES, NOT statistical probabilities, win rates, or guarantees. Never say "80% chance to hit" or imply backtested probability. The application independently recalculates an OANDA evidence score when fresh candles are available; do not treat an AI self-score as independent verification.
 - Prefer TP1 score >=60 for actionable setup. If score <60 or unavailable, return NO_SETUP / wait for a closer, better-supported liquidity objective. Do not inflate scores.
 3) Entry/SL/TP must align with dealing range, Premium/Discount, OTE where visible, FVG/OB, sweep and HTF draw on liquidity. Explain exact level type, timeframe, price and any opposing barrier.
 4) USER-DEFINED FINAL RISK FILTER (MANDATORY): Lot is fixed at 0.01 and contract-size assumption is 100 oz per 1.00 lot. Estimated gross cash risk = |Entry-SL| * 0.01 * 100, excluding spread, commission, swap and slippage. The user's maximum gross SL risk is $15. This is a personal execution constraint, NOT an ICT/SMC rule and MUST NOT be used to choose, tighten, widen or move structural SL. First derive and validate the genuine structural Entry/SL/TP, minimum TP1 R:R 1:1.5, entry type, TP feasibility and all chart/data checks. If the otherwise-valid structural SL risk is >$15, still return the complete structure-based plan with has_setup=true so the app can show it as NO SETUP + reference-only Trade Execution. If risk <=$15 and all other checks pass, return an actionable setup. Never remove the buffer or squeeze SL to pass this cap.
@@ -3535,6 +3711,8 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           }
           let parsedRaw = parseJsonSafely(rawContent);
           if (hasThaiInObject(parsedRaw)) parsedRaw = replaceThaiTextInObject(parsedRaw);
+          // Let the parallel OANDA candle prefetch finish briefly; do not stall Gemini analysis for the full network timeout.
+          await Promise.race([oandaPrefetchPromise, new Promise(resolve => setTimeout(resolve, 2500))]);
           const parsed = validateSetupBeforeDisplay(parsedRaw);
           parsed.analysis_meta = {
             imageHash: cacheInfo.imageHash,
