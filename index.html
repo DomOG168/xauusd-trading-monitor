@@ -2151,11 +2151,6 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         }
         parsed.direction = normalizedDirection;
         const isBuy = normalizedDirection === "BUY";
-        const tradeRegime = String(parsed.trade_regime || "TREND_CONTINUATION").trim().toUpperCase();
-        if (!["TREND_CONTINUATION", "COUNTER_TREND"].includes(tradeRegime)) {
-          return fail("មិនអាចកំណត់ប្រភេទ Trend Regime បានច្បាស់។ NO SETUP។");
-        }
-        parsed.trade_regime = tradeRegime;
         const validOrder = isBuy
           ? sl < entry && tp > entry
           : sl > entry && tp < entry;
@@ -2182,41 +2177,14 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         const slLossUsd = riskDistance * slRiskCfg.lot * slRiskCfg.contractSize;
         const rewardDistance = Math.abs(tp - entry);
         const rr = riskDistance > 0 ? rewardDistance / riskDistance : NaN;
-        if (tradeRegime === "COUNTER_TREND") {
-          const ct = parsed.ict_validation || {};
-          const ctChecks = [
-            ["liquidity_sweep", "Liquidity Sweep"],
-            ["displacement", "Displacement"],
-            ["mss_confirmation", "LTF CHoCH/MSS"],
-            ["fvg_order_block", "Fresh opposing FVG/OB"],
-          ];
-          const missing = ctChecks.filter(([key]) => !okStatus(ct[key])).map(([, label]) => label);
-          const pd = String(ct.premium_discount || "").toUpperCase();
-          const correctLocation = isBuy ? /DISCOUNT/.test(pd) : /PREMIUM/.test(pd);
-          const poiLow = Number(String(parsed.poi_low ?? "").replace(/,/g, ""));
-          const poiHigh = Number(String(parsed.poi_high ?? "").replace(/,/g, ""));
-          const validPoi = Number.isFinite(poiLow) && Number.isFinite(poiHigh) && poiLow > 0 && poiHigh > poiLow && entry >= poiLow && entry <= poiHigh;
-          if (missing.length || !correctLocation || !validPoi) {
-            const reasons = [...missing];
-            if (!correctLocation) reasons.push(isBuy ? "Discount location" : "Premium location");
-            if (!validPoi) reasons.push("Entry inside bounded fresh POI");
-            return fail(`Counter-Trend មិនបានបំពេញលក្ខខណ្ឌតឹងរឹងទាំងអស់៖ ${reasons.join(", ")}។ មិនអនុញ្ញាតឱ្យចូលបញ្ច្រាស Trend ទេ (NO SETUP)។`);
-          }
-          if (slLossUsd > 13.00) {
-            return fail(`Counter-Trend Structural SL មាន Gross Risk $${slLossUsd.toFixed(2)} លើស Budget $13.00 តាម Lot ${slRiskCfg.lot} និង Contract Size ${slRiskCfg.contractSize}។ កុំបង្រួម SL ដើម្បីបង្ខំ (NO SETUP)។`);
-          }
-        }
         if (!Number.isFinite(rr) || riskDistance <= 0) {
           return fail(
             "គម្លាត Entry និង SL មិនត្រឹមត្រូវតាមរចនាសម្ព័ន្ធ Chart (NO SETUP)។",
           );
         }
-        const requiredRR = tradeRegime === "COUNTER_TREND" ? 2.0 : 1.5;
-        if (rr < requiredRR) {
+        if (rr < 1.5) {
           return fail(
-            tradeRegime === "COUNTER_TREND"
-              ? `Counter-Trend ត្រូវការ TP1 R:R យ៉ាងហោចណាស់ 1:2.0 ប៉ុន្តែបច្ចុប្បន្ន 1:${rr.toFixed(2)} (NO SETUP)។`
-              : `R:R ទាបពេក (1:${rr.toFixed(2)}) — Swing Setup តម្រូវឱ្យមាន R:R យ៉ាងហោចណាស់ 1:1.5 ឡើងទៅ (NO SETUP)។`,
+            `R:R ទាបពេក (1:${rr.toFixed(2)}) — Swing Setup តម្រូវឱ្យមាន R:R យ៉ាងហោចណាស់ 1:1.5 ឡើងទៅ (NO SETUP)។`,
           );
         }
 
@@ -3269,6 +3237,7 @@ Return concise Khmer markdown. Explicitly distinguish levels plotted on the mast
 ${STRICT_ICT ? "OANDA VERIFICATION POLICY (STRICT ICT/SMC): after you answer, the app independently searches OANDA M15/M30/H1/H4 candles for the Sweep -> Displacement -> MSS -> FVG/OB sequence you claim, in the same direction. If it cannot be found the signal becomes NO SETUP, so mark a concept CONFIRMED only when it is directly visible and unambiguous. If the uploaded chart and OANDA differ, say so and return NO_SETUP rather than guessing. Never invent prices or levels. Quality scores are evidence scores, never win probabilities." : "OANDA CONTEXT POLICY: OANDA candle evidence is an informational cross-check only. It MUST NOT veto, downgrade, replace, or force NO_SETUP when the AI chart analysis identifies a valid setup. If OANDA context differs from the uploaded chart, report the discrepancy in the learning report and explain possible feed/time differences; let the AI decide the signal from the uploaded 4H/1H/30m/15m charts and its ICT/SMC reasoning. Never claim a candle event is confirmed unless visible in the relevant source. Do not invent prices or levels. Quality scores are evidence scores, never win probabilities."} 
 
 TREND-AWARE DECISION POLICY: First identify the active 4H/1H market regime (uptrend, downtrend, or range) using swing structure, BOS/CHoCH and price action. In a clear uptrend, prioritize continuation BUY setups on pullbacks to valid 15m/30m bullish FVG/OB, discount/OTE or reclaimed structure; ${STRICT_ICT ? "a sweep of internal/inducement liquidity before the pullback POI is still required, as are displacement and a structure break." : "do not require a fresh major sell-side sweep if continuation structure and a valid retest/trigger are already present."} In a clear downtrend, mirror this for SELL setups on rallies into bearish POI. Treat countertrend trades as lower-priority and require stronger reversal evidence. In a range, trade only clear range-edge liquidity reactions with confirmation. Do not return NO_SETUP merely because one supporting concept (OTE, AMD, IDM, killzone, or perfect premium/discount) is unavailable. Use NO_SETUP only when direction/structure is genuinely unclear, entry/SL/TP cannot be defensibly priced, the proposed entry is invalid/chasing, the structural stop is invalid, or realistic TP1 cannot meet minimum 1:1.5 R:R before an opposing HTF barrier. If a valid trend continuation setup exists, select BUY_LIMIT/SELL_LIMIT for a pullback or BUY_MARKET/SELL_MARKET only after a confirmed trigger near executable quote. Never invent a setup just to increase frequency.
+COUNTER-TREND PULLBACK RULE (OPTIONAL / STRICT): A counter-trend pullback trade is allowed ONLY when ALL of the following are clearly visible: (1) a clear Liquidity Sweep at an extreme high/low, (2) an LTF CHoCH/MSS, (3) Displacement, and (4) a fresh unmitigated opposing FVG/OB located in Premium (for SELL) or Discount (for BUY). If any of these is missing or unclear, do not take the counter-trend trade. Never counter-trade directly into a strong unmitigated opposing HTF/MTF POI without expecting a reaction/bounce. Maintain Anti-Flip stability: do not flip direction on minor intrabar wicks or small price moves; a direction change requires a confirmed structure break, not a single wick or a few dollars of movement.
 Analyze the provided charts in 4H, 1H, 30m, and 15m. Respect the uploaded timeframe labels and explain uncertainty whenever a chart is cropped, unclear, or missing.
 
 ADVANCED ICT + SMC FRAMEWORK — evaluate every item:
@@ -3296,19 +3265,6 @@ Evaluate these models as optional playbooks, not a checklist. Never require all 
 9) Breaker Block / Mitigation Block: identify a failed order block / breaker or a revisited valid order block, with clear bounds and invalidation; avoid labeling ordinary candles as blocks.
 10) Displacement + FVG Continuation: in a clear 4H/1H trend, use a meaningful 15m/30m pullback into a valid same-direction FVG/OB or reclaimed structure, followed by continuation evidence. This is a preferred trend-following model and does not require a fresh major reversal sweep.
 Also evaluate Judas Swing as a session manipulation context when chart time and range evidence support it. Per-model execution rules: (i) Silver Bullet: only within the code-provided active NY-local window; identify raid, displacement and FVG; LIMIT only at a fresh FVG/CE retest, MARKET only after 15m/30m rejection + MSS/trigger; SL beyond sweep extreme/structural invalidation; TP at next unswept opposing liquidity. (ii) Turtle Soup: entry only after false break returns inside prior range and confirms with displacement/structure; SL beyond sweep extreme; TP toward opposing range liquidity. (iii) Unicorn: require overlapping valid breaker + FVG; entry on overlap retest; SL beyond breaker invalidation; TP at next opposing liquidity. (iv) CE: midpoint of a valid FVG is refinement only; never standalone. (v) DOL: choose nearest credible unswept liquidity pool as target, not as entry by itself. (vi) Opening Range: define range from verified session candles, wait for sweep/reclaim or breakout-retest; SL beyond range/trigger swing; TP to next liquidity. (vii) OTE: use 62%-79% retracement of a verified impulse, entry only with POI/structure confluence; SL beyond structural invalidation. (viii) Breaker/Mitigation: entry on retest only while zone remains valid; SL beyond block invalidation. (ix) Displacement+FVG continuation: in aligned trend, buy/sell pullback into fresh same-direction FVG/OB; SL behind protected swing/POI; TP to DOL. For every selected model state exact model, timeframe, zone, trigger, entry type, SL invalidation and TP liquidity objective; numeric prices only when visible and defensible. Optional concepts IFVG, BPR, Propulsion/Rejection Block and Liquidity Void may be supporting confluence only when clearly visible; never mandatory. All strategy models are OPTIONAL and context-dependent; do not increase signal count by fabricating evidence. If none applies, use the existing core SMC/ICT reasoning rather than forcing a named model.
-
-COUNTER-TREND PULLBACK RULE (OPTIONAL / STRICT):
-Classify every actionable setup with trade_regime = TREND_CONTINUATION or COUNTER_TREND.
-Use COUNTER_TREND only when the proposed trade is explicitly against the established 4H/1H directional bias. It is allowed ONLY when all are directly supported by the chart:
-(1) a clear liquidity sweep at an external/extreme high for SELL or low for BUY, with rejection/close back;
-(2) a confirmed 15m/30m CHoCH or MSS against the prior trend;
-(3) clear displacement in the counter-trend direction;
-(4) a fresh, unmitigated opposing FVG/OB POI located in Premium for SELL or Discount for BUY, with explicit bounds and timeframe.
-If any condition is absent, ambiguous, already mitigated, or not visible, do NOT take the counter-trend trade; prefer the prevailing trend setup or NO_SETUP.
-Never counter-trade directly into a strong unmitigated opposing HTF/MTF POI without explicitly anticipating a reaction/bounce; if the opposing POI blocks the path or invalidates the target, do not force the trade.
-For COUNTER_TREND only: use the nearest defensible structural SL without squeezing it. At the configured lot and contract-size formula, gross SL risk must not exceed USD 13.00 (the intended small-risk budget is approximately USD 10–13; if structural risk is below USD 10, do not widen SL just to spend the budget). TP1 must be conservative at the nearest valid unswept liquidity pool or near edge of the opposing POI, and TP1 R:R must be at least 1:2.0. If risk exceeds USD 13.00 or TP1 R:R is below 1:2.0, return NO_SETUP; never alter structural SL/TP to force compliance.
-TREND_CONTINUATION remains governed by the existing trend-following, risk and R:R rules.
-ANTI-FLIP STABILITY: do not reverse BUY to SELL or SELL to BUY because of a minor intrabar wick, spread change, or small price movement. Keep an existing active setup direction and Entry/SL/TP stable unless a candle CLOSE breaks its invalidation/SL or a meaningful opposing BOS/MSS is confirmed. Explain the actual structural event before changing direction.
 
 TREND-FIRST SETUP SEQUENCE:
 Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; ${STRICT_ICT ? "a liquidity sweep (internal or external), displacement and MSS/BOS are mandatory for continuation too; perfect OTE is supporting evidence only." : "a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates."} Inducement and AMD are supporting context, not mandatory labels. Select exactly one of five outcomes: BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
@@ -3414,7 +3370,6 @@ ${picCheckInstruction}`;
               },
               htf_bias: { type: "STRING" },
               mtf_alignment: { type: "STRING" },
-              trade_regime: { type: "STRING" }, // TREND_CONTINUATION or COUNTER_TREND
               has_setup: { type: "BOOLEAN" },
               direction: { type: "STRING" },
               setup_type: { type: "STRING" },
@@ -3490,7 +3445,6 @@ ${picCheckInstruction}`;
               "dealing_range_low",
               "htf_bias",
               "mtf_alignment",
-              "trade_regime",
               "has_setup",
               "direction",
               "setup_type",
