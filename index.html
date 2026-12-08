@@ -3042,13 +3042,13 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           if (loadingText) {
             loadingText.textContent =
               attempt === 0
-                ? `កំពុងពិនិត្យ Chart និងវិភាគជាមួយ ${modelName} (អតិបរមា 18 វិនាទី)...`
+                ? `កំពុងពិនិត្យ Chart និងវិភាគជាមួយ ${modelName} (អតិបរមា 24 វិនាទី)...`
                 : `Model រវល់ (${modelName}) — សាកម្តងទៀត (${attempt}/${maxRetries})...`;
           }
 
           const controller = new AbortController();
           activeAbortController = controller;
-          const requestTimeoutMs = 18000; // V55.7: fail over faster when Gemini is overloaded
+          const requestTimeoutMs = 24000;
           const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs);
 
           try {
@@ -3092,7 +3092,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
                 await sleep(700);
                 continue;
               }
-              throw new Error(`${modelName} មិនបានឆ្លើយតបក្នុងរយៈពេល 18 វិនាទី (Timeout)។`);
+              throw new Error(`${modelName} មិនបានឆ្លើយតបក្នុងរយៈពេល 24 វិនាទី (Timeout)។`);
             }
             if (attempt < maxRetries && (err instanceof TypeError || /network|fetch failed|temporar/i.test(String(err?.message || "")))) {
               await sleep(700);
@@ -3580,7 +3580,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           })),
         ];
 
-        const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]; // V55.7: prioritize the lighter model; 3.8 is fallback
+        const modelsToTry = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // primary + fast fallback
         // Start candle context fetch while Gemini analyses the uploaded charts; never wait for it to finish.
         const oandaPrefetchPromise = currentAnalysisMode === "keylevels" ? Promise.resolve() : ensureOandaCandles(true);
 
@@ -3597,7 +3597,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
                 modelName,
                 parts,
                 responseSchema,
-                0, // V55.7: do not spend another full timeout retrying an overloaded model; move to fallback
+                1,
               );
               selectedModelName = modelName;
               break;
@@ -3613,19 +3613,8 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           }
 
           let rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-          // Rare language repair: retry once only if Gemini returned Thai/Vietnamese text.
-          if (containsForeignExplanation(rawContent) && selectedModelName) {
-            try {
-              if (loadingEl && document.getElementById("visionLoadingText")) document.getElementById("visionLoadingText").textContent = "កំពុងកែភាសាលទ្ធផលទៅជាភាសាខ្មែរ...";
-              const repairParts = [
-                { text: `${promptText}\n\nLANGUAGE REPAIR ONLY: The previous JSON below contains non-Khmer language text (Thai or Vietnamese). Rewrite the same complete JSON using natural Khmer for all user-facing explanations. Keep standard ICT/SMC technical terms in English where appropriate. Preserve every verified price, direction, setup type, Entry, SL, TP, and evidence exactly; do not change the trading decision. Do not output Thai or Vietnamese. Previous JSON: ${rawContent}` },
-                ...uploadedImages.slice(0, MAX_IMAGES).map((img) => ({ inlineData: { mimeType: img.apiMimeType || img.mimeType, data: img.apiBase64 || img.base64 } }))
-              ];
-              const repaired = await callGeminiModelWithRetry(apiKey, selectedModelName, repairParts, responseSchema, 0);
-              const repairedText = repaired?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-              if (repairedText && !containsThaiScript(repairedText)) rawContent = repairedText;
-            } catch (languageErr) { console.warn("Khmer language repair failed:", languageErr); }
-          }
+          // V55.6 targeted fix: do not call Gemini a second time for language repair.
+          // Keep the original analysis response to reduce latency and avoid changing its trade decision.
           let parsedRaw = parseJsonSafely(rawContent);
           if (hasThaiInObject(parsedRaw)) parsedRaw = replaceThaiTextInObject(parsedRaw);
           try { await Promise.race([oandaPrefetchPromise, new Promise((res) => setTimeout(res, 4000))]); } catch (_) {} // V55.5: let candles arrive (max 4s) before the validator/veto runs
