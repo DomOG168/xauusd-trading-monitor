@@ -2067,29 +2067,51 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
       }
       // ---- V55.6: Anti-Flip — remember the last scan (survives Reset) and refuse unconfirmed direction flips ----
       const LAST_SCAN_KEY = "xauusd_last_scan_v1";
-      const ANTI_FLIP_MIN = Number(window.ANTI_FLIP_MINUTES) > 0 ? Number(window.ANTI_FLIP_MINUTES) : 90;
-      function loadLastScan() { try { const m = JSON.parse(localStorage.getItem(LAST_SCAN_KEY) || "null"); return m && typeof m === "object" ? m : null; } catch (_) { return null; } }
-      // Memory is used only while fresh and while price has not closed through its invalidation (SL) level.
+      let sharedLastScan = null;
+      function loadLastScan() { if (sharedLastScan) return sharedLastScan; try { const m = JSON.parse(localStorage.getItem(LAST_SCAN_KEY) || "null"); return m && typeof m === "object" ? m : null; } catch (_) { return null; } }
+      async function hydrateSharedSignalState() {
+        const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, ""); if (!apiBase) return;
+        try {
+          const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 5000);
+          const response = await fetch(`${apiBase}/api/signal-state`, { headers: window.API_SECRET ? { "X-Api-Secret": window.API_SECRET } : {}, signal: controller.signal, cache: "no-store" });
+          clearTimeout(timer);
+          const data = await response.json().catch(() => ({}));
+          if (response.ok && data.state && ["BUY", "SELL"].includes(data.state.direction)) {
+            sharedLastScan = data.state;
+            try { localStorage.setItem(LAST_SCAN_KEY, JSON.stringify(sharedLastScan)); } catch (_) {}
+          } else if (!response.ok) console.warn("Shared signal state unavailable:", data.error || response.status);
+        } catch (e) { console.warn("Shared signal state sync unavailable:", e.message); }
+      }
+      // A swing setup remains the anti-flip reference until its structural SL is invalidated.
       function activeLastScan(nowMs = Date.now(), bid = Number(liveGoldBid), ask = Number(liveGoldAsk)) {
         const m = loadLastScan(); if (!m) return null;
         const age = (nowMs - Date.parse(m.at)) / 60000;
-        if (!(age >= 0) || age > ANTI_FLIP_MIN) return null;
+        if (!(age >= 0)) return null;
         if (Number.isFinite(m.sl) && Number.isFinite(bid) && Number.isFinite(ask) && (m.direction === "BUY" ? bid <= m.sl : ask >= m.sl)) return null;
         return m;
       }
       function saveLastScan(raw, parsed) {
         try {
-          if (!raw || (parsed && parsed.flip_blocked)) return; // a blocked flip must not overwrite the remembered direction
+          if (!raw || (parsed && (parsed.flip_blocked || parsed.has_setup !== true))) return; // NO_SETUP / blocked flips must not overwrite a still-valid remembered setup
           const dir = String(raw.direction || "").toUpperCase();
           if (dir !== "BUY" && dir !== "SELL") return;
           const num = (x) => Number(String(x ?? "").replace(/,/g, ""));
           const prev = loadLastScan();
-          const same = prev && prev.direction === dir && (Date.now() - Date.parse(prev.at)) / 60000 <= ANTI_FLIP_MIN;
-          localStorage.setItem(LAST_SCAN_KEY, JSON.stringify({
+          const same = prev && prev.direction === dir;
+          const state = {
             direction: dir, setupType: String(raw.setup_type || "").toUpperCase(), entry: num(raw.entry_price), sl: num(raw.sl_price), tp: num(raw.tp_price),
             validated: !!(parsed && parsed.has_setup), at: new Date().toISOString(), dirSince: same ? prev.dirSince : new Date().toISOString(),
             price: Number.isFinite(Number(liveGoldPrice)) ? Number(liveGoldPrice) : null,
-          }));
+            candleTime: String(parsed && (parsed.analysis_meta && parsed.analysis_meta.candleTime || parsed.candle_time || "")),
+          };
+          sharedLastScan = state;
+          localStorage.setItem(LAST_SCAN_KEY, JSON.stringify(state));
+          const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
+          if (apiBase && state.validated && ["BUY", "SELL"].includes(state.direction) && [state.entry, state.sl, state.tp].every(Number.isFinite)) {
+            fetch(`${apiBase}/api/signal-state`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", ...(window.API_SECRET ? { "X-Api-Secret": window.API_SECRET } : {}) }, body: JSON.stringify({ signal: state }) })
+              .then(async (r) => { const d = await r.json().catch(() => ({})); if (r.ok && d.state) { sharedLastScan = d.state; try { localStorage.setItem(LAST_SCAN_KEY, JSON.stringify(d.state)); } catch (_) {} } else console.warn("Shared signal save unavailable:", d.error || r.status); })
+              .catch((e) => console.warn("Shared signal save failed:", e.message));
+          }
         } catch (_) {}
       }
       // Pure decision: a flip is allowed only if OANDA M15/M30 shows a complete Sweep->Displacement->MSS->FVG/OB sequence
@@ -2229,12 +2251,14 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           // V55.6 Anti-Flip: BUY <-> SELL between scans needs a NEW structural reason that OANDA candles can confirm.
           const mem = activeLastScan();
           const flip = antiFlipDecision(mem, normalizedDirection, v45Evidence);
-          if (flip.blocked) {
-            const o = fail(`Anti-Flip៖ Scan មុន (${new Date(mem.at).toLocaleTimeString("km-KH", { timeZone: "Asia/Phnom_Penh" })}) ជា ${mem.direction} ប៉ុន្តែឥឡូវជា ${normalizedDirection} ដោយ OANDA M15/M30 មិនរកឃើញលំដាប់ Sweep→Displacement→MSS→FVG/OB ទិសថ្មី ដែលកើតឡើងក្រោយពេលនោះ។ ការប្តូរទិសមិនត្រូវបានបញ្ជាក់ — NO SETUP។ រង់ចាំ CHoCH/MSS ច្បាស់លាស់ ឬប្រតិកម្មនៅ POI ធំថ្មី។`);
+          if (flip.blocked || flip.unverified) {
+            const why = flip.unverified
+              ? "OANDA M15/M30 candles មិនទាន់មានទិន្នន័យគ្រប់គ្រាន់សម្រាប់ផ្ទៀងផ្ទាត់"
+              : "OANDA M15/M30 មិនរកឃើញលំដាប់ Sweep→Displacement→MSS→FVG/OB ទិសថ្មី ដែលកើតឡើងក្រោយ Setup មុន";
+            const o = fail(`Anti-Flip៖ Scan មុន (${new Date(mem.at).toLocaleTimeString("km-KH", { timeZone: "Asia/Phnom_Penh" })}) ជា ${mem.direction} ប៉ុន្តែ Scan ថ្មីជា ${normalizedDirection}។ ${why}។ ការប្តូរទិសមិនទាន់ត្រូវបានបញ្ជាក់ទេ — NO SETUP។ រង់ចាំ CHoCH/MSS ច្បាស់លាស់ ឬប្រតិកម្មនៅ POI ធំថ្មី។`);
             o.flip_blocked = true;
             return o;
           }
-          if (flip.unverified) preWarn.push(`Anti-Flip៖ ទិសប្តូរពី ${mem.direction} ទៅ ${normalizedDirection} ប៉ុន្តែ OANDA candles មិនទាន់ត្រៀម មិនអាចផ្ទៀងផ្ទាត់ការប្តូរទិសបាន។ ពិនិត្យ Chart ដោយភ្នែក។`);
         }
         // V55: OANDA evidence is displayed for context only. It never approves,
         // rejects, downgrades, or rewrites the AI-selected signal.
@@ -3804,9 +3828,9 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
       if (notifyBtn) notifyBtn.addEventListener("click", enableTradeNotifications);
       const testPushBtn = document.getElementById("testPushNotification");
       if (testPushBtn) testPushBtn.addEventListener("click", testPushNotification);
-      startEngineApp();
+      hydrateSharedSignalState().finally(() => startEngineApp());
       if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./service-worker.js').catch(e=>console.warn('Service worker registration failed',e));
-      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pullServerTradeState(); });
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { pullServerTradeState(); hydrateSharedSignalState(); } });
       setInterval(updateCambodiaKillzoneClock, 1000);
       setInterval(() => fetchLiveGoldPrice(false), 2000);
       window.addEventListener("load", () => {

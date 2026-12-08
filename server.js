@@ -285,6 +285,30 @@ async function runBackgroundScan() {
 // checks OANDA Bid/Ask every 15 s and pushes ENTRY / SL / TP / 1R alerts even
 // when the web app is closed. Logic mirrors updateActiveTradeMonitor() in index.html.
 const TRADE_KEY = 'xauusd:v51:active-trade';
+const SIGNAL_STATE_KEY = 'xauusd:v55:shared-signal-state';
+let sharedSignalState = null;
+async function loadSharedSignalState() {
+  if (!redisReady()) return;
+  try { const raw = await redisCommand(['GET', SIGNAL_STATE_KEY]); if (raw) { const value = JSON.parse(raw); if (value && ['BUY','SELL'].includes(value.direction)) sharedSignalState = value; } }
+  catch (e) { console.error('V55 shared signal load failed:', e.message); }
+}
+async function persistSharedSignalState() {
+  if (!redisReady()) throw new Error('Upstash Redis is not configured');
+  if (sharedSignalState) await redisCommand(['SET', SIGNAL_STATE_KEY, JSON.stringify(sharedSignalState)]);
+  else await redisCommand(['DEL', SIGNAL_STATE_KEY]);
+}
+function sanitizeSharedSignal(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const direction = String(raw.direction || '').toUpperCase();
+  const entry = num(raw.entry), sl = num(raw.sl), tp = num(raw.tp);
+  if (!['BUY','SELL'].includes(direction) || ![entry,sl,tp].every(x => Number.isFinite(x) && x > 0)) return null;
+  if (direction === 'BUY' ? !(sl < entry && tp > entry) : !(sl > entry && tp < entry)) return null;
+  return { direction, setupType: String(raw.setupType || '').slice(0,40), entry, sl, tp,
+    validated: raw.validated === true, at: new Date().toISOString(),
+    dirSince: sharedSignalState && sharedSignalState.direction === direction ? (sharedSignalState.dirSince || sharedSignalState.at) : new Date().toISOString(),
+    price: Number.isFinite(Number(raw.price)) ? Number(raw.price) : null,
+    candleTime: String(raw.candleTime || '').slice(0,80), version: 1 };
+}
 const TRADE_WATCH_MS = 15000;
 const STATE_RANK = { NONE: 0, WAITING: 1, ACTIVE: 2, STOPPED: 3, TARGET: 3, EXPIRED: 3 };
 const PENDING_EXPIRY_MS = Math.max(1, Number(process.env.PENDING_EXPIRY_HOURS || 24)) * 3600000; // unfilled LIMIT expires
@@ -551,6 +575,35 @@ const server = http.createServer(async (req, res) => {
     } catch(e) { return sendJson(res,500,{ok:false,error:e.message}); }
   }
 
+  if (pathname === '/api/signal-state') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    if (API_SECRET && req.headers['x-api-secret'] !== API_SECRET) return sendJson(res, 401, { error: 'Invalid API secret' });
+    if (rateLimited(req)) return sendJson(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '30' });
+    if (req.method === 'GET') {
+      if (!redisReady()) return sendJson(res, 503, { ok: false, redisConfigured: false, state: sharedSignalState, error: 'Upstash Redis is not configured; cross-device persistence is unavailable.' });
+      try { if (!sharedSignalState) await loadSharedSignalState(); return sendJson(res, 200, { ok: true, redisConfigured: true, state: sharedSignalState }); }
+      catch (e) { return sendJson(res, 503, { ok: false, redisConfigured: true, error: 'Could not read shared signal state.' }); }
+    }
+    if (req.method === 'POST') {
+      if (!redisReady()) return sendJson(res, 503, { ok: false, redisConfigured: false, error: 'Upstash Redis is not configured; signal was not saved to the server.' });
+      try {
+        const body = await jsonBody(req, 5000);
+        if (body.clear === true) { sharedSignalState = null; await persistSharedSignalState(); return sendJson(res, 200, { ok: true, state: null, cleared: true }); }
+        const incoming = sanitizeSharedSignal(body.signal);
+        if (!incoming) return sendJson(res, 400, { ok: false, error: 'Invalid signal state.' });
+        // Preserve the first timestamp for a continuing direction; the browser's existing
+        // ICT/OANDA Anti-Flip validator remains responsible for confirming any direction change.
+        if (sharedSignalState && sharedSignalState.direction === incoming.direction) {
+          incoming.dirSince = sharedSignalState.dirSince || sharedSignalState.at;
+        }
+        sharedSignalState = incoming;
+        await persistSharedSignalState();
+        return sendJson(res, 200, { ok: true, redisConfigured: true, state: sharedSignalState });
+      } catch (e) { return sendJson(res, 503, { ok: false, error: 'Could not persist shared signal state.' }); }
+    }
+    return sendJson(res, 405, { error: 'Method not allowed' });
+  }
+
   if (pathname === '/api/active-trade' || pathname === '/api/watch-level') {
     if (API_SECRET && req.method !== 'OPTIONS' && req.headers['x-api-secret'] !== API_SECRET) return sendJson(res, 401, { error: 'Invalid API secret' });
     if (rateLimited(req)) return sendJson(res, 429, { error: 'Too many requests.' }, { 'Retry-After': '30' });
@@ -656,6 +709,6 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`OANDA API service listening on ${PORT}`);
   console.log(`Allowed browser origins: ${ALLOWED_ORIGINS.join(', ') || '(none configured)'}`);
-  if (TOKEN && ACCOUNT_ID) { tradeWatchState.enabled = true; Promise.all([loadTradeFromRedis(), loadWatchFromRedis()]).then(() => { watchActiveTrade(); setInterval(() => { watchActiveTrade(); watchLevel(); }, TRADE_WATCH_MS).unref(); console.log('V51 trade watcher scheduled every 15 seconds.'); }); }
+  if (TOKEN && ACCOUNT_ID) { tradeWatchState.enabled = true; Promise.all([loadTradeFromRedis(), loadWatchFromRedis(), loadSharedSignalState()]).then(() => { watchActiveTrade(); setInterval(() => { watchActiveTrade(); watchLevel(); }, TRADE_WATCH_MS).unref(); console.log('V51 trade watcher scheduled every 15 seconds.'); }); }
   if (TOKEN) { backgroundState.enabled=true; runBackgroundScan(); setInterval(runBackgroundScan, SCAN_INTERVAL_MS).unref(); console.log('V48 background scanner scheduled every 60 seconds.'); }
 });
