@@ -2269,25 +2269,24 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           const okT2 = tp2Ok && Number.isFinite(ty) && t2y >= 0.08 && t2y <= 0.92 && (isBuy ? t2y < ty : t2y > ty);
           if (!okT2) parsed.tp2_y_ratio = 0;
         }
-        // V44: the $15 cap is the user's explicit final risk filter, NOT an SL-sizing rule.
-        // Only structurally valid setups that passed all checks above get a wait-plan display.
-        if (slLossUsd > MAX_SL_USD) {
-          const planLine = `${normalizedDirection} ${setupType} • Entry ${entry.toFixed(2)} • SL ${sl.toFixed(2)} (ខាត $${slLossUsd.toFixed(2)}) • TP1 ${tp.toFixed(2)}${tp2Ok ? ` • TP2 ${tp2.toFixed(2)}` : ""} • R:R 1:${rr.toFixed(2)}`;
-          parsed.wait_plan_km = planLine;
+        // Strict user risk gate: gross SL risk must be strictly below $15 at fixed 0.01 lot.
+        // Never squeeze structural SL; rejected levels must not be displayed as an approved trade.
+        if (slLossUsd >= MAX_SL_USD) {
           const overCap = fail(
-            `Setup បានឆ្លងការត្រួតពិនិត្យ ICT/SMC, Entry, TP និង R:R ប៉ុន្តែ Structural SL មាន Gross Risk $${slLossUsd.toFixed(2)} លើសកម្រិត $${MAX_SL_USD.toFixed(2)} ដែលអ្នកកំណត់ (Lot 0.01)។ NO SETUP — រង់ចាំ Entry ថ្មីដែលអាចរក្សា Structural SL ត្រឹមកម្រិត Risk។ មិនត្រូវបង្រួម SL ដោយបង្ខំ។`
+            `Gross Risk គឺ $${slLossUsd.toFixed(2)} នៅ Lot 0.01 ដែលមិនទាបជាង $15.00 ទេ។ NO SETUP — ស្វែងរក Pullback POI/FVG ដែលជ្រៅ និងស្អាតជាង ដោយរក្សា Structural SL និង Buffer ត្រឹមត្រូវ។ បើគ្មាន POI ដែលអាចធ្វើឱ្យ Risk < $15.00 ដោយមិនបង្ខំ SL សូមរង់ចាំ WATCH_PENDING ឬ NO SETUP។`
           );
-          overCap.wait_plan_km = planLine;
-          { const w = buildWatch(normalizedDirection, entry, sl, tp, parsed.poi_low, parsed.poi_high); if (w) { overCap.watch = w; overCap.wait_plan_km += ` • Alert នៅ ${w.level.toFixed(2)} (SL ដដែល ${w.sl.toFixed(2)} • ខាត $${w.riskUsd})`; } }
-          overCap.sltp_markdown =
-            `\n\n###  Trade Execution (ផែនការយោងប៉ុណ្ណោះ — មិនមែន Entry Signal)\n* **ទិសដៅ:** ${normalizedDirection} (${setupType})\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ • Gross Risk $${slLossUsd.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
-            (tp2Ok ? `* **TP2:** ${tp2.toFixed(2)} (R:R 1:${rr2.toFixed(2)})\n` : "") +
-            `* **Risk Filter:** $${slLossUsd.toFixed(2)} > $${MAX_SL_USD.toFixed(2)} — NO SETUP\n* **សកម្មភាពបន្ទាប់:** រង់ចាំ Entry/Retest ថ្មីដែល Structural SL មាន Risk ≤ $${MAX_SL_USD.toFixed(2)} ដោយមិនប្ដូរ SL anchor។\n`;
-          overCap.fixed_lot = 0.01;
-          overCap.estimated_gross_risk_usd = Number(slLossUsd.toFixed(2));
-          overCap.risk_distance_price = Number(riskDistance.toFixed(2));
-          overCap.reward_distance_price = Number(rewardDistance.toFixed(2));
-          overCap.risk_reward_ratio = Number(rr.toFixed(2));
+          const w = buildWatch(normalizedDirection, entry, sl, tp, parsed.poi_low, parsed.poi_high);
+          if (w) {
+            overCap.watch = w;
+            overCap.wait_plan_km = `WATCH_PENDING • រង់ចាំតម្លៃត្រឡប់មក POI ដែលបានផ្ទៀងផ្ទាត់ និង Trigger ថ្មី។ មិនមែនជា Entry Signal ទេ។`;
+          } else {
+            overCap.wait_plan_km = "NO SETUP • រង់ចាំ POI ថ្មីដែលមាន Structural Risk ក្រោម $15.00។";
+          }
+          overCap.sltp_markdown = "";
+          overCap.estimated_gross_risk_usd = null;
+          overCap.risk_distance_price = null;
+          overCap.reward_distance_price = null;
+          overCap.risk_reward_ratio = null;
           return overCap;
         }
 
@@ -3326,6 +3325,15 @@ OUTPUT:
 - In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
 
 POI BOUNDS: return poi_low and poi_high = the exact lower and upper price of the FVG/OB used for the entry (numbers only, no text); leave both empty only if no POI. UNMITIGATED POI RULE: a LIMIT entry must use a FRESH, UNMITIGATED FVG/OB. Do not use an FVG/OB that price has already traded into/filled, unless you explicitly mark it PARTIALLY MITIGATED, explain why it is still valid, and lower the quality; otherwise return NO_SETUP. Never chase mid-leg price.
+
+
+USER'S STRICT EXECUTION RULES (OVERRIDE ANY EARLIER CONFLICTING RISK / POI / OUTPUT INSTRUCTIONS):
+1) MULTI-TIMEFRAME / BIAS: Verify every supplied chart is XAUUSD and the 15m/30m/1H/4H price context is consistent. Clearly report mismatches, unclear labels or conflicting price context; never fabricate certainty. Use 4H/1H for primary structural bias (BOS, CHoCH, MSS, HTF liquidity and major FVG/OB); use 30m/15m for pullback and entry timing. Trend-following aligned with HTF bias is the first priority. Countertrend is permitted only at a fresh opposing HTF/MTF POI (e.g. bearish FVG/OB in Premium/Supply for a SELL against bullish HTF, or bullish FVG/OB in Discount/Demand for a BUY against bearish HTF), with clear rejection plus LTF MSS and/or liquidity sweep, and without trading directly into a major opposing HTF demand/supply barrier. Countertrend TP must be conservative and target the nearest realistic liquidity.
+2) FRESH POI / NO MID-RANGE: Prefer fresh FVG/OB not deeply mitigated or invalidated by a strong candle close. Never issue a pending order or immediate entry from the middle of a choppy/range market without a clear POI, liquidity event or structural shift. In that case return WATCH_PENDING, specify the exact trigger condition/level only when verifiable, and do not provide executable order levels. Anti-Jump POI selection: when multiple same-direction FVGs overlap/stack (including a shallow FVG near current price and a deeper cleaner FVG/OB), prefer the deeper, cleaner pullback POI that protects structure and gives a defensible risk distance; do not chase the shallow zone merely because it is closer to current price. The deeper POI must still be valid, fresh and reachable; never invent it.
+3) STRICT RISK CAP AT FIXED 0.01 LOT: Fixed lot is 0.01. Under the stated XAUUSD contract assumption (100 oz per 1.00 lot), gross SL risk = |Entry - SL| × 0.01 × 100 = $1 per $1.00 price move, excluding spread, commission, swap and slippage. The hard requirement is STRICTLY LESS THAN $15.00; risk equal to $15.00 is NOT allowed. Preferred natural risk range is $10.00–$13.00, but never widen a structurally valid SL just to reach $10.00. Never tighten or move SL inside the true structural invalidation to fit the cap. First choose a valid deeper/cleaner POI and recompute Entry while keeping the same valid structural SL anchor and buffer. If no valid entry inside the selected fresh POI can produce gross risk < $15.00, return WATCH_PENDING or NO_SETUP; do not issue an executable setup. Do not output contradictory Entry/SL/TP trade figures when final status is NO_SETUP or WATCH_PENDING. No reference-only trade execution block with rejected numeric levels.
+4) ANTI-FLIP / CONSISTENCY: Do not switch BUY to SELL or SELL to BUY between scans because of small wicks or minor price changes. Change direction only after a clear new candle-close BOS/CHoCH/MSS against the prior direction, or a reaction at a new major POI supported by structure. For similar chart states, keep the same primary POI and levels unless visible price/structure materially changes; explain exactly what changed if the setup changes.
+5) REPORT / TERMINOLOGY CONSISTENCY: Entry, SL, TP, SL distance, R:R, fixed lot, gross risk, invalidation and status must agree everywhere in the report. Direction must be exactly BUY or SELL; setup_type must be exactly BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET or NONE. Never write duplicated order labels such as "BUY BUY_LIMIT". Use "Pullback POI / FVG" or "Premium FVG" according to the actual dealing-range location; never call a non-discount level "Discount". If final status is NO_SETUP or WATCH_PENDING, do not present executable order numbers as if approved. Answer in concise, clear Khmer while retaining standard ICT/SMC terms.
+
 ${prevSetupCtx}
 
 MANDATORY LEARNING REPORT (DISPLAYED DIRECTLY BELOW THE EXISTING RESULT / NO SETUP SECTION):
