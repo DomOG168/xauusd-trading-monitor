@@ -1673,6 +1673,28 @@
         if (spread && Number.isFinite(liveGoldBid) && Number.isFinite(liveGoldAsk)) spread.textContent = `$${(liveGoldAsk-liveGoldBid).toFixed(2)}`;
       }
 
+      // V55.5: a saved analysis is reused only while it is fresh and still executable against the live quote.
+      const CACHE_MAX_AGE_MIN = Number(window.CACHE_MAX_AGE_MIN) > 0 ? Number(window.CACHE_MAX_AGE_MIN) : 20;
+      function cachedAnalysisStaleReason(parsed) {
+        if (!parsed) return "";
+        const at = Date.parse(parsed.analysis_meta?.analyzedAt || "");
+        if (!Number.isFinite(at)) return "មិនមានម៉ោងវិភាគ";
+        const ageMin = (Date.now() - at) / 60000;
+        if (ageMin > CACHE_MAX_AGE_MIN) return `ចាស់ ${Math.round(ageMin)} នាទី (កម្រិត ${CACHE_MAX_AGE_MIN} នាទី)`;
+        if (!parsed.has_setup) return "";
+        const num = (x) => Number(String(x ?? "").replace(/,/g, ""));
+        const isBuy = String(parsed.direction || "").toUpperCase() === "BUY";
+        const type = String(parsed.setup_type || "").toUpperCase();
+        const entry = num(parsed.entry_price), sl = num(parsed.sl_price), tp = num(parsed.tp_price);
+        const ask = Number(liveGoldAsk), bid = Number(liveGoldBid);
+        if (!Number.isFinite(ask) || !Number.isFinite(bid)) return ""; // no live quote -> cannot re-check
+        if (Number.isFinite(sl) && (isBuy ? bid <= sl : ask >= sl)) return "តម្លៃបានបំបែក SL រួចហើយ";
+        if (Number.isFinite(tp) && (isBuy ? bid >= tp : ask <= tp)) return "តម្លៃបានដល់ TP រួចហើយ";
+        if (type.endsWith("_LIMIT") && Number.isFinite(entry) && (isBuy ? !(entry < ask) : !(entry > bid))) return "Limit លែងស្ថិតខាងត្រឹមត្រូវនៃតម្លៃបច្ចុប្បន្ន";
+        if (type.endsWith("_MARKET") && Number.isFinite(entry) && Math.abs(entry - (isBuy ? ask : bid)) > 0.5) return "Market Entry ឆ្ងាយពី quote បច្ចុប្បន្ន";
+        return "";
+      }
+
       async function computeAnalysisCacheKey(userNote) {
         const normalizedNote = (userNote || "").trim().toLowerCase().replace(/\s+/g, " ");
         const imageParts = uploadedImages.slice(0, MAX_IMAGES).map((img) =>
@@ -2043,6 +2065,44 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           } catch (e) { console.warn("Watch sync failed:", e.message); }
         }, 400);
       }
+      // ---- V55.6: Anti-Flip — remember the last scan (survives Reset) and refuse unconfirmed direction flips ----
+      const LAST_SCAN_KEY = "xauusd_last_scan_v1";
+      const ANTI_FLIP_MIN = Number(window.ANTI_FLIP_MINUTES) > 0 ? Number(window.ANTI_FLIP_MINUTES) : 90;
+      function loadLastScan() { try { const m = JSON.parse(localStorage.getItem(LAST_SCAN_KEY) || "null"); return m && typeof m === "object" ? m : null; } catch (_) { return null; } }
+      // Memory is used only while fresh and while price has not closed through its invalidation (SL) level.
+      function activeLastScan(nowMs = Date.now(), bid = Number(liveGoldBid), ask = Number(liveGoldAsk)) {
+        const m = loadLastScan(); if (!m) return null;
+        const age = (nowMs - Date.parse(m.at)) / 60000;
+        if (!(age >= 0) || age > ANTI_FLIP_MIN) return null;
+        if (Number.isFinite(m.sl) && Number.isFinite(bid) && Number.isFinite(ask) && (m.direction === "BUY" ? bid <= m.sl : ask >= m.sl)) return null;
+        return m;
+      }
+      function saveLastScan(raw, parsed) {
+        try {
+          if (!raw || (parsed && parsed.flip_blocked)) return; // a blocked flip must not overwrite the remembered direction
+          const dir = String(raw.direction || "").toUpperCase();
+          if (dir !== "BUY" && dir !== "SELL") return;
+          const num = (x) => Number(String(x ?? "").replace(/,/g, ""));
+          const prev = loadLastScan();
+          const same = prev && prev.direction === dir && (Date.now() - Date.parse(prev.at)) / 60000 <= ANTI_FLIP_MIN;
+          localStorage.setItem(LAST_SCAN_KEY, JSON.stringify({
+            direction: dir, setupType: String(raw.setup_type || "").toUpperCase(), entry: num(raw.entry_price), sl: num(raw.sl_price), tp: num(raw.tp_price),
+            validated: !!(parsed && parsed.has_setup), at: new Date().toISOString(), dirSince: same ? prev.dirSince : new Date().toISOString(),
+            price: Number.isFinite(Number(liveGoldPrice)) ? Number(liveGoldPrice) : null,
+          }));
+        } catch (_) {}
+      }
+      // Pure decision: a flip is allowed only if OANDA M15/M30 shows a complete Sweep->Displacement->MSS->FVG/OB sequence
+      // in the NEW direction that formed after the previous direction was established.
+      function antiFlipDecision(mem, direction, evidence) {
+        if (!mem || mem.direction === direction) return { blocked: false, unverified: false };
+        if (!evidence || !evidence.ready) return { blocked: false, unverified: true };
+        const want = direction === "BUY" ? "BULLISH" : "BEARISH";
+        const since = Date.parse(mem.dirSince || mem.at);
+        const seqs = ["M15", "M30"].map((k) => evidence.by && evidence.by[k] && evidence.by[k].bySide && evidence.by[k].bySide[want]).filter(Boolean);
+        const confirmed = seqs.some((sq) => sq.complete && Date.parse(sq.mssTime) > since);
+        return { blocked: !confirmed, unverified: false };
+      }
       function validateSetupBeforeDisplay(parsed) {
         if (!parsed) return parsed;
         if (currentAnalysisMode === "keylevels") {
@@ -2165,6 +2225,17 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           return fail("OANDA Candle Diagnostics បានរកឃើញលំដាប់ Structure ផ្ទុយថ្មីជាង និងប្រៀបធៀបបានជាមួយលំដាប់ទិស Signal។ សូមរង់ចាំ Chart ថ្មី/Confirmation (NO SETUP)។");
         }
         const preWarn = [];
+        {
+          // V55.6 Anti-Flip: BUY <-> SELL between scans needs a NEW structural reason that OANDA candles can confirm.
+          const mem = activeLastScan();
+          const flip = antiFlipDecision(mem, normalizedDirection, v45Evidence);
+          if (flip.blocked) {
+            const o = fail(`Anti-Flip៖ Scan មុន (${new Date(mem.at).toLocaleTimeString("km-KH", { timeZone: "Asia/Phnom_Penh" })}) ជា ${mem.direction} ប៉ុន្តែឥឡូវជា ${normalizedDirection} ដោយ OANDA M15/M30 មិនរកឃើញលំដាប់ Sweep→Displacement→MSS→FVG/OB ទិសថ្មី ដែលកើតឡើងក្រោយពេលនោះ។ ការប្តូរទិសមិនត្រូវបានបញ្ជាក់ — NO SETUP។ រង់ចាំ CHoCH/MSS ច្បាស់លាស់ ឬប្រតិកម្មនៅ POI ធំថ្មី។`);
+            o.flip_blocked = true;
+            return o;
+          }
+          if (flip.unverified) preWarn.push(`Anti-Flip៖ ទិសប្តូរពី ${mem.direction} ទៅ ${normalizedDirection} ប៉ុន្តែ OANDA candles មិនទាន់ត្រៀម មិនអាចផ្ទៀងផ្ទាត់ការប្តូរទិសបាន។ ពិនិត្យ Chart ដោយភ្នែក។`);
+        }
         // V55: OANDA evidence is displayed for context only. It never approves,
         // rejects, downgrades, or rewrites the AI-selected signal.
         parsed.oanda_verification = v45Evidence.verification || "INFO_ONLY";
@@ -3102,7 +3173,10 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         } catch (cacheErr) {
           console.warn("Analysis cache read failed:", cacheErr);
         }
-        if (!forceFresh && previousCachedParsed) {
+        // An active/pending trade for the SAME signal is always reopened as-is (never replaced by a re-run).
+        const keepForTrade = !!previousCachedParsed && sameSignalIdentity(previousCachedParsed, lastParsedResult) && ["WAITING", "ACTIVE"].includes(activeTradeMonitorState);
+        const staleReason = (!forceFresh && previousCachedParsed && !keepForTrade) ? cachedAnalysisStaleReason(previousCachedParsed) : "";
+        if (!forceFresh && previousCachedParsed && (!staleReason || !apiKey)) {
           // Same exact uploaded image bytes + same note/mode/TFs => reuse the
           // immutable saved analysis. Live price changes do not silently rewrite it.
           emptyEl.classList.add("hidden");
@@ -3112,11 +3186,13 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           const snap = previousCachedParsed.analysis_meta?.livePriceSnapshot;
           const drift = snap !== null && snap !== undefined && Number.isFinite(Number(snap)) && Number.isFinite(Number(liveGoldPrice))
             ? Math.abs(Number(liveGoldPrice) - Number(snap)) : null;
-          showToast(drift !== null && drift >= 2
+          if (staleReason) showToast(`⚠ លទ្ធផលដែលបានរក្សាទុក ${staleReason} — កុំប្រើជា Signal។ បញ្ចូល API Key ហើយចុច Re-Run ដើម្បីវិភាគថ្មី។`);
+          else showToast(drift !== null && drift >= 2
             ? `បានយកការវិភាគដែលបានរក្សាទុក។ ចំណាំ៖ Live Price ខុសពី Snapshot ដើម $${drift.toFixed(2)} — សូមពិនិត្យសុពលភាពមុន Trade។`
             : "បានយកលទ្ធផលដើមសម្រាប់រូបភាពដដែល — មិនហៅ AI វិភាគឡើងវិញទេ។");
           return;
         }
+        if (staleReason) showToast(`លទ្ធផលដែលបានរក្សាទុក ${staleReason} — កំពុងវិភាគថ្មី។`);
         if (!apiKey) {
           showToast("សូមបញ្ចូល Gemini API Key ដើម្បីធ្វើការវិភាគថ្មី។ លទ្ធផលដែលបានរក្សាទុកនៅតែអាចប្រើឡើងវិញបាន។");
           return;
@@ -3231,6 +3307,15 @@ Return concise Khmer markdown. Explicitly distinguish levels plotted on the mast
               prevSetupCtx = `PREVIOUS ACTIVE SETUP (keep stable): ${pv.direction} ${pv.setup_type || ""} Entry ${pv.entry_price} SL ${pv.sl_price} TP1 ${pv.tp_price}${pv.tp2_price ? " TP2 " + pv.tp2_price : ""}; monitor state ${activeTradeMonitorState}. STABILITY RULE: do NOT flip direction or invent a new setup because price moved a few dollars, spread changed or a wick printed. Keep the previous Entry/SL/TP unchanged and say the plan is still valid, unless (a) a candle CLOSE has broken the previous SL/invalidation, (b) a structural break (BOS/MSS) against it is visible, or (c) a clearly stronger fresh unmitigated POI exists — then explain which and replace it. Report what changed on the new chart (price, candle, wick, distance to POI).`;
             }
           } catch (_) {}
+          try {
+            if (!prevSetupCtx) {
+              const m = activeLastScan();
+              if (m) {
+                const ageMin = Math.round((Date.now() - Date.parse(m.at)) / 60000);
+                prevSetupCtx = `PREVIOUS SCAN (${ageMin} min ago${Number.isFinite(m.price) ? ", price " + m.price : ""}): AI direction ${m.direction} ${m.setupType || ""}${Number.isFinite(m.entry) ? " Entry " + m.entry : ""}${Number.isFinite(m.sl) ? " SL " + m.sl : ""}${Number.isFinite(m.tp) ? " TP1 " + m.tp : ""}; ${m.validated ? "that signal was approved" : "no approved signal (NO SETUP)"}. ANTI-FLIP / CONSISTENCY: for a similar chart state keep the SAME direction, the same primary POI and the same price levels. Change direction only after a clear new candle-close BOS/CHoCH/MSS against ${m.direction}, or a reaction at a new major POI supported by structure. If you change direction, POI or levels, begin the first line of khmer_summary_markdown with "CHANGE:" and state exactly what changed on the chart. Do not reuse the old levels if price has already closed through the old SL/invalidation.`;
+              }
+            }
+          } catch (_) {}
           promptText = `You are an advanced, disciplined ICT + SMC Gold (XAUUSD) analyst. Perform evidence-based visual chart analysis only; do not invent candle prices, levels, sweeps, or confirmations that are not visible.
 
 ${STRICT_ICT ? "OANDA VERIFICATION POLICY (STRICT ICT/SMC): after you answer, the app independently searches OANDA M15/M30/H1/H4 candles for the Sweep -> Displacement -> MSS -> FVG/OB sequence you claim, in the same direction. If it cannot be found the signal becomes NO SETUP, so mark a concept CONFIRMED only when it is directly visible and unambiguous. If the uploaded chart and OANDA differ, say so and return NO_SETUP rather than guessing. Never invent prices or levels. Quality scores are evidence scores, never win probabilities." : "OANDA CONTEXT POLICY: OANDA candle evidence is an informational cross-check only. It MUST NOT veto, downgrade, replace, or force NO_SETUP when the AI chart analysis identifies a valid setup. If OANDA context differs from the uploaded chart, report the discrepancy in the learning report and explain possible feed/time differences; let the AI decide the signal from the uploaded 4H/1H/30m/15m charts and its ICT/SMC reasoning. Never claim a candle event is confirmed unless visible in the relevant source. Do not invent prices or levels. Quality scores are evidence scores, never win probabilities."} 
@@ -3330,7 +3415,7 @@ POI BOUNDS: return poi_low and poi_high = the exact lower and upper price of the
 USER'S STRICT EXECUTION RULES (OVERRIDE ANY EARLIER CONFLICTING RISK / POI / OUTPUT INSTRUCTIONS):
 1) MULTI-TIMEFRAME / BIAS: Verify every supplied chart is XAUUSD and the 15m/30m/1H/4H price context is consistent. Clearly report mismatches, unclear labels or conflicting price context; never fabricate certainty. Use 4H/1H for primary structural bias (BOS, CHoCH, MSS, HTF liquidity and major FVG/OB); use 30m/15m for pullback and entry timing. Trend-following aligned with HTF bias is the first priority. Countertrend is permitted only at a fresh opposing HTF/MTF POI (e.g. bearish FVG/OB in Premium/Supply for a SELL against bullish HTF, or bullish FVG/OB in Discount/Demand for a BUY against bearish HTF), with clear rejection plus LTF MSS and/or liquidity sweep, and without trading directly into a major opposing HTF demand/supply barrier. Countertrend TP must be conservative and target the nearest realistic liquidity.
 2) FRESH POI / NO MID-RANGE: Prefer fresh FVG/OB not deeply mitigated or invalidated by a strong candle close. Never issue a pending order or immediate entry from the middle of a choppy/range market without a clear POI, liquidity event or structural shift. In that case return WATCH_PENDING, specify the exact trigger condition/level only when verifiable, and do not provide executable order levels. Anti-Jump POI selection: when multiple same-direction FVGs overlap/stack (including a shallow FVG near current price and a deeper cleaner FVG/OB), prefer the deeper, cleaner pullback POI that protects structure and gives a defensible risk distance; do not chase the shallow zone merely because it is closer to current price. The deeper POI must still be valid, fresh and reachable; never invent it.
-3) STRICT RISK CAP AT FIXED 0.01 LOT: Fixed lot is 0.01. Under the stated XAUUSD contract assumption (100 oz per 1.00 lot), gross SL risk = |Entry - SL| × 0.01 × 100 = $1 per $1.00 price move, excluding spread, commission, swap and slippage. The hard requirement is STRICTLY LESS THAN $15.00; risk equal to $15.00 is NOT allowed. Preferred natural risk range is $10.00–$13.00, but never widen a structurally valid SL just to reach $10.00. Never tighten or move SL inside the true structural invalidation to fit the cap. First choose a valid deeper/cleaner POI and recompute Entry while keeping the same valid structural SL anchor and buffer. If no valid entry inside the selected fresh POI can produce gross risk < $15.00, return WATCH_PENDING or NO_SETUP; do not issue an executable setup. Do not output contradictory Entry/SL/TP trade figures when final status is NO_SETUP or WATCH_PENDING. No reference-only trade execution block with rejected numeric levels.
+3) STRICT RISK CAP AT FIXED 0.01 LOT: Fixed lot is 0.01. Under the stated XAUUSD contract assumption (100 oz per 1.00 lot), gross SL risk = |Entry - SL| × 0.01 × 100 = $1 per $1.00 price move, excluding spread, commission, swap and slippage. The hard requirement is STRICTLY LESS THAN $15.00; risk equal to $15.00 is NOT allowed. Never widen a structurally valid SL just to approach the cap. Never tighten or move SL inside the true structural invalidation to fit the cap. First choose a valid deeper/cleaner POI and recompute Entry while keeping the same valid structural SL anchor and buffer. If no valid entry inside the selected fresh POI can produce gross risk < $15.00, return WATCH_PENDING or NO_SETUP; do not issue an executable setup. Do not output contradictory Entry/SL/TP trade figures when final status is NO_SETUP or WATCH_PENDING. No reference-only trade execution block with rejected numeric levels.
 4) ANTI-FLIP / CONSISTENCY: Do not switch BUY to SELL or SELL to BUY between scans because of small wicks or minor price changes. Change direction only after a clear new candle-close BOS/CHoCH/MSS against the prior direction, or a reaction at a new major POI supported by structure. For similar chart states, keep the same primary POI and levels unless visible price/structure materially changes; explain exactly what changed if the setup changes.
 5) REPORT / TERMINOLOGY CONSISTENCY: Entry, SL, TP, SL distance, R:R, fixed lot, gross risk, invalidation and status must agree everywhere in the report. Direction must be exactly BUY or SELL; setup_type must be exactly BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET or NONE. Never write duplicated order labels such as "BUY BUY_LIMIT". Use "Pullback POI / FVG" or "Premium FVG" according to the actual dealing-range location; never call a non-discount level "Discount". If final status is NO_SETUP or WATCH_PENDING, do not present executable order numbers as if approved. Answer in concise, clear Khmer while retaining standard ICT/SMC terms.
 
@@ -3543,18 +3628,23 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           }
           let parsedRaw = parseJsonSafely(rawContent);
           if (hasThaiInObject(parsedRaw)) parsedRaw = replaceThaiTextInObject(parsedRaw);
+          try { await Promise.race([oandaPrefetchPromise, new Promise((res) => setTimeout(res, 4000))]); } catch (_) {} // V55.5: let candles arrive (max 4s) before the validator/veto runs
+          const rawSnap = { direction: parsedRaw && parsedRaw.direction, setup_type: parsedRaw && parsedRaw.setup_type, entry_price: parsedRaw && parsedRaw.entry_price, sl_price: parsedRaw && parsedRaw.sl_price, tp_price: parsedRaw && parsedRaw.tp_price }; // V55.6: the validator may clear these
           const parsed = validateSetupBeforeDisplay(parsedRaw);
+          saveLastScan(rawSnap, parsed); // V55.6
           parsed.analysis_meta = {
             imageHash: cacheInfo.imageHash,
             analyzedAt: new Date().toISOString(),
             model: selectedModelName,
+            fallbackModel: selectedModelName !== modelsToTry[0],
             livePriceSnapshot: Number.isFinite(Number(liveGoldPrice)) ? Number(liveGoldPrice) : null,
             mode: currentAnalysisMode,
             timeframeSelection: selectedKeyLevelTF,
           };
+          if (parsed.analysis_meta.fallbackModel) showToast(`⚠ Model ចម្បងមិនទំនេរ — ប្រើ ${selectedModelName} ជំនួស។ លទ្ធផលអាចខុសពី Scan មុន។`);
           const analysisTimeLabel = new Date(parsed.analysis_meta.analyzedAt).toLocaleString("km-KH", { timeZone: "Asia/Phnom_Penh" });
           parsed.khmer_summary_markdown = `${parsed.khmer_summary_markdown || ""}\n\n---\n\n### ព័ត៌មានការវិភាគ\n- ម៉ោងវិភាគ៖ ${analysisTimeLabel} (Cambodia)\n- AI Model៖ ${selectedModelName}\n- Live Price Snapshot៖ ${parsed.analysis_meta.livePriceSnapshot ?? "មិនមាន"}`;
-          if (forceFresh && previousCachedParsed) {
+          if ((forceFresh || staleReason) && previousCachedParsed) {
             const comparison = buildAnalysisComparisonNote(previousCachedParsed, parsed);
             if (comparison) parsed.khmer_summary_markdown = `${parsed.khmer_summary_markdown || ""}\n\n---\n\n${comparison}`;
           }
