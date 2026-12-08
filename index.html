@@ -3042,13 +3042,13 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           if (loadingText) {
             loadingText.textContent =
               attempt === 0
-                ? `កំពុងពិនិត្យ Chart និងវិភាគជាមួយ ${modelName} (អតិបរមា 24 វិនាទី)...`
+                ? `កំពុងពិនិត្យ Chart និងវិភាគជាមួយ ${modelName} (អតិបរមា 18 វិនាទី)...`
                 : `Model រវល់ (${modelName}) — សាកម្តងទៀត (${attempt}/${maxRetries})...`;
           }
 
           const controller = new AbortController();
           activeAbortController = controller;
-          const requestTimeoutMs = 24000;
+          const requestTimeoutMs = 18000; // V55.7: fail over faster when Gemini is overloaded
           const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs);
 
           try {
@@ -3092,7 +3092,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
                 await sleep(700);
                 continue;
               }
-              throw new Error(`${modelName} មិនបានឆ្លើយតបក្នុងរយៈពេល 24 វិនាទី (Timeout)។`);
+              throw new Error(`${modelName} មិនបានឆ្លើយតបក្នុងរយៈពេល 18 វិនាទី (Timeout)។`);
             }
             if (attempt < maxRetries && (err instanceof TypeError || /network|fetch failed|temporar/i.test(String(err?.message || "")))) {
               await sleep(700);
@@ -3580,7 +3580,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           })),
         ];
 
-        const modelsToTry = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]; // primary + fast fallback
+        const modelsToTry = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]; // V55.7: prioritize the lighter model; 3.8 is fallback
         // Start candle context fetch while Gemini analyses the uploaded charts; never wait for it to finish.
         const oandaPrefetchPromise = currentAnalysisMode === "keylevels" ? Promise.resolve() : ensureOandaCandles(true);
 
@@ -3597,7 +3597,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
                 modelName,
                 parts,
                 responseSchema,
-                1,
+                0, // V55.7: do not spend another full timeout retrying an overloaded model; move to fallback
               );
               selectedModelName = modelName;
               break;
