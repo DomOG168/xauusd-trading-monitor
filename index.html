@@ -3042,13 +3042,13 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           if (loadingText) {
             loadingText.textContent =
               attempt === 0
-                ? `កំពុងពិនិត្យ Chart និងវិភាគជាមួយ ${modelName} (អតិបរមា 18 វិនាទី)...`
+                ? `កំពុងពិនិត្យ Chart និងវិភាគជាមួយ ${modelName} (អតិបរមា 45 វិនាទី)...`
                 : `Model រវល់ (${modelName}) — សាកម្តងទៀត (${attempt}/${maxRetries})...`;
           }
 
           const controller = new AbortController();
           activeAbortController = controller;
-          const requestTimeoutMs = 18000;
+          const requestTimeoutMs = 45000;
           const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs);
 
           try {
@@ -3092,7 +3092,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
                 await sleep(700);
                 continue;
               }
-              throw new Error(`${modelName} មិនបានឆ្លើយតបក្នុងរយៈពេល 18 វិនាទី (Timeout)។`);
+              throw new Error(`${modelName} មិនបានឆ្លើយតបក្នុងរយៈពេល 45 វិនាទី (Timeout)។`);
             }
             if (attempt < maxRetries && (err instanceof TypeError || /network|fetch failed|temporar/i.test(String(err?.message || "")))) {
               await sleep(700);
