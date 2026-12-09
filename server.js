@@ -172,6 +172,17 @@ function jsonBody(req, maxBytes = 20000) {
   return new Promise((resolve, reject) => { let data=''; req.on('data', c => { data += c; if (data.length > maxBytes) { reject(new Error('Request body too large')); req.destroy(); } }); req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { reject(new Error('Invalid JSON')); } }); req.on('error', reject); });
 }
 function confirmedCandles(candles) { return (candles || []).filter(c => c.complete && [c.open,c.high,c.low,c.close].every(Number.isFinite)); }
+function calcAtr(candles, period = 14) {
+  const a=confirmedCandles(candles);
+  if(a.length<period+1) return null;
+  const trs=[];
+  for(let i=a.length-period;i<a.length;i++) {
+    const prev=a[i-1].close, c=a[i];
+    trs.push(Math.max(c.high-c.low,Math.abs(c.high-prev),Math.abs(c.low-prev)));
+  }
+  const value=trs.reduce((sum,x)=>sum+x,0)/trs.length;
+  return Number.isFinite(value)&&value>0?value:null;
+}
 function trendBias(candles) {
   const a=confirmedCandles(candles); if(a.length<40) return 'UNKNOWN';
   const x=a.slice(-30), highs=[], lows=[];
@@ -189,16 +200,70 @@ function pivotLevels(candles, side, left=2, right=2) {
   }
   return out;
 }
+function findFreshPoi(candles, direction, startIndex=2, endIndex=candles.length-1, impulseIndex=endIndex) {
+  const a=candles, n=a.length, bull=direction==='BUY';
+  const candidates=[];
+  // FVG: a three-candle imbalance formed at/after the impulse.
+  for(let i=Math.max(2,startIndex);i<=Math.min(n-1,endIndex);i++) {
+    const left=a[i-2], right=a[i];
+    let zone=null;
+    if(bull&&left.high<right.low) zone={type:'FVG',low:left.high,high:right.low,index:i};
+    if(!bull&&left.low>right.high) zone={type:'FVG',low:right.high,high:left.low,index:i};
+    if(zone) {
+      const later=a.slice(i+1);
+      const touched=bull?later.some(c=>c.low<=zone.high):later.some(c=>c.high>=zone.low);
+      const filled=bull?later.some(c=>c.low<=zone.low):later.some(c=>c.high>=zone.high);
+      zone.status=filled?'FILLED':touched?'PARTIALLY_MITIGATED':'FRESH';
+      if(zone.status==='FRESH') candidates.push(zone);
+    }
+  }
+  // Order Block: last opposite candle immediately before the impulse.
+  // Use its full range; only candles AFTER the impulse can mitigate it.
+  for(let i=Math.min(n-2,impulseIndex-1);i>=Math.max(1,impulseIndex-5);i--) {
+    const c=a[i], opposite=bull?c.close<c.open:c.close>c.open;
+    if(!opposite) continue;
+    const zone={type:'OB',low:c.low,high:c.high,index:i};
+    // The impulse itself may originate inside the OB; only subsequent candles count as mitigation.
+    const later=[...a.slice(i+1,impulseIndex),...a.slice(impulseIndex+1)];
+    const touched=bull?later.some(x=>x.low<=zone.high && x.high>=zone.low):later.some(x=>x.high>=zone.low && x.low<=zone.high);
+    const filled=bull?later.some(x=>x.low<=zone.low):later.some(x=>x.high>=zone.high);
+    zone.status=filled?'FILLED':touched?'PARTIALLY_MITIGATED':'FRESH';
+    if(zone.status==='FRESH') candidates.push(zone);
+  }
+  candidates.sort((x,y)=>y.index-x.index || (x.type==='FVG'?-1:1));
+  return candidates[0]||null;
+}
+function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) {
+  if(!poi || poi.status!=='FRESH') return null;
+  const n=a.length, last=a[n-1], entry=(poi.low+poi.high)/2;
+  const risk=Math.abs(entry-sl);
+  if(!(risk>0) || risk>=15) return null;
+  const pools=[];
+  for(const cs0 of [a,...opposingCandles]) {
+    const cs=confirmedCandles(cs0); if(cs.length<15) continue;
+    const ps=pivotLevels(cs,direction==='BUY'?'high':'low',2,2);
+    for(const x of ps) if(direction==='BUY'?x.price>entry&&x.price>last.close:x.price<entry&&x.price<last.close) pools.push(x.price);
+  }
+  const target=pools.length?(direction==='BUY'?Math.min(...pools):Math.max(...pools)):null;
+  if(!Number.isFinite(target)) return null;
+  const rr=Math.abs(target-entry)/risk; if(rr<1.5) return null;
+  const atr=calcAtr(a,14); if(!Number.isFinite(atr)||atr<=0) return null;
+  const entryGap=Math.abs(last.close-entry);
+  const correctlyPositioned=direction==='BUY'?entry<last.close:entry>last.close;
+  if(!correctlyPositioned || entryGap>1.5*atr) return null;
+  const low=Number(Math.min(poi.low,poi.high).toFixed(3)), high=Number(Math.max(poi.low,poi.high).toFixed(3));
+  return {direction,setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),tp1:Number(target.toFixed(3)),risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', 'External liquidity TP']};
+}
 function detectSetup(candles, direction, opposingCandles=[]) {
   const a=confirmedCandles(candles); if(a.length<80) return null;
-  const n=a.length, last=a[n-1];
-  // Find a recent wick sweep of a confirmed liquidity pool, then require later events in order.
+  const n=a.length;
+  // Reversal family: sweep -> displacement -> candle-close MSS -> fresh FVG OR OB.
   let sweep=null, sweepIndex=-1;
-  for(let i=Math.max(25,n-18);i<n-5;i++){
+  for(let i=Math.max(25,n-18);i<n-5;i++) {
     const prior=a.slice(Math.max(0,i-20),i); if(prior.length<12) continue;
     const hi=Math.max(...prior.map(c=>c.high)), lo=Math.min(...prior.map(c=>c.low)), x=a[i];
-    if(direction==='BUY' && x.low<lo && x.close>lo){sweep={level:lo,extreme:x.low,time:x.time};sweepIndex=i;}
-    if(direction==='SELL' && x.high>hi && x.close<hi){sweep={level:hi,extreme:x.high,time:x.time};sweepIndex=i;}
+    if(direction==='BUY'&&x.low<lo&&x.close>lo){sweep={level:lo,extreme:x.low,time:x.time};sweepIndex=i;}
+    if(direction==='SELL'&&x.high>hi&&x.close<hi){sweep={level:hi,extreme:x.high,time:x.time};sweepIndex=i;}
   }
   if(!sweep) return null;
   const base=a.slice(Math.max(0,sweepIndex-25),sweepIndex+1);
@@ -206,47 +271,56 @@ function detectSetup(candles, direction, opposingCandles=[]) {
   const priorBodies=a.slice(Math.max(0,sweepIndex-30),sweepIndex).map(c=>Math.abs(c.close-c.open));
   const avgBody=priorBodies.reduce((x,y)=>x+y,0)/Math.max(1,priorBodies.length);
   let displacementIndex=-1;
-  for(let i=sweepIndex+1;i<n-2;i++){
+  for(let i=sweepIndex+1;i<n-2;i++) {
     const x=a[i], range=Math.max(1e-8,x.high-x.low), body=Math.abs(x.close-x.open);
     const aligned=direction==='BUY'?x.close>x.open&&x.close>x.low+range*.75:x.close<x.open&&x.close<x.low+range*.25;
     if(aligned&&body>=avgBody*1.35&&body/range>=.55){displacementIndex=i;break;}
   }
   if(displacementIndex<0) return null;
   let mssIndex=-1;
-  for(let i=displacementIndex;i<n-2;i++){
-    if(direction==='BUY'?a[i].close>structureRef:a[i].close<structureRef){mssIndex=i;break;}
-  }
+  for(let i=displacementIndex;i<n-2;i++) if(direction==='BUY'?a[i].close>structureRef:a[i].close<structureRef){mssIndex=i;break;}
   if(mssIndex<0) return null;
-  // Require a 3-candle imbalance formed after displacement/MSS and not fully filled by later closes.
-  let fvg=null;
-  for(let i=Math.max(2,mssIndex);i<n;i++){
-    const left=a[i-2], right=a[i];
-    if(direction==='BUY'&&left.high<right.low) fvg={low:left.high,high:right.low,index:i,time:right.time};
-    if(direction==='SELL'&&left.low>right.high) fvg={low:right.high,high:left.low,index:i,time:right.time};
-  }
-  if(!fvg) return null;
-  const later=a.slice(fvg.index+1);
-  const mitigated=direction==='BUY'?later.some(c=>c.low<=fvg.low):later.some(c=>c.high>=fvg.high);
-  const filled=direction==='BUY'?later.some(c=>c.low<=fvg.low):later.some(c=>c.high>=fvg.high);
-  if(filled) return null;
-  // Entry is the midpoint of the active FVG; normalize zone bounds for both directions.
-  const entry=(fvg.low+fvg.high)/2;
+  const poi=findFreshPoi(a,direction,Math.max(2,displacementIndex),n-1,displacementIndex);
+  if(!poi) return null;
   const sl=direction==='BUY'?Math.min(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.low))-0.05:Math.max(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.high))+0.05;
-  const risk=Math.abs(entry-sl);
-  if(!(risk>0) || risk>15) return null;
-  // TP must be based on a real opposing liquidity pool, not a synthetic 1.5R projection.
-  const pools=[];
-  for(const cs of [a,...opposingCandles.map(confirmedCandles)]){
-    if(!cs||cs.length<15) continue;
-    const ps=pivotLevels(cs,direction==='BUY'?'high':'low',2,2);
-    for(const x of ps){ if(direction==='BUY'&&x.price>entry&&x.price>last.close) pools.push(x.price); if(direction==='SELL'&&x.price<entry&&x.price<last.close) pools.push(x.price); }
+  const candidate=buildCandidate(a,direction,poi,sl,opposingCandles,['LIQUIDITY_REVERSAL','Liquidity wick sweep','Post-sweep displacement','MSS candle close']);
+  if(!candidate) return null;
+  candidate.sweepBarsAgo=n-1-sweepIndex; candidate.mssBarsAgo=n-1-mssIndex; candidate.sweepTime=sweep.time; candidate.candleTime=a[mssIndex].time;
+  return candidate;
+}
+function detectContinuationSetup(candles, direction, opposingCandles=[]) {
+  const a=confirmedCandles(candles); if(a.length<80 || trendBias(a)!==direction) return null;
+  const n=a.length, recentStart=Math.max(30,n-14), avgBody=a.slice(-31,-1).reduce((sum,c)=>sum+Math.abs(c.close-c.open),0)/30;
+  let impulse=-1, brokenLevel=null;
+  for(let i=recentStart;i<n-2;i++) {
+    const before=a.slice(Math.max(0,i-35),i), piv=pivotLevels(before,direction==='BUY'?'high':'low',2,2);
+    if(!piv.length) continue;
+    const level=direction==='BUY'?Math.max(...piv.map(x=>x.price)):Math.min(...piv.map(x=>x.price));
+    const c=a[i], range=Math.max(1e-8,c.high-c.low), body=Math.abs(c.close-c.open);
+    const directional=direction==='BUY'?c.close>c.open&&c.close>level:c.close<c.open&&c.close<level;
+    if(directional&&body>=avgBody*1.2&&body/range>=.52){impulse=i;brokenLevel=level;}
   }
-  const target= pools.length ? (direction==='BUY'?Math.min(...pools):Math.max(...pools)) : null;
-  if(!Number.isFinite(target)) return null;
-  const reward=Math.abs(target-entry), rr=reward/risk;
-  if(rr<1.5) return null;
-  const low=Number(Math.min(fvg.low,fvg.high).toFixed(3)), high=Number(Math.max(fvg.low,fvg.high).toFixed(3));
-  return {direction,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),tp1:Number(target.toFixed(3)),risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),candleTime:a[mssIndex].time,sweepTime:sweep.time,fvgStatus:mitigated?'PARTIALLY_MITIGATED':'FRESH',evidence:['Liquidity wick sweep','Post-sweep displacement','MSS candle close','Post-MSS unfilled FVG','Opposing liquidity TP','H4/H1 aligned structure']};
+  if(impulse<0) return null;
+  const poi=findFreshPoi(a,direction,Math.max(2,impulse),n-1,impulse); if(!poi) return null;
+  const structure=a.slice(Math.max(0,impulse-30),impulse+1);
+  const sl=direction==='BUY'?Math.min(...structure.map(c=>c.low))-0.05:Math.max(...structure.map(c=>c.high))+0.05;
+  const candidate=buildCandidate(a,direction,poi,sl,opposingCandles,['TREND_CONTINUATION','Trend structure + directional BOS','Displacement close beyond confirmed swing']);
+  if(!candidate) return null;
+  candidate.bosLevel=Number(brokenLevel.toFixed(3)); candidate.mssBarsAgo=n-1-impulse; candidate.candleTime=a[impulse].time;
+  return candidate;
+}
+function confirmDirection(candles, direction) {
+  const a=confirmedCandles(candles); if(a.length<45) return false;
+  if(trendBias(a)===direction) return true;
+  const n=a.length, start=Math.max(25,n-10), avg=a.slice(-31,-1).reduce((sum,c)=>sum+Math.abs(c.close-c.open),0)/30;
+  for(let i=start;i<n-1;i++) {
+    const prior=a.slice(Math.max(0,i-30),i), piv=pivotLevels(prior,direction==='BUY'?'high':'low',2,2); if(!piv.length) continue;
+    const level=direction==='BUY'?Math.max(...piv.map(x=>x.price)):Math.min(...piv.map(x=>x.price));
+    const c=a[i], range=Math.max(1e-8,c.high-c.low), body=Math.abs(c.close-c.open);
+    const ok=direction==='BUY'?c.close>c.open&&c.close>level:c.close<c.open&&c.close<level;
+    if(ok&&body>=avg*1.15&&body/range>=.5) return true;
+  }
+  return false;
 }
 async function sendBackgroundPush(candidate) {
   if (!VAPID_PUBLIC || !VAPID_PRIVATE) throw new Error('VAPID keys are not configured');
@@ -262,21 +336,53 @@ async function runBackgroundScan() {
   try {
     const [m15,m30,h1,h4]=await Promise.all(['M15','M30','H1','H4'].map(tf=>loadCandles(tf,250)));
     const b4=trendBias(h4.candles), b1=trendBias(h1.candles);
-    let direction=(b4===b1 && (b4==='BUY'||b4==='SELL'))?b4:null;
-    const opposing=[h1.candles,h4.candles];
-    const m30s=direction?detectSetup(m30.candles, direction, opposing):null;
-    const m15s=direction?detectSetup(m15.candles, direction, opposing):null;
-    const candidate=(m30s&&m15s&&m30s.direction===m15s.direction)?m15s:null;
-    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,lastCandidate:candidate};
+    const regime=(b4===b1 && b4==='BUY')?'TRENDING_UP':(b4===b1 && b4==='SELL')?'TRENDING_DOWN':(b4==='NEUTRAL'&&b1==='NEUTRAL')?'RANGE_OR_TRANSITION':(b4==='UNKNOWN'||b1==='UNKNOWN')?'INSUFFICIENT_HTF_DATA':'HTF_TRANSITION_OR_CONFLICT';
+    const context=[h1.candles,h4.candles];
+    const horizons=[
+      {name:'SHORT_TERM',exec:'M15',confirm:'M30',a:m15.candles,b:m30.candles},
+      {name:'INTRADAY',exec:'M30',confirm:'H1',a:m30.candles,b:h1.candles},
+      {name:'SWING',exec:'H1',confirm:'H4',a:h1.candles,b:h4.candles}
+    ];
+    const candidates=[];
+    for(const h of horizons) {
+      for(const direction of ['BUY','SELL']) {
+        const primaryCandidates=[detectSetup(h.a,direction,context),detectContinuationSetup(h.a,direction,context)].filter(Boolean);
+        if(!primaryCandidates.length) continue;
+        const aligned=(direction==='BUY'&&b4==='BUY'&&b1==='BUY')||(direction==='SELL'&&b4==='SELL'&&b1==='SELL');
+        const opposingHtf=(direction==='BUY'&&(b4==='SELL'||b1==='SELL'))||(direction==='SELL'&&(b4==='BUY'||b1==='BUY'));
+        const mixedHtf=(b4!==b1);
+        // Higher TF confirms direction/structure; it no longer has to form a second full entry setup.
+        let confirmed=confirmDirection(h.b,direction);
+        if(opposingHtf) {
+          // Counter-trend must be confirmed by both lower execution frames, even when scanning Intraday/Swing.
+          confirmed=confirmDirection(m15.candles,direction)&&confirmDirection(m30.candles,direction);
+        }
+        if(!confirmed) continue;
+        const relation=aligned?'WITH_TREND':opposingHtf?'COUNTERTREND':mixedHtf?'MIXED_HTF':'RANGE_OR_TRANSITION';
+        for(const primary of primaryCandidates) {
+          const recency=Math.max(0,20-(primary.mssBarsAgo??primary.sweepBarsAgo??20));
+          const rrPoints=Math.min(20,Math.max(0,Math.round(primary.rr*8)));
+          const poiPoints=primary.poiStatus==='FRESH'?20:0;
+          const familyPoints=primary.setupFamily==='TREND_CONTINUATION'?15:20;
+          const htfPoints=aligned?15:opposingHtf?5:10;
+          const qualityScore=Math.min(100,recency+rrPoints+poiPoints+familyPoints+htfPoints+15);
+          candidates.push({...primary,marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,
+            evidence:[...primary.evidence,`${h.exec} setup + ${h.confirm} directional confirmation`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`]});
+        }
+      }
+    }
+    candidates.sort((a,b)=>b.qualityScore-a.qualityScore || (b.rr-a.rr));
+    const candidate=candidates[0]||null;
+    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,lastCandidate:candidate,marketRegime:regime,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length};
     if(candidate) {
-      const key=`${candidate.direction}:${candidate.candleTime}`;
+      const key=`${candidate.direction}:${candidate.tradeHorizon}:${candidate.candleTime}`;
       const persistedKey=await redisCommand(['GET', ALERT_KEY]).catch(()=>null);
       if(key!==lastBackgroundAlertKey && key!==persistedKey) {
         const subs=await readSubscriptions();
         if(subs.length) { await sendBackgroundPush(candidate); await redisCommand(['SET', ALERT_KEY, key]); lastBackgroundAlertKey=key; }
       }
     }
-  } catch(e) { backgroundState={...backgroundState,enabled:true,lastScan:new Date().toISOString(),lastError:e.message}; console.error('V48 background scan failed:',e.message); }
+  } catch(e) { backgroundState={...backgroundState,enabled:true,lastScan:new Date().toISOString(),lastError:e.message}; console.error('V56.2 adaptive background scan failed:',e.message); }
   finally { backgroundScanBusy=false; }
 }
 
@@ -303,11 +409,13 @@ function sanitizeSharedSignal(raw) {
   const entry = num(raw.entry), sl = num(raw.sl), tp = num(raw.tp);
   if (!['BUY','SELL'].includes(direction) || ![entry,sl,tp].every(x => Number.isFinite(x) && x > 0)) return null;
   if (direction === 'BUY' ? !(sl < entry && tp > entry) : !(sl > entry && tp < entry)) return null;
+  const poiLow = num(raw.poiLow), poiHigh = num(raw.poiHigh);
   return { direction, setupType: String(raw.setupType || '').slice(0,40), entry, sl, tp,
+    poiLow: Number.isFinite(poiLow) ? poiLow : null, poiHigh: Number.isFinite(poiHigh) ? poiHigh : null,
     validated: raw.validated === true, at: new Date().toISOString(),
     dirSince: sharedSignalState && sharedSignalState.direction === direction ? (sharedSignalState.dirSince || sharedSignalState.at) : new Date().toISOString(),
     price: Number.isFinite(Number(raw.price)) ? Number(raw.price) : null,
-    candleTime: String(raw.candleTime || '').slice(0,80), version: 1 };
+    candleTime: String(raw.candleTime || '').slice(0,80), version: 2 };
 }
 const TRADE_WATCH_MS = 15000;
 const STATE_RANK = { NONE: 0, WAITING: 1, ACTIVE: 2, STOPPED: 3, TARGET: 3, EXPIRED: 3 };
