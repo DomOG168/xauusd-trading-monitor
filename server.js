@@ -233,7 +233,7 @@ function detectSetup(candles, direction, opposingCandles=[]) {
   const entry=(fvg.low+fvg.high)/2;
   const sl=direction==='BUY'?Math.min(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.low))-0.05:Math.max(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.high))+0.05;
   const risk=Math.abs(entry-sl);
-  if(!(risk>0) || risk>15) return null;
+  if(!(risk>0) || Number(risk.toFixed(2))>=15) return null;
   // TP must be based on a real opposing liquidity pool, not a synthetic 1.5R projection.
   const pools=[];
   for(const cs of [a,...opposingCandles.map(confirmedCandles)]){
@@ -309,7 +309,12 @@ function sanitizeSharedSignal(raw) {
   const rr = Math.abs(tp - entry) / riskUsd;
   if (!(riskUsd > 0 && Number(riskUsd.toFixed(2)) < 15) || !(rr >= 1.5)) return null;
   const poiFreshness = String(raw.poiFreshness || 'UNKNOWN').toUpperCase();
+  if (!['FRESH_UNMITIGATED','PARTIALLY_MITIGATED','MITIGATED','INVALIDATED','UNKNOWN'].includes(poiFreshness)) return null;
+  // Pending limits must always be anchored to a verifiably fresh, unmitigated POI.
+  // Market entries with UNKNOWN/partial freshness are only considered by the frontend
+  // after its separate confirmed retest + trigger + MSS + displacement validation.
   if (setupType.endsWith('_LIMIT') && poiFreshness !== 'FRESH_UNMITIGATED') return null;
+  if (['MITIGATED','INVALIDATED'].includes(poiFreshness)) return null;
   const poiLow = raw.poiLow === null || raw.poiLow === undefined || raw.poiLow === '' ? null : num(raw.poiLow);
   const poiHigh = raw.poiHigh === null || raw.poiHigh === undefined || raw.poiHigh === '' ? null : num(raw.poiHigh);
   if (poiLow !== null && poiHigh !== null && Number.isFinite(poiLow) && Number.isFinite(poiHigh) && poiHigh <= poiLow) return null;
