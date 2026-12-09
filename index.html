@@ -2083,11 +2083,12 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         } catch (e) { console.warn("Shared signal state sync unavailable:", e.message); }
       }
       // A swing setup remains the anti-flip reference until its structural SL is invalidated.
-      function activeLastScan(nowMs = Date.now(), bid = Number(liveGoldBid), ask = Number(liveGoldAsk)) {
+      function activeLastScan(nowMs = Date.now()) {
         const m = loadLastScan(); if (!m) return null;
         const age = (nowMs - Date.parse(m.at)) / 60000;
         if (!(age >= 0)) return null;
-        if (Number.isFinite(m.sl) && Number.isFinite(bid) && Number.isFinite(ask) && (m.direction === "BUY" ? bid <= m.sl : ask >= m.sl)) return null;
+        // Do not release the flow lock on an intrabar wick/tick. Only a new confirmed
+        // opposite MSS/CHoCH or a completed candle close beyond invalidation may replace it.
         return m;
       }
       function saveLastScan(raw, parsed) {
@@ -2099,7 +2100,14 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           const prev = loadLastScan();
           const same = prev && prev.direction === dir;
           const state = {
-            direction: dir, setupType: String(raw.setup_type || "").toUpperCase(), entry: num(raw.entry_price), sl: num(raw.sl_price), tp: num(raw.tp_price),
+            direction: dir, setupType: String(raw.setup_type || "").toUpperCase(), tradeStyle: String(raw.trade_style || "").toUpperCase(),
+            activeOrderFlow: String(raw.active_order_flow || "").slice(0, 1200), poiFreshness: String(raw.poi_freshness || "UNKNOWN").toUpperCase(),
+            poiLow: String(raw.poi_low ?? "").trim() ? num(raw.poi_low) : null, poiHigh: String(raw.poi_high ?? "").trim() ? num(raw.poi_high) : null, invalidationLevel: String(raw.invalidation_level ?? "").trim() ? num(raw.invalidation_level) : null,
+            entry: num(raw.entry_price), sl: num(raw.sl_price), tp: num(raw.tp_price),
+            riskUsd: Number.isFinite(num(parsed && parsed.estimated_gross_risk_usd)) ? num(parsed.estimated_gross_risk_usd) : Math.abs(num(raw.entry_price)-num(raw.sl_price)),
+            rr: Number.isFinite(num(parsed && parsed.risk_reward_ratio)) ? num(parsed.risk_reward_ratio) : null,
+            flowChangeConfirmed: !!(parsed && parsed._flowChangeEvidence && parsed._flowChangeEvidence.complete),
+            flowEvidence: parsed && parsed._flowChangeEvidence || null,
             validated: !!(parsed && parsed.has_setup), at: new Date().toISOString(), dirSince: same ? prev.dirSince : new Date().toISOString(),
             price: Number.isFinite(Number(liveGoldPrice)) ? Number(liveGoldPrice) : null,
             candleTime: String(parsed && (parsed.analysis_meta && parsed.analysis_meta.candleTime || parsed.candle_time || "")),
@@ -2109,7 +2117,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
           if (apiBase && state.validated && ["BUY", "SELL"].includes(state.direction) && [state.entry, state.sl, state.tp].every(Number.isFinite)) {
             fetch(`${apiBase}/api/signal-state`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", ...(window.API_SECRET ? { "X-Api-Secret": window.API_SECRET } : {}) }, body: JSON.stringify({ signal: state }) })
-              .then(async (r) => { const d = await r.json().catch(() => ({})); if (r.ok && d.state) { sharedLastScan = d.state; try { localStorage.setItem(LAST_SCAN_KEY, JSON.stringify(d.state)); } catch (_) {} } else console.warn("Shared signal save unavailable:", d.error || r.status); })
+              .then(async (r) => { const d = await r.json().catch(() => ({})); if (d.state && ["BUY", "SELL"].includes(d.state.direction)) { sharedLastScan = d.state; try { localStorage.setItem(LAST_SCAN_KEY, JSON.stringify(d.state)); } catch (_) {} } if (!r.ok || d.blocked) console.warn("Shared signal save unavailable:", d.error || r.status); })
               .catch((e) => console.warn("Shared signal save failed:", e.message));
           }
         } catch (_) {}
@@ -2122,8 +2130,17 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         const want = direction === "BUY" ? "BULLISH" : "BEARISH";
         const since = Date.parse(mem.dirSince || mem.at);
         const seqs = ["M15", "M30"].map((k) => evidence.by && evidence.by[k] && evidence.by[k].bySide && evidence.by[k].bySide[want]).filter(Boolean);
-        const confirmed = seqs.some((sq) => sq.complete && Date.parse(sq.mssTime) > since);
-        return { blocked: !confirmed, unverified: false };
+        const confirmedSeq = seqs.find((sq) => sq.complete && Date.parse(sq.mssTime) > since);
+        if (confirmedSeq) {
+          const timeframe = evidence.by.M15?.bySide?.[want] === confirmedSeq ? "M15" : "M30";
+          return { blocked: false, unverified: false, proof: { timeframe, mssTime: confirmedSeq.mssTime, displacement: !!confirmedSeq.displacement, mss: !!confirmedSeq.mss, freshPoi: !!(confirmedSeq.fvg || confirmedSeq.ob), complete: !!confirmedSeq.complete } };
+        }
+        const invalidation = Number(mem.invalidationLevel || mem.sl);
+        const closeProof = ["M15", "M30"].map((tf) => ({ timeframe: tf, close: Number(evidence.by?.[tf]?.lastClose), candleTime: evidence.by?.[tf]?.latestTime }))
+          .find((x) => Number.isFinite(x.close) && Number.isFinite(Date.parse(x.candleTime)) && Date.parse(x.candleTime) > since &&
+            (mem.direction === "BUY" ? x.close < invalidation : x.close > invalidation));
+        if (closeProof) return { blocked: false, unverified: false, proof: { ...closeProof, invalidationClose: true, complete: true, displacement: false, mss: false, freshPoi: false } };
+        return { blocked: true, unverified: false, proof: null };
       }
       function validateSetupBeforeDisplay(parsed) {
         if (!parsed) return parsed;
@@ -2259,6 +2276,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
             o.flip_blocked = true;
             return o;
           }
+          parsed._flowChangeEvidence = flip.proof || null;
         }
         // V55: OANDA evidence is displayed for context only. It never approves,
         // rejects, downgrades, or rewrites the AI-selected signal.
@@ -2290,6 +2308,28 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           return fail("ប្រភេទ Signal និង Direction មិនត្រូវគ្នា។ NO SETUP។");
         }
         parsed.setup_type = setupType;
+        parsed.trade_style = String(parsed.trade_style || "").toUpperCase();
+        const allowedTradeStyles = ["TREND_CONTINUATION", "COUNTER_TREND_PULLBACK", "SCALP", "SWING", "NO_TRADE"];
+        if (!allowedTradeStyles.includes(parsed.trade_style) || parsed.trade_style === "NO_TRADE") return fail("មិនបានកំណត់ Trade Style ដែលអាចអនុវត្តបានឱ្យច្បាស់ (Trend Continuation / Counter-Trend Pullback / Scalp / Swing)។ NO SETUP។");
+        parsed.active_order_flow = String(parsed.active_order_flow || "").trim();
+        if (!parsed.active_order_flow) return fail("មិនមានការពន្យល់ Active Order Flow លើ 1H/30m/15m គ្រប់គ្រាន់។ NO SETUP។");
+        parsed.poi_freshness = String(parsed.poi_freshness || "UNKNOWN").toUpperCase();
+        if (!["FRESH_UNMITIGATED", "PARTIALLY_MITIGATED", "MITIGATED", "INVALIDATED", "UNKNOWN"].includes(parsed.poi_freshness)) parsed.poi_freshness = "UNKNOWN";
+        if (setupType.endsWith("_LIMIT") && parsed.poi_freshness !== "FRESH_UNMITIGATED") {
+          return fail(`LIMIT POI មិនត្រូវបានបញ្ជាក់ថា Fresh/Unmitigated (${parsed.poi_freshness})។ មិនប្រើ POI ចាស់ ឬមិនច្បាស់ជាចម្បងទេ — WATCH_PENDING / NO SETUP។`);
+        }
+        if (parsed.poi_freshness !== "FRESH_UNMITIGATED") {
+          const retestConfirmed = okStatus(parsed.ict_validation?.poi_retest) && okStatus(parsed.ict_validation?.entry_trigger) && okStatus(parsed.ict_validation?.mss_confirmation) && okStatus(parsed.ict_validation?.displacement);
+          if (parsed.poi_freshness !== "PARTIALLY_MITIGATED" || !setupType.endsWith("_MARKET") || !retestConfirmed) {
+            return fail(`POI ស្ថានភាព ${parsed.poi_freshness} មិនអាចប្រើជាចំណុចចម្បងបានទេ លុះត្រាតែមានការបញ្ជាក់ថ្មីពី Retest + Entry Trigger + MSS/Displacement លើ Market Entry។ NO SETUP។`);
+          }
+        }
+        if (parsed.trade_style === "COUNTER_TREND_PULLBACK") {
+          const flowText = `${parsed.active_order_flow} ${parsed.poi_freshness} ${parsed.ict_validation?.mss_confirmation || ""} ${parsed.ict_validation?.displacement || ""} ${parsed.ict_validation?.fvg_order_block || ""}`.toUpperCase();
+          if (!/(MSS|CHOCH)/.test(flowText) || !/DISPLACEMENT/.test(flowText) || !/(FRESH|UNMITIGATED)/.test(flowText)) {
+            return fail("Counter-Trend ត្រូវមាន Fresh Opposing POI + LTF MSS/CHoCH + Displacement ដែលបានបញ្ជាក់។ លក្ខខណ្ឌមិនគ្រប់គ្រាន់ — NO SETUP។");
+          }
+        }
         if (setupType.endsWith("_LIMIT")) {
           // Validate pending limit placement against the executable side of the quote:
           // BUY LIMIT is compared with Ask; SELL LIMIT is compared with Bid.
@@ -2366,7 +2406,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         }
         // Strict user risk gate: gross SL risk must be strictly below $15 at fixed 0.01 lot.
         // Never squeeze structural SL; rejected levels must not be displayed as an approved trade.
-        if (slLossUsd >= MAX_SL_USD) {
+        if (Number(slLossUsd.toFixed(2)) >= MAX_SL_USD) {
           const overCap = fail(
             `Gross Risk គឺ $${slLossUsd.toFixed(2)} នៅ Lot 0.01 ដែលមិនទាបជាង $15.00 ទេ។ NO SETUP — ស្វែងរក Pullback POI/FVG ដែលជ្រៅ និងស្អាតជាង ដោយរក្សា Structural SL និង Buffer ត្រឹមត្រូវ។ បើគ្មាន POI ដែលអាចធ្វើឱ្យ Risk < $15.00 ដោយមិនបង្ខំ SL សូមរង់ចាំ WATCH_PENDING ឬ NO SETUP។`
           );
@@ -2385,8 +2425,10 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           return overCap;
         }
 
+        const invalidationValue = Number(String(parsed.invalidation_level ?? "").replace(/,/g, ""));
+        parsed.invalidation_level = Number.isFinite(invalidationValue) && invalidationValue > 0 ? invalidationValue.toFixed(2) : sl.toFixed(2);
         parsed.sltp_markdown =
-          `\n\n###  SL / TP ជាក់លាក់\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ)${parsed.sl_buffer ? ` • Buffer ${parsed.sl_buffer}` : ""}\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (${rewardDistance.toFixed(2)} ពិន្ទុ • R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
+          `\n\n###  SL / TP ជាក់លាក់\n* **ប្រភេទ Trade:** ${parsed.trade_style}\n* **Active Order Flow:** ${parsed.active_order_flow}\n* **POI Freshness:** ${parsed.poi_freshness}\n* **ប្រភេទ Order:** ${setupType}\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ)${parsed.sl_buffer ? ` • Buffer ${parsed.sl_buffer}` : ""}\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (${rewardDistance.toFixed(2)} ពិន្ទុ • R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n* **គម្លាត SL:** ${riskDistance.toFixed(2)}\n* **Lot Size:** 0.01\n* **Risk សរុប:** $${slLossUsd.toFixed(2)} (ត្រូវតែ < $15.00)\n* **Invalidation Level:** ${parsed.invalidation_level}\n` +
           (tp2Ok ? `* **TP2:** ${tp2.toFixed(2)} (R:R 1:${rr2.toFixed(2)})\n` : "") +
           (warn.length ? `\n** ការត្រួតពិនិត្យ SL/TP**\n${warn.map((w) => "* " + w).join("\n")}\n` : "");
         const risk = getRiskSettings();
@@ -3445,6 +3487,10 @@ USER'S STRICT EXECUTION RULES (OVERRIDE ANY EARLIER CONFLICTING RISK / POI / OUT
 
 ${prevSetupCtx}
 
+OUTPUT FIELDS REQUIRED: trade_style must be exactly TREND_CONTINUATION, COUNTER_TREND_PULLBACK, SCALP, SWING, or NO_TRADE; active_order_flow is a concise Khmer/ICT explanation; poi_freshness must be exactly FRESH_UNMITIGATED, PARTIALLY_MITIGATED, MITIGATED, INVALIDATED, or UNKNOWN; invalidation_level is a numeric price string or UNKNOWN.
+
+ACTIVE ORDER FLOW + TRADE CLASSIFICATION (MANDATORY): Determine the current active order flow from the latest meaningful candle-close structure on 1H/30m/15m, supported by displacement and POI respect. 4H/1H define the map, but do not automatically dictate the immediate trade direction when a confirmed lower-timeframe flow has shifted. Return active_order_flow as a concise Khmer/ICT description with direction and the exact confirmed/potential evidence; return trade_style as exactly one of TREND_CONTINUATION, COUNTER_TREND_PULLBACK, SCALP, SWING, or NO_TRADE. A countertrend trade requires a fresh opposing POI plus clear rejection and LTF MSS/CHoCH with displacement; target only nearest realistic liquidity and reduce TP ambition. SCALP requires a clearly short-term 15m/30m objective and tighter execution; SWING requires 1H/4H structural support. Return poi_freshness explicitly as FRESH_UNMITIGATED, PARTIALLY_MITIGATED, MITIGATED, INVALIDATED, or UNKNOWN. A primary LIMIT POI must be FRESH_UNMITIGATED; if freshness cannot be established from visible history, do not present it as an approved executable setup. Return invalidation_level as a numeric price string only when a clear structural invalidation is visible; otherwise UNKNOWN. Do not conflate HTF bias with active order flow. Explain any divergence between them.
+
 MANDATORY LEARNING REPORT (DISPLAYED DIRECTLY BELOW THE EXISTING RESULT / NO SETUP SECTION):
 Write a detailed, readable Khmer teaching report using the five dedicated schema fields below. Do not return only a short generic reason. Keep the same real-timeframe order and bullet style requested by the user:
 1) timeframe_analysis_km: four clearly separated bullets: **4H (HTF Context)**, **1H (Structure & POI)**, **30m (MTF Development)**, **15m (Trigger / Execution)**. For each TF describe actual visible price action, trend/structure, relevant swing/liquidity levels, sweep status, FVG/OB zones and relation to current price. Include numeric levels ONLY when directly readable from uploaded charts or supported by OANDA candle evidence. Identify the source timeframe for every level. If unclear, write NOT_VISIBLE / UNKNOWN instead of guessing. Distinguish CONFIRMED vs POTENTIAL.
@@ -3489,6 +3535,10 @@ ${picCheckInstruction}`;
               has_setup: { type: "BOOLEAN" },
               direction: { type: "STRING" },
               setup_type: { type: "STRING" },
+              trade_style: { type: "STRING" },
+              active_order_flow: { type: "STRING" },
+              poi_freshness: { type: "STRING" },
+              invalidation_level: { type: "STRING" },
               setup_quality: { type: "STRING" },
               selection_reason_km: { type: "STRING" },
               no_setup_reason_km: { type: "STRING" },
@@ -3564,6 +3614,10 @@ ${picCheckInstruction}`;
               "has_setup",
               "direction",
               "setup_type",
+              "trade_style",
+              "active_order_flow",
+              "poi_freshness",
+              "invalidation_level",
               "setup_quality",
               "selection_reason_km",
               "no_setup_reason_km",

@@ -301,13 +301,39 @@ function sanitizeSharedSignal(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const direction = String(raw.direction || '').toUpperCase();
   const entry = num(raw.entry), sl = num(raw.sl), tp = num(raw.tp);
-  if (!['BUY','SELL'].includes(direction) || ![entry,sl,tp].every(x => Number.isFinite(x) && x > 0)) return null;
+  const setupType = String(raw.setupType || '').toUpperCase();
+  const allowedTypes = direction === 'BUY' ? ['BUY_LIMIT','BUY_MARKET'] : ['SELL_LIMIT','SELL_MARKET'];
+  if (!['BUY','SELL'].includes(direction) || !allowedTypes.includes(setupType) || ![entry,sl,tp].every(x => Number.isFinite(x) && x > 0)) return null;
   if (direction === 'BUY' ? !(sl < entry && tp > entry) : !(sl > entry && tp < entry)) return null;
-  return { direction, setupType: String(raw.setupType || '').slice(0,40), entry, sl, tp,
+  const riskUsd = Math.abs(entry - sl); // XAUUSD: 0.01 lot x 100 oz = $1 per $1.00 move
+  const rr = Math.abs(tp - entry) / riskUsd;
+  if (!(riskUsd > 0 && Number(riskUsd.toFixed(2)) < 15) || !(rr >= 1.5)) return null;
+  const poiFreshness = String(raw.poiFreshness || 'UNKNOWN').toUpperCase();
+  if (setupType.endsWith('_LIMIT') && poiFreshness !== 'FRESH_UNMITIGATED') return null;
+  const poiLow = raw.poiLow === null || raw.poiLow === undefined || raw.poiLow === '' ? null : num(raw.poiLow);
+  const poiHigh = raw.poiHigh === null || raw.poiHigh === undefined || raw.poiHigh === '' ? null : num(raw.poiHigh);
+  if (poiLow !== null && poiHigh !== null && Number.isFinite(poiLow) && Number.isFinite(poiHigh) && poiHigh <= poiLow) return null;
+  const flowEvidence = raw.flowEvidence && typeof raw.flowEvidence === 'object' ? {
+    timeframe: String(raw.flowEvidence.timeframe || '').toUpperCase(),
+    mssTime: String(raw.flowEvidence.mssTime || ''),
+    displacement: raw.flowEvidence.displacement === true,
+    mss: raw.flowEvidence.mss === true,
+    freshPoi: raw.flowEvidence.freshPoi === true,
+    complete: raw.flowEvidence.complete === true,
+    invalidationClose: raw.flowEvidence.invalidationClose === true,
+    close: raw.flowEvidence.close !== null && raw.flowEvidence.close !== undefined && raw.flowEvidence.close !== '' && Number.isFinite(Number(raw.flowEvidence.close)) ? Number(raw.flowEvidence.close) : null,
+    candleTime: String(raw.flowEvidence.candleTime || '').slice(0,80)
+  } : null;
+  return { direction, setupType, tradeStyle: String(raw.tradeStyle || '').slice(0,40),
+    activeOrderFlow: String(raw.activeOrderFlow || '').slice(0,1200), poiFreshness,
+    poiLow: poiLow !== null && Number.isFinite(poiLow) ? poiLow : null, poiHigh: poiHigh !== null && Number.isFinite(poiHigh) ? poiHigh : null,
+    invalidationLevel: Number.isFinite(num(raw.invalidationLevel)) && num(raw.invalidationLevel) > 0 ? num(raw.invalidationLevel) : sl,
+    entry, sl, tp, riskUsd: Number(riskUsd.toFixed(2)), rr: Number(rr.toFixed(2)),
+    flowChangeConfirmed: raw.flowChangeConfirmed === true, flowEvidence,
     validated: raw.validated === true, at: new Date().toISOString(),
     dirSince: sharedSignalState && sharedSignalState.direction === direction ? (sharedSignalState.dirSince || sharedSignalState.at) : new Date().toISOString(),
-    price: Number.isFinite(Number(raw.price)) ? Number(raw.price) : null,
-    candleTime: String(raw.candleTime || '').slice(0,80), version: 1 };
+    price: raw.price !== null && raw.price !== undefined && raw.price !== '' && Number.isFinite(Number(raw.price)) ? Number(raw.price) : null,
+    candleTime: String(raw.candleTime || '').slice(0,80), version: 2 };
 }
 const TRADE_WATCH_MS = 15000;
 const STATE_RANK = { NONE: 0, WAITING: 1, ACTIVE: 2, STOPPED: 3, TARGET: 3, EXPIRED: 3 };
@@ -590,15 +616,36 @@ const server = http.createServer(async (req, res) => {
         const body = await jsonBody(req, 5000);
         if (body.clear === true) { sharedSignalState = null; await persistSharedSignalState(); return sendJson(res, 200, { ok: true, state: null, cleared: true }); }
         const incoming = sanitizeSharedSignal(body.signal);
-        if (!incoming) return sendJson(res, 400, { ok: false, error: 'Invalid signal state.' });
-        // Preserve the first timestamp for a continuing direction; the browser's existing
-        // ICT/OANDA Anti-Flip validator remains responsible for confirming any direction change.
-        if (sharedSignalState && sharedSignalState.direction === incoming.direction) {
-          incoming.dirSince = sharedSignalState.dirSince || sharedSignalState.at;
+        if (!incoming) return sendJson(res, 400, { ok: false, error: 'Invalid signal state: require matching order type, fresh LIMIT POI, structural SL risk < $15, and R:R >= 1:1.5.' });
+        if (!sharedSignalState) await loadSharedSignalState();
+        const previous = sharedSignalState;
+        if (previous) {
+          const px = incoming.price === null ? NaN : Number(incoming.price);
+          const invalidation = Number(previous.invalidationLevel || previous.sl);
+          const ev = incoming.flowEvidence;
+          const closeAfterPrior = ev && ev.invalidationClose && ['M15','M30'].includes(ev.timeframe) && Number.isFinite(ev.close) && Number.isFinite(Date.parse(ev.candleTime)) && Date.parse(ev.candleTime) > Date.parse(previous.at) && (previous.direction === 'BUY' ? ev.close < invalidation : ev.close > invalidation);
+          const targetReached = Number.isFinite(px) && (previous.direction === 'BUY' ? px >= Number(previous.tp) : px <= Number(previous.tp));
+          if (previous.direction === incoming.direction) {
+            if (!closeAfterPrior && !targetReached) {
+              // Flow lock: keep the original entry/SL/TP stable through small chart/candle changes.
+              return sendJson(res, 200, { ok: true, redisConfigured: true, unchanged: true, state: previous });
+            }
+            incoming.dirSince = incoming.at;
+          } else {
+            // A target touch completes the old plan but does NOT by itself prove a reversal.
+            // Opposite direction always needs a post-setup displacement/MSS sequence OR a
+            // completed M15/M30 candle close beyond the prior structural invalidation.
+            const ev = incoming.flowEvidence;
+            const afterPrior = ev && Date.parse(ev.mssTime) > Date.parse(previous.dirSince || previous.at);
+            const sequenceValid = incoming.flowChangeConfirmed && ev && ['M15','M30'].includes(ev.timeframe) && ev.complete && ev.displacement && ev.mss && ev.freshPoi && Number.isFinite(Date.parse(ev.mssTime)) && afterPrior;
+            const closeValid = ev && ev.invalidationClose && ['M15','M30'].includes(ev.timeframe) && Number.isFinite(ev.close) && Number.isFinite(Date.parse(ev.candleTime)) && Date.parse(ev.candleTime) > Date.parse(previous.at) && (previous.direction === 'BUY' ? ev.close < Number(previous.invalidationLevel || previous.sl) : ev.close > Number(previous.invalidationLevel || previous.sl));
+            if (!(sequenceValid || closeValid)) return sendJson(res, 409, { ok: false, blocked: true, state: previous, error: 'FLOW_LOCK: opposite direction requires a new post-setup M15/M30 displacement + MSS + fresh POI, or a completed candle close beyond invalidation.' });
+            incoming.dirSince = incoming.at;
+          }
         }
         sharedSignalState = incoming;
         await persistSharedSignalState();
-        return sendJson(res, 200, { ok: true, redisConfigured: true, state: sharedSignalState });
+        return sendJson(res, 200, { ok: true, redisConfigured: true, replaced: !!previous, state: sharedSignalState });
       } catch (e) { return sendJson(res, 503, { ok: false, error: 'Could not persist shared signal state.' }); }
     }
     return sendJson(res, 405, { error: 'Method not allowed' });
