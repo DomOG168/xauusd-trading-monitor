@@ -2130,7 +2130,8 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         const want = direction === "BUY" ? "BULLISH" : "BEARISH";
         const since = Date.parse(mem.dirSince || mem.at);
         const seqs = ["M15", "M30"].map((k) => evidence.by && evidence.by[k] && evidence.by[k].bySide && evidence.by[k].bySide[want]).filter(Boolean);
-        const confirmedSeq = seqs.find((sq) => sq.complete && Date.parse(sq.mssTime) > since);
+        // Rule 4: an opposite MSS/CHoCH WITH displacement formed after the previous direction began is enough (sweep / POI not required).
+        const confirmedSeq = seqs.find((sq) => sq.displacement && sq.mss && Date.parse(sq.mssTime) > since);
         if (confirmedSeq) {
           const timeframe = evidence.by.M15?.bySide?.[want] === confirmedSeq ? "M15" : "M30";
           return { blocked: false, unverified: false, proof: { timeframe, mssTime: confirmedSeq.mssTime, displacement: !!confirmedSeq.displacement, mss: !!confirmedSeq.mss, freshPoi: !!(confirmedSeq.fvg || confirmedSeq.ob), complete: !!confirmedSeq.complete } };
@@ -2268,11 +2269,13 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           // V55.6 Anti-Flip: BUY <-> SELL between scans needs a NEW structural reason that OANDA candles can confirm.
           const mem = activeLastScan();
           const flip = antiFlipDecision(mem, normalizedDirection, v45Evidence);
-          if (flip.blocked || flip.unverified) {
-            const why = flip.unverified
-              ? "OANDA M15/M30 candles មិនទាន់មានទិន្នន័យគ្រប់គ្រាន់សម្រាប់ផ្ទៀងផ្ទាត់"
-              : "OANDA M15/M30 មិនរកឃើញលំដាប់ Sweep→Displacement→MSS→FVG/OB ទិសថ្មី ដែលកើតឡើងក្រោយ Setup មុន";
-            const o = fail(`Anti-Flip៖ Scan មុន (${new Date(mem.at).toLocaleTimeString("km-KH", { timeZone: "Asia/Phnom_Penh" })}) ជា ${mem.direction} ប៉ុន្តែ Scan ថ្មីជា ${normalizedDirection}។ ${why}។ ការប្តូរទិសមិនទាន់ត្រូវបានបញ្ជាក់ទេ — NO SETUP។ រង់ចាំ CHoCH/MSS ច្បាស់លាស់ ឬប្រតិកម្មនៅ POI ធំថ្មី។`);
+          if (flip.unverified) {
+            // Cannot verify (OANDA candles not ready): do not block a possibly valid setup; warn instead.
+            preWarn.push(`Flow Lock៖ ទិសប្តូរពី ${mem.direction} ទៅ ${normalizedDirection} ប៉ុន្តែ OANDA candles មិនទាន់ត្រៀម មិនអាចផ្ទៀងផ្ទាត់ MSS/CHoCH ថ្មីបានទេ។ ពិនិត្យ Chart ដោយភ្នែកមុនចូល។`);
+          }
+          if (flip.blocked) {
+            const why = "OANDA M15/M30 មិនរកឃើញ MSS/CHoCH + Displacement ទិសថ្មី ដែលកើតឡើងក្រោយ Setup មុន ហើយតម្លៃមិនទាន់បិទហួស Invalidation Level";
+            const o = fail(`Flow Lock៖ Scan មុន (${new Date(mem.at).toLocaleTimeString("km-KH", { timeZone: "Asia/Phnom_Penh" })}) ជា ${mem.direction} ប៉ុន្តែ Scan ថ្មីជា ${normalizedDirection}។ ${why}។ ការប្តូរទិសមិនទាន់ត្រូវបានបញ្ជាក់ទេ — NO SETUP។ រង់ចាំ MSS/CHoCH ផ្ទុយជាមួយ Displacement ឬតម្លៃបិទហួស Invalidation។`);
             o.flip_blocked = true;
             return o;
           }
@@ -2315,13 +2318,35 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         if (!parsed.active_order_flow) return fail("មិនមានការពន្យល់ Active Order Flow លើ 1H/30m/15m គ្រប់គ្រាន់។ NO SETUP។");
         parsed.poi_freshness = String(parsed.poi_freshness || "UNKNOWN").toUpperCase();
         if (!["FRESH_UNMITIGATED", "PARTIALLY_MITIGATED", "MITIGATED", "INVALIDATED", "UNKNOWN"].includes(parsed.poi_freshness)) parsed.poi_freshness = "UNKNOWN";
-        if (setupType.endsWith("_LIMIT") && parsed.poi_freshness !== "FRESH_UNMITIGATED") {
-          return fail(`LIMIT POI មិនត្រូវបានបញ្ជាក់ថា Fresh/Unmitigated (${parsed.poi_freshness})។ មិនប្រើ POI ចាស់ ឬមិនច្បាស់ជាចម្បងទេ — WATCH_PENDING / NO SETUP។`);
+        if (["MITIGATED", "INVALIDATED"].includes(parsed.poi_freshness)) {
+          return fail(`POI ស្ថានភាព ${parsed.poi_freshness} — ធ្លាប់ត្រូវតម្លៃប៉ះ/ទម្លុះរួចហើយ មិនអាចជ្រើសជា POI ចម្បងបានទេ។ NO SETUP។`);
         }
-        if (parsed.poi_freshness !== "FRESH_UNMITIGATED") {
+        {
           const retestConfirmed = okStatus(parsed.ict_validation?.poi_retest) && okStatus(parsed.ict_validation?.entry_trigger) && okStatus(parsed.ict_validation?.mss_confirmation) && okStatus(parsed.ict_validation?.displacement);
-          if (parsed.poi_freshness !== "PARTIALLY_MITIGATED" || !setupType.endsWith("_MARKET") || !retestConfirmed) {
-            return fail(`POI ស្ថានភាព ${parsed.poi_freshness} មិនអាចប្រើជាចំណុចចម្បងបានទេ លុះត្រាតែមានការបញ្ជាក់ថ្មីពី Retest + Entry Trigger + MSS/Displacement លើ Market Entry។ NO SETUP។`);
+          if (parsed.poi_freshness === "PARTIALLY_MITIGATED") {
+            if (!setupType.endsWith("_MARKET") || !retestConfirmed) {
+              return fail("POI ត្រូវបានប៉ះផ្នែកខ្លះរួចហើយ (PARTIALLY_MITIGATED) — ប្រើបានតែ Market Entry ដែលមានការបញ្ជាក់ថ្មីពី Retest + Entry Trigger + MSS/Displacement។ NO SETUP។");
+            }
+          } else if (parsed.poi_freshness === "UNKNOWN") {
+            // The rule bans reusing a POI KNOWN to be mitigated. Unknown freshness is allowed with a warning and lower quality.
+            if (setupType.endsWith("_MARKET") && !retestConfirmed) {
+              return fail("Market Entry ត្រូវការ Retest + Entry Trigger + MSS/Displacement បញ្ជាក់ ពេលមិនអាចបញ្ជាក់ភាពស្រស់របស់ POI។ NO SETUP។");
+            }
+            preWarn.push("POI Freshness៖ AI មិនអាចបញ្ជាក់ថា POI នេះ Fresh/Unmitigated ពីប្រវត្តិ Chart ដែលមើលឃើញ។ ពិនិត្យដោយភ្នែកថាតម្លៃមិនធ្លាប់ប៉ះតំបន់នេះមុនចូល (Quality: MODERATE)។");
+            if (String(parsed.setup_quality || "").toUpperCase() === "HIGH") parsed.setup_quality = "MODERATE";
+          }
+        }
+        // Rule 2/3: a LIMIT must sit inside the POI it claims, and its SL must be beyond the far edge of that POI.
+        {
+          const poiLo = Number(String(parsed.poi_low ?? "").replace(/,/g, "")), poiHi = Number(String(parsed.poi_high ?? "").replace(/,/g, ""));
+          if (setupType.endsWith("_LIMIT") && Number.isFinite(poiLo) && Number.isFinite(poiHi) && poiHi > poiLo) {
+            const tol = 0.75;
+            if (entry < poiLo - tol || entry > poiHi + tol) {
+              return fail(`Entry ${entry.toFixed(2)} នៅក្រៅ POI ដែលបានអះអាង (${poiLo.toFixed(2)}–${poiHi.toFixed(2)})។ Order មិនត្រឹមត្រូវ — NO SETUP។`);
+            }
+            if (isBuy ? sl >= poiLo : sl <= poiHi) {
+              return fail(`SL ${sl.toFixed(2)} នៅក្នុង POI (${poiLo.toFixed(2)}–${poiHi.toFixed(2)})។ SL ត្រូវនៅហួសគែម POI (${isBuy ? poiLo.toFixed(2) : poiHi.toFixed(2)}) តាមរចនាសម្ព័ន្ធ — NO SETUP។`);
+            }
           }
         }
         if (parsed.trade_style === "COUNTER_TREND_PULLBACK") {
@@ -3066,7 +3091,17 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         return md;
       }
 
+      function cleanOrderLabels(text) {
+        return String(text)
+          .replace(/\b(BUY|SELL)[\s_]+(BUY|SELL)[\s_]+(LIMIT|MARKET)\b/gi, (_, a, b, c) => `${String(b).toUpperCase()} ${String(c).toUpperCase()}`)
+          .replace(/\b(BUY|SELL)_(LIMIT|MARKET)\b/g, "$1 $2");
+      }
       function displayParsedResult(parsed, options = {}) {
+        if (parsed && typeof parsed === "object") {
+          for (const k of ["khmer_summary_markdown", "sltp_markdown", "wait_plan_km", "final_note_km"]) {
+            if (typeof parsed[k] === "string") parsed[k] = cleanOrderLabels(parsed[k]);
+          }
+        }
         try { if (window.v46JournalLog) window.v46JournalLog(parsed); } catch (_) {}
         const preserveTradeState = options.preserveTradeState === true &&
           sameSignalIdentity(parsed, lastParsedResult);
