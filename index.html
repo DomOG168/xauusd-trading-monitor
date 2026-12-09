@@ -1230,6 +1230,26 @@
         showToast("បានកត់ត្រាថាអ្នកបានចូល Market Trade ហើយ។");
       }
 
+      // V55.13: a direction lock must never keep a stale pending LIMIT executable.
+      // Gold price-distance guard is deliberately conservative; structural POI breach is an independent expiry condition.
+      const LIMIT_MAX_ENTRY_GAP_USD = 15.00;
+      function limitEntryFreshnessIssue(parsed, bid = liveGoldBid, ask = liveGoldAsk) {
+        if (!parsed || !parsed.has_setup || !String(parsed.setup_type || "").toUpperCase().endsWith("_LIMIT")) return "";
+        const n = (v) => Number(String(v ?? "").replace(/,/g, ""));
+        const entry = n(parsed.entry_price), lo = n(parsed.poi_low), hi = n(parsed.poi_high);
+        const bidNum = n(bid), askNum = n(ask);
+        const isBuy = String(parsed.direction || "").toUpperCase() === "BUY";
+        const quote = isBuy ? askNum : bidNum;
+        if (!Number.isFinite(entry) || !Number.isFinite(quote)) return "";
+        const gap = Math.abs(quote - entry);
+        if (gap > LIMIT_MAX_ENTRY_GAP_USD) return `Limit Entry ឆ្ងាយ $${gap.toFixed(2)} ពី quote (កម្រិត $${LIMIT_MAX_ENTRY_GAP_USD.toFixed(2)})`;
+        if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
+          const structuralBreach = isBuy ? (Number.isFinite(bidNum) && bidNum <= lo) : (Number.isFinite(askNum) && askNum >= hi);
+          if (structuralBreach) return "តម្លៃបានឆ្លងកាត់ POI ទាំងមូល — POI ចាស់លែង Fresh";
+        }
+        return "";
+      }
+
       function updateActiveTradeMonitor() {
         const parsed = lastParsedResult;
         const price = liveGoldPrice;
@@ -1266,6 +1286,12 @@
         const closePrice = isBuy ? (liveGoldBid ?? price) : (liveGoldAsk ?? price);
         const setupType = String(parsed.setup_type || (isBuy ? "BUY_LIMIT" : "SELL_LIMIT")).toUpperCase();
         const isMarketSetup = setupType.endsWith("_MARKET");
+        const staleLimitReason = limitEntryFreshnessIssue(parsed);
+        if (activeTradeMonitorState === "WAITING" && !isMarketSetup && staleLimitReason) {
+          activeTradeMonitorState = "EXPIRED";
+          notifyTradeEvent("XAUUSD LIMIT EXPIRED", `${staleLimitReason}. Direction lock remains ${direction}; wait for a new fresh POI. Do not chase.`, "inv");
+          saveActiveTradeMonitor();
+        }
         const touchedEntry = isBuy ? entryTriggerPrice <= entry : entryTriggerPrice >= entry;
         if (activeTradeMonitorState === "NONE") activeTradeMonitorState = "WAITING";
         if (activeTradeMonitorState === "WAITING" && !isMarketSetup && !touchedEntry && (isBuy ? closePrice >= tp : closePrice <= tp)) {
@@ -1653,6 +1679,16 @@
           if (status) status.textContent = "CHECK LEVELS";
           return;
         }
+        const staleLimitReason = limitEntryFreshnessIssue(parsed);
+        if (staleLimitReason) {
+          const status = document.getElementById("executionStatus");
+          if (status) { status.textContent = "WAIT FOR NEW FRESH POI"; status.className = "text-[10px] font-mono font-bold text-instamber"; }
+          const set = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+          set("executionDirection", `${parsed.direction || "—"} • DIRECTION LOCKED`);
+          set("executionRR", "—"); set("executionEntry", "CANCELLED"); set("executionSL", "—"); set("executionTP", "—");
+          set("executionRisk", staleLimitReason); set("executionDistance", "WAIT FOR NEW POI");
+          return;
+        }
         const distance = Math.abs(entry - sl);
         const reward = Math.abs(tp - entry);
         const rr = reward / distance;
@@ -1688,6 +1724,8 @@
         const entry = num(parsed.entry_price), sl = num(parsed.sl_price), tp = num(parsed.tp_price);
         const ask = Number(liveGoldAsk), bid = Number(liveGoldBid);
         if (!Number.isFinite(ask) || !Number.isFinite(bid)) return ""; // no live quote -> cannot re-check
+        const limitFreshnessIssue = limitEntryFreshnessIssue(parsed, bid, ask);
+        if (limitFreshnessIssue) return limitFreshnessIssue;
         if (Number.isFinite(sl) && (isBuy ? bid <= sl : ask >= sl)) return "តម្លៃបានបំបែក SL រួចហើយ";
         if (Number.isFinite(tp) && (isBuy ? bid >= tp : ask <= tp)) return "តម្លៃបានដល់ TP រួចហើយ";
         if (type.endsWith("_LIMIT") && Number.isFinite(entry) && (isBuy ? !(entry < ask) : !(entry > bid))) return "Limit លែងស្ថិតខាងត្រឹមត្រូវនៃតម្លៃបច្ចុប្បន្ន";
@@ -3521,14 +3559,14 @@ OUTPUT:
 - Do not call a pullback zone a confirmed entry trigger. Separate a pending limit idea from a confirmed trigger; do not issue an actionable setup if the required sweep/displacement/structure shift is not evidenced.
 - In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
 
-POI BOUNDS: return poi_low and poi_high = the exact lower and upper price of the FVG/OB used for the entry (numbers only, no text); leave both empty only if no POI. UNMITIGATED POI RULE: a LIMIT entry must use a FRESH, UNMITIGATED FVG/OB. Do not use an FVG/OB that price has already traded into/filled, unless you explicitly mark it PARTIALLY MITIGATED, explain why it is still valid, and lower the quality; otherwise return NO_SETUP. Never chase mid-leg price.
+POI BOUNDS: return poi_low and poi_high = the exact lower and upper price of the FVG/OB used for the entry (numbers only, no text); leave both empty only if no POI. UNMITIGATED POI RULE: a LIMIT entry must use a FRESH, UNMITIGATED FVG/OB. Do not use an FVG/OB that price has already traded into/filled, unless you explicitly mark it PARTIALLY MITIGATED, explain why it is still valid, and lower the quality; otherwise return NO_SETUP. Never chase mid-leg price. LIMIT DISTANCE / STALE-ENTRY RULE (V55.13): the prior direction is the Flow Lock baseline, but its old Entry/SL/TP are NOT locked when the old POI is no longer fresh or the live executable quote is more than $15.00 away from the pending Entry. If the BUY POI has been fully traded through its lower boundary, or the SELL POI fully through its upper boundary, treat that POI as consumed/invalid for a new pending order. In these cases keep the prior BUY/SELL direction as the bias baseline, retire the old pending order, and return WATCH_PENDING (or NO_SETUP if flow is no longer valid) with no executable old levels. Search for a NEW fresh, unmitigated POI in the SAME direction; only issue a new LIMIT at that fresh POI after all structure/risk gates pass. Do not flip direction merely because the old LIMIT expired, and do not convert it into a MARKET order or chase current price. The client also expires pending LIMITs when live quote-to-entry gap exceeds $15.00 or the POI is fully breached.
 
 
 USER'S STRICT EXECUTION RULES (OVERRIDE ANY EARLIER CONFLICTING RISK / POI / OUTPUT INSTRUCTIONS):
 1) MULTI-TIMEFRAME / ACTIVE FLOW DIRECTION: Verify every supplied chart is XAUUSD and the 15m/30m/1H/4H price context is consistent. Clearly report mismatches, unclear labels or conflicting price context; never fabricate certainty. Use 4H/1H to map HTF liquidity, Premium/Discount and major POIs; do NOT let HTF bias dictate direction automatically. Confirmed active order flow on 1H/30m/15m is the primary direction authority. CONFIRMED BULLISH flow (bullish BOS/MSS/CHoCH close + displacement + fresh bullish FVG/OB + demand respect) means plan BUY/BUY_LIMIT at the fresh bullish POI. CONFIRMED BEARISH flow (bearish BOS/MSS/CHoCH close + displacement + fresh bearish FVG/OB + supply rejection) means plan SELL/SELL_LIMIT at the fresh bearish POI EVEN IF HTF IS STILL BULLISH; label COUNTER_TREND_PULLBACK and target nearest realistic liquidity conservatively. Apply mirrored rule to bullish active flow against bearish HTF. Use MARKET only after confirmed 15m/30m retest and entry trigger. If active flow is not confirmed or no fresh defensible POI exists, return WATCH_PENDING / NO_SETUP. HTF conflict requires explicit warning and quality assessment, not an automatic veto.
 2) FRESH POI / NO MID-RANGE: Prefer fresh FVG/OB not deeply mitigated or invalidated by a strong candle close. Never issue a pending order or immediate entry from the middle of a choppy/range market without a clear POI, liquidity event or structural shift. In that case return WATCH_PENDING, specify the exact trigger condition/level only when verifiable, and do not provide executable order levels. Anti-Jump POI selection: when multiple same-direction FVGs overlap/stack (including a shallow FVG near current price and a deeper cleaner FVG/OB), prefer the deeper, cleaner pullback POI that protects structure and gives a defensible risk distance; do not chase the shallow zone merely because it is closer to current price. The deeper POI must still be valid, fresh and reachable; never invent it.
 3) STRICT RISK CAP AT FIXED 0.01 LOT: Fixed lot is 0.01. Under the stated XAUUSD contract assumption (100 oz per 1.00 lot), gross SL risk = |Entry - SL| × 0.01 × 100 = $1 per $1.00 price move, excluding spread, commission, swap and slippage. The hard requirement is STRICTLY LESS THAN $15.00; risk equal to $15.00 is NOT allowed. Never widen a structurally valid SL just to approach the cap. Never tighten or move SL inside the true structural invalidation to fit the cap. First choose a valid deeper/cleaner POI and recompute Entry while keeping the same valid structural SL anchor and buffer. If no valid entry inside the selected fresh POI can produce gross risk < $15.00, return WATCH_PENDING or NO_SETUP; do not issue an executable setup. Do not output contradictory Entry/SL/TP trade figures when final status is NO_SETUP or WATCH_PENDING. No reference-only trade execution block with rejected numeric levels.
-4) ANTI-FLIP / FLOW LOCK / CROSS-DEVICE CONSISTENCY: Treat a supplied prev_signal, previous scan, pending signal or server-persisted active setup as the canonical baseline. Do NOT change BUY to SELL or SELL to BUY merely because the user pressed Analyze/Scan again, a wick or quote changed, a candle is still forming, only 1–5 minutes elapsed, the app/browser was closed/reopened, or the user switched between iPhone and PC. Keep the same direction, primary POI, Entry, SL and TP while the prior setup remains valid. Change direction only after NEW evidence occurring after the previous setup timestamp: a meaningful candle CLOSE through its invalidation level, or an opposite BOS/MSS/CHoCH close with displacement and a fresh opposing POI/retest. Do not treat an unclosed candle or minor wick as confirmation. If timestamps/order cannot be verified, preserve the previous plan or return WAIT/NO_SETUP; do not guess. If a legitimate change is confirmed, begin the Khmer summary with CHANGE: and identify the exact new candle time, timeframe, structure event, displacement, POI and invalidation evidence.
+4) ANTI-FLIP / FLOW LOCK / CROSS-DEVICE CONSISTENCY: Treat a supplied prev_signal, previous scan, pending signal or server-persisted active setup as the canonical baseline. Do NOT change BUY to SELL or SELL to BUY merely because the user pressed Analyze/Scan again, a wick or quote changed, a candle is still forming, only 1–5 minutes elapsed, the app/browser was closed/reopened, or the user switched between iPhone and PC. Keep the same direction while the prior active order flow remains valid. Preserve the old POI, Entry, SL and TP ONLY while that specific POI remains fresh/unmitigated and the pending LIMIT remains executable; if the POI is consumed or the live quote is more than $15.00 from Entry, retire those old levels and return WATCH_PENDING while retaining the direction baseline. Change direction only after NEW evidence occurring after the previous setup timestamp: a meaningful candle CLOSE through its invalidation level, or an opposite BOS/MSS/CHoCH close with displacement and a fresh opposing POI/retest. Do not treat an unclosed candle or minor wick as confirmation. If timestamps/order cannot be verified, preserve the previous plan or return WAIT/NO_SETUP; do not guess. If a legitimate change is confirmed, begin the Khmer summary with CHANGE: and identify the exact new candle time, timeframe, structure event, displacement, POI and invalidation evidence.
 5) REPORT / TERMINOLOGY CONSISTENCY: Entry, SL, TP, SL distance, R:R, fixed lot, gross risk, invalidation and status must agree everywhere in the report. Direction must be exactly BUY or SELL; setup_type must be exactly BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET or NONE. Never write duplicated order labels such as "BUY BUY_LIMIT". Use "Pullback POI / FVG" or "Premium FVG" according to the actual dealing-range location; never call a non-discount level "Discount". If final status is NO_SETUP or WATCH_PENDING, do not present executable order numbers as if approved. Answer in concise, clear Khmer while retaining standard ICT/SMC terms.
 
 ${prevSetupCtx}
