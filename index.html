@@ -768,7 +768,7 @@
           </li>
           <li>
             <strong class="text-white">៦. SL ខាតអតិបរមា $15 (Lot 0.01)៖</strong>
-            បើ SL តាម Structure ខាត < $15 ប៉ុណ្ណោះ ទើបអាចបង្ហាញ Trade Execution។ បើ Risk >= $15 រង់ចាំ Entry ថ្មីជិតជាង ដោយមិនបង្ខំ SL។ SL/TP ត្រូវតាម SMC + ICT ជានិច្ច។
+            បើ SL តាម Structure ខាត ≤ $15 បង្ហាញ Trade Execution ។ បើលើស $15 រង់ចាំ Entry ថ្មីជិតជាង។ SL/TP ត្រូវតាម SMC + ICT ជានិច្ច។
           </li>
         </ul>
         <div class="pt-2 flex justify-end">
@@ -1230,26 +1230,6 @@
         showToast("បានកត់ត្រាថាអ្នកបានចូល Market Trade ហើយ។");
       }
 
-      // V55.13: a direction lock must never keep a stale pending LIMIT executable.
-      // Gold price-distance guard is deliberately conservative; structural POI breach is an independent expiry condition.
-      const LIMIT_MAX_ENTRY_GAP_USD = 15.00;
-      function limitEntryFreshnessIssue(parsed, bid = liveGoldBid, ask = liveGoldAsk) {
-        if (!parsed || !parsed.has_setup || !String(parsed.setup_type || "").toUpperCase().endsWith("_LIMIT")) return "";
-        const n = (v) => Number(String(v ?? "").replace(/,/g, ""));
-        const entry = n(parsed.entry_price), lo = n(parsed.poi_low), hi = n(parsed.poi_high);
-        const bidNum = n(bid), askNum = n(ask);
-        const isBuy = String(parsed.direction || "").toUpperCase() === "BUY";
-        const quote = isBuy ? askNum : bidNum;
-        if (!Number.isFinite(entry) || !Number.isFinite(quote)) return "";
-        const gap = Math.abs(quote - entry);
-        if (gap > LIMIT_MAX_ENTRY_GAP_USD) return `Limit Entry ឆ្ងាយ $${gap.toFixed(2)} ពី quote (កម្រិត $${LIMIT_MAX_ENTRY_GAP_USD.toFixed(2)})`;
-        if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
-          const structuralBreach = isBuy ? (Number.isFinite(bidNum) && bidNum <= lo) : (Number.isFinite(askNum) && askNum >= hi);
-          if (structuralBreach) return "តម្លៃបានឆ្លងកាត់ POI ទាំងមូល — POI ចាស់លែង Fresh";
-        }
-        return "";
-      }
-
       function updateActiveTradeMonitor() {
         const parsed = lastParsedResult;
         const price = liveGoldPrice;
@@ -1286,12 +1266,6 @@
         const closePrice = isBuy ? (liveGoldBid ?? price) : (liveGoldAsk ?? price);
         const setupType = String(parsed.setup_type || (isBuy ? "BUY_LIMIT" : "SELL_LIMIT")).toUpperCase();
         const isMarketSetup = setupType.endsWith("_MARKET");
-        const staleLimitReason = limitEntryFreshnessIssue(parsed);
-        if (activeTradeMonitorState === "WAITING" && !isMarketSetup && staleLimitReason) {
-          activeTradeMonitorState = "EXPIRED";
-          notifyTradeEvent("XAUUSD LIMIT EXPIRED", `${staleLimitReason}. Direction lock remains ${direction}; wait for a new fresh POI. Do not chase.`, "inv");
-          saveActiveTradeMonitor();
-        }
         const touchedEntry = isBuy ? entryTriggerPrice <= entry : entryTriggerPrice >= entry;
         if (activeTradeMonitorState === "NONE") activeTradeMonitorState = "WAITING";
         if (activeTradeMonitorState === "WAITING" && !isMarketSetup && !touchedEntry && (isBuy ? closePrice >= tp : closePrice <= tp)) {
@@ -1679,16 +1653,6 @@
           if (status) status.textContent = "CHECK LEVELS";
           return;
         }
-        const staleLimitReason = limitEntryFreshnessIssue(parsed);
-        if (staleLimitReason) {
-          const status = document.getElementById("executionStatus");
-          if (status) { status.textContent = "WAIT FOR NEW FRESH POI"; status.className = "text-[10px] font-mono font-bold text-instamber"; }
-          const set = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
-          set("executionDirection", `${parsed.direction || "—"} • DIRECTION LOCKED`);
-          set("executionRR", "—"); set("executionEntry", "CANCELLED"); set("executionSL", "—"); set("executionTP", "—");
-          set("executionRisk", staleLimitReason); set("executionDistance", "WAIT FOR NEW POI");
-          return;
-        }
         const distance = Math.abs(entry - sl);
         const reward = Math.abs(tp - entry);
         const rr = reward / distance;
@@ -1724,8 +1688,6 @@
         const entry = num(parsed.entry_price), sl = num(parsed.sl_price), tp = num(parsed.tp_price);
         const ask = Number(liveGoldAsk), bid = Number(liveGoldBid);
         if (!Number.isFinite(ask) || !Number.isFinite(bid)) return ""; // no live quote -> cannot re-check
-        const limitFreshnessIssue = limitEntryFreshnessIssue(parsed, bid, ask);
-        if (limitFreshnessIssue) return limitFreshnessIssue;
         if (Number.isFinite(sl) && (isBuy ? bid <= sl : ask >= sl)) return "តម្លៃបានបំបែក SL រួចហើយ";
         if (Number.isFinite(tp) && (isBuy ? bid >= tp : ask <= tp)) return "តម្លៃបានដល់ TP រួចហើយ";
         if (type.endsWith("_LIMIT") && Number.isFinite(entry) && (isBuy ? !(entry < ask) : !(entry > bid))) return "Limit លែងស្ថិតខាងត្រឹមត្រូវនៃតម្លៃបច្ចុប្បន្ន";
@@ -2121,12 +2083,11 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         } catch (e) { console.warn("Shared signal state sync unavailable:", e.message); }
       }
       // A swing setup remains the anti-flip reference until its structural SL is invalidated.
-      function activeLastScan(nowMs = Date.now()) {
+      function activeLastScan(nowMs = Date.now(), bid = Number(liveGoldBid), ask = Number(liveGoldAsk)) {
         const m = loadLastScan(); if (!m) return null;
         const age = (nowMs - Date.parse(m.at)) / 60000;
         if (!(age >= 0)) return null;
-        // Do not release the flow lock on an intrabar wick/tick. Only a new confirmed
-        // opposite MSS/CHoCH or a completed candle close beyond invalidation may replace it.
+        if (Number.isFinite(m.sl) && Number.isFinite(bid) && Number.isFinite(ask) && (m.direction === "BUY" ? bid <= m.sl : ask >= m.sl)) return null;
         return m;
       }
       function saveLastScan(raw, parsed) {
@@ -2138,14 +2099,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           const prev = loadLastScan();
           const same = prev && prev.direction === dir;
           const state = {
-            direction: dir, setupType: String(raw.setup_type || "").toUpperCase(), tradeStyle: String(raw.trade_style || "").toUpperCase(),
-            activeOrderFlow: String(raw.active_order_flow || "").slice(0, 1200), poiFreshness: String(raw.poi_freshness || "UNKNOWN").toUpperCase(),
-            poiLow: String(raw.poi_low ?? "").trim() ? num(raw.poi_low) : null, poiHigh: String(raw.poi_high ?? "").trim() ? num(raw.poi_high) : null, invalidationLevel: String(raw.invalidation_level ?? "").trim() ? num(raw.invalidation_level) : null,
-            entry: num(raw.entry_price), sl: num(raw.sl_price), tp: num(raw.tp_price),
-            riskUsd: Number.isFinite(num(parsed && parsed.estimated_gross_risk_usd)) ? num(parsed.estimated_gross_risk_usd) : Math.abs(num(raw.entry_price)-num(raw.sl_price)),
-            rr: Number.isFinite(num(parsed && parsed.risk_reward_ratio)) ? num(parsed.risk_reward_ratio) : null,
-            flowChangeConfirmed: !!(parsed && parsed._flowChangeEvidence && parsed._flowChangeEvidence.complete),
-            flowEvidence: parsed && parsed._flowChangeEvidence || null,
+            direction: dir, setupType: String(raw.setup_type || "").toUpperCase(), entry: num(raw.entry_price), sl: num(raw.sl_price), tp: num(raw.tp_price),
             validated: !!(parsed && parsed.has_setup), at: new Date().toISOString(), dirSince: same ? prev.dirSince : new Date().toISOString(),
             price: Number.isFinite(Number(liveGoldPrice)) ? Number(liveGoldPrice) : null,
             candleTime: String(parsed && (parsed.analysis_meta && parsed.analysis_meta.candleTime || parsed.candle_time || "")),
@@ -2155,7 +2109,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
           if (apiBase && state.validated && ["BUY", "SELL"].includes(state.direction) && [state.entry, state.sl, state.tp].every(Number.isFinite)) {
             fetch(`${apiBase}/api/signal-state`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", ...(window.API_SECRET ? { "X-Api-Secret": window.API_SECRET } : {}) }, body: JSON.stringify({ signal: state }) })
-              .then(async (r) => { const d = await r.json().catch(() => ({})); if (d.state && ["BUY", "SELL"].includes(d.state.direction)) { sharedLastScan = d.state; try { localStorage.setItem(LAST_SCAN_KEY, JSON.stringify(d.state)); } catch (_) {} } if (!r.ok || d.blocked) console.warn("Shared signal save unavailable:", d.error || r.status); })
+              .then(async (r) => { const d = await r.json().catch(() => ({})); if (r.ok && d.state) { sharedLastScan = d.state; try { localStorage.setItem(LAST_SCAN_KEY, JSON.stringify(d.state)); } catch (_) {} } else console.warn("Shared signal save unavailable:", d.error || r.status); })
               .catch((e) => console.warn("Shared signal save failed:", e.message));
           }
         } catch (_) {}
@@ -2168,19 +2122,8 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         const want = direction === "BUY" ? "BULLISH" : "BEARISH";
         const since = Date.parse(mem.dirSince || mem.at);
         const seqs = ["M15", "M30"].map((k) => evidence.by && evidence.by[k] && evidence.by[k].bySide && evidence.by[k].bySide[want]).filter(Boolean);
-        // Rule 4: an opposite MSS/CHoCH WITH displacement formed after the previous direction began is enough (sweep / POI not required).
-        // Match the server-side Flow Lock: require a complete post-lock sequence and a fresh FVG/OB.
-        const confirmedSeq = seqs.find((sq) => sq.complete && sq.displacement && sq.mss && (sq.fvg || sq.ob) && Date.parse(sq.mssTime) > since);
-        if (confirmedSeq) {
-          const timeframe = evidence.by.M15?.bySide?.[want] === confirmedSeq ? "M15" : "M30";
-          return { blocked: false, unverified: false, proof: { timeframe, mssTime: confirmedSeq.mssTime, displacement: !!confirmedSeq.displacement, mss: !!confirmedSeq.mss, freshPoi: !!(confirmedSeq.fvg || confirmedSeq.ob), complete: !!confirmedSeq.complete } };
-        }
-        const invalidation = Number(mem.invalidationLevel || mem.sl);
-        const closeProof = ["M15", "M30"].map((tf) => ({ timeframe: tf, close: Number(evidence.by?.[tf]?.lastClose), candleTime: evidence.by?.[tf]?.latestTime }))
-          .find((x) => Number.isFinite(x.close) && Number.isFinite(Date.parse(x.candleTime)) && Date.parse(x.candleTime) > since &&
-            (mem.direction === "BUY" ? x.close < invalidation : x.close > invalidation));
-        if (closeProof) return { blocked: false, unverified: false, proof: { ...closeProof, invalidationClose: true, complete: true, displacement: false, mss: false, freshPoi: false } };
-        return { blocked: true, unverified: false, proof: null };
+        const confirmed = seqs.some((sq) => sq.complete && Date.parse(sq.mssTime) > since);
+        return { blocked: !confirmed, unverified: false };
       }
       function validateSetupBeforeDisplay(parsed) {
         if (!parsed) return parsed;
@@ -2308,17 +2251,14 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           // V55.6 Anti-Flip: BUY <-> SELL between scans needs a NEW structural reason that OANDA candles can confirm.
           const mem = activeLastScan();
           const flip = antiFlipDecision(mem, normalizedDirection, v45Evidence);
-          if (flip.unverified) {
-            // Cannot verify (OANDA candles not ready): do not block a possibly valid setup; warn instead.
-            preWarn.push(`Flow Lock៖ ទិសប្តូរពី ${mem.direction} ទៅ ${normalizedDirection} ប៉ុន្តែ OANDA candles មិនទាន់ត្រៀម មិនអាចផ្ទៀងផ្ទាត់ MSS/CHoCH ថ្មីបានទេ។ ពិនិត្យ Chart ដោយភ្នែកមុនចូល។`);
-          }
-          if (flip.blocked) {
-            const why = "OANDA M15/M30 មិនរកឃើញ MSS/CHoCH + Displacement ទិសថ្មី ដែលកើតឡើងក្រោយ Setup មុន ហើយតម្លៃមិនទាន់បិទហួស Invalidation Level";
-            const o = fail(`Flow Lock៖ Scan មុន (${new Date(mem.at).toLocaleTimeString("km-KH", { timeZone: "Asia/Phnom_Penh" })}) ជា ${mem.direction} ប៉ុន្តែ Scan ថ្មីជា ${normalizedDirection}។ ${why}។ ការប្តូរទិសមិនទាន់ត្រូវបានបញ្ជាក់ទេ — NO SETUP។ រង់ចាំ MSS/CHoCH ផ្ទុយជាមួយ Displacement ឬតម្លៃបិទហួស Invalidation។`);
+          if (flip.blocked || flip.unverified) {
+            const why = flip.unverified
+              ? "OANDA M15/M30 candles មិនទាន់មានទិន្នន័យគ្រប់គ្រាន់សម្រាប់ផ្ទៀងផ្ទាត់"
+              : "OANDA M15/M30 មិនរកឃើញលំដាប់ Sweep→Displacement→MSS→FVG/OB ទិសថ្មី ដែលកើតឡើងក្រោយ Setup មុន";
+            const o = fail(`Anti-Flip៖ Scan មុន (${new Date(mem.at).toLocaleTimeString("km-KH", { timeZone: "Asia/Phnom_Penh" })}) ជា ${mem.direction} ប៉ុន្តែ Scan ថ្មីជា ${normalizedDirection}។ ${why}។ ការប្តូរទិសមិនទាន់ត្រូវបានបញ្ជាក់ទេ — NO SETUP។ រង់ចាំ CHoCH/MSS ច្បាស់លាស់ ឬប្រតិកម្មនៅ POI ធំថ្មី។`);
             o.flip_blocked = true;
             return o;
           }
-          parsed._flowChangeEvidence = flip.proof || null;
         }
         // V55: OANDA evidence is displayed for context only. It never approves,
         // rejects, downgrades, or rewrites the AI-selected signal.
@@ -2350,54 +2290,6 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           return fail("ប្រភេទ Signal និង Direction មិនត្រូវគ្នា។ NO SETUP។");
         }
         parsed.setup_type = setupType;
-        parsed.trade_style = String(parsed.trade_style || "").toUpperCase();
-        const allowedTradeStyles = ["TREND_CONTINUATION", "COUNTER_TREND_PULLBACK", "SCALP", "SWING", "NO_TRADE"];
-        if (!allowedTradeStyles.includes(parsed.trade_style) || parsed.trade_style === "NO_TRADE") return fail("មិនបានកំណត់ Trade Style ដែលអាចអនុវត្តបានឱ្យច្បាស់ (Trend Continuation / Counter-Trend Pullback / Scalp / Swing)។ NO SETUP។");
-        parsed.active_order_flow = String(parsed.active_order_flow || "").trim();
-        if (!parsed.active_order_flow) return fail("មិនមានការពន្យល់ Active Order Flow លើ 1H/30m/15m គ្រប់គ្រាន់។ NO SETUP។");
-        parsed.poi_freshness = String(parsed.poi_freshness || "UNKNOWN").toUpperCase();
-        if (!["FRESH_UNMITIGATED", "PARTIALLY_MITIGATED", "MITIGATED", "INVALIDATED", "UNKNOWN"].includes(parsed.poi_freshness)) parsed.poi_freshness = "UNKNOWN";
-        if (["MITIGATED", "INVALIDATED"].includes(parsed.poi_freshness)) {
-          return fail(`POI ស្ថានភាព ${parsed.poi_freshness} — ធ្លាប់ត្រូវតម្លៃប៉ះ/ទម្លុះរួចហើយ មិនអាចជ្រើសជា POI ចម្បងបានទេ។ NO SETUP។`);
-        }
-        {
-          const retestConfirmed = okStatus(parsed.ict_validation?.poi_retest) && okStatus(parsed.ict_validation?.entry_trigger) && okStatus(parsed.ict_validation?.mss_confirmation) && okStatus(parsed.ict_validation?.displacement);
-          if (parsed.poi_freshness === "PARTIALLY_MITIGATED") {
-            if (!setupType.endsWith("_MARKET") || !retestConfirmed) {
-              return fail("POI ត្រូវបានប៉ះផ្នែកខ្លះរួចហើយ (PARTIALLY_MITIGATED) — ប្រើបានតែ Market Entry ដែលមានការបញ្ជាក់ថ្មីពី Retest + Entry Trigger + MSS/Displacement។ NO SETUP។");
-            }
-          } else if (parsed.poi_freshness === "UNKNOWN") {
-            // Unknown freshness can never authorize a pending LIMIT. A MARKET entry is
-            // permitted only as a newly confirmed first-response execution, not a blind POI touch.
-            if (setupType.endsWith("_LIMIT")) {
-              return fail("POI Freshness = UNKNOWN៖ មិនអាចបញ្ជាក់ថា FVG/OB នៅ Fresh និងមិនធ្លាប់ត្រូវបាន Mitigate ទេ។ មិនអនុញ្ញាត BUY/SELL LIMIT រហូតដល់ប្រវត្តិ POI អាចផ្ទៀងផ្ទាត់បាន (NO SETUP)។");
-            }
-            if (!retestConfirmed) {
-              return fail("POI Freshness = UNKNOWN៖ Market Entry ត្រូវការ POI Retest + Entry Trigger + MSS + Displacement ដែល CONFIRMED ទាំងអស់។ NO SETUP។");
-            }
-            preWarn.push("POI Freshness = UNKNOWN៖ អនុញ្ញាតតែ Market Trigger ដែលបាន CONFIRMED ទាំងស្រុងប៉ុណ្ណោះ។ គុណភាពត្រូវចាត់ជា MODERATE ហើយមិនត្រូវសន្មតថា POI Fresh ទេ។");
-            if (String(parsed.setup_quality || "").toUpperCase() === "HIGH") parsed.setup_quality = "MODERATE";
-          }
-        }
-        // Rule 2/3: a LIMIT must sit inside the POI it claims, and its SL must be beyond the far edge of that POI.
-        {
-          const poiLo = Number(String(parsed.poi_low ?? "").replace(/,/g, "")), poiHi = Number(String(parsed.poi_high ?? "").replace(/,/g, ""));
-          if (setupType.endsWith("_LIMIT") && Number.isFinite(poiLo) && Number.isFinite(poiHi) && poiHi > poiLo) {
-            const tol = 0.75;
-            if (entry < poiLo - tol || entry > poiHi + tol) {
-              return fail(`Entry ${entry.toFixed(2)} នៅក្រៅ POI ដែលបានអះអាង (${poiLo.toFixed(2)}–${poiHi.toFixed(2)})។ Order មិនត្រឹមត្រូវ — NO SETUP។`);
-            }
-            if (isBuy ? sl >= poiLo : sl <= poiHi) {
-              return fail(`SL ${sl.toFixed(2)} នៅក្នុង POI (${poiLo.toFixed(2)}–${poiHi.toFixed(2)})។ SL ត្រូវនៅហួសគែម POI (${isBuy ? poiLo.toFixed(2) : poiHi.toFixed(2)}) តាមរចនាសម្ព័ន្ធ — NO SETUP។`);
-            }
-          }
-        }
-        if (parsed.trade_style === "COUNTER_TREND_PULLBACK") {
-          const flowText = `${parsed.active_order_flow} ${parsed.poi_freshness} ${parsed.ict_validation?.mss_confirmation || ""} ${parsed.ict_validation?.displacement || ""} ${parsed.ict_validation?.fvg_order_block || ""}`.toUpperCase();
-          if (!/(MSS|CHOCH)/.test(flowText) || !/DISPLACEMENT/.test(flowText) || !/(FRESH|UNMITIGATED)/.test(flowText)) {
-            return fail("Counter-Trend ត្រូវមាន Fresh Opposing POI + LTF MSS/CHoCH + Displacement ដែលបានបញ្ជាក់។ លក្ខខណ្ឌមិនគ្រប់គ្រាន់ — NO SETUP។");
-          }
-        }
         if (setupType.endsWith("_LIMIT")) {
           // Validate pending limit placement against the executable side of the quote:
           // BUY LIMIT is compared with Ask; SELL LIMIT is compared with Bid.
@@ -2474,7 +2366,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         }
         // Strict user risk gate: gross SL risk must be strictly below $15 at fixed 0.01 lot.
         // Never squeeze structural SL; rejected levels must not be displayed as an approved trade.
-        if (Number(slLossUsd.toFixed(2)) >= MAX_SL_USD) {
+        if (slLossUsd >= MAX_SL_USD) {
           const overCap = fail(
             `Gross Risk គឺ $${slLossUsd.toFixed(2)} នៅ Lot 0.01 ដែលមិនទាបជាង $15.00 ទេ។ NO SETUP — ស្វែងរក Pullback POI/FVG ដែលជ្រៅ និងស្អាតជាង ដោយរក្សា Structural SL និង Buffer ត្រឹមត្រូវ។ បើគ្មាន POI ដែលអាចធ្វើឱ្យ Risk < $15.00 ដោយមិនបង្ខំ SL សូមរង់ចាំ WATCH_PENDING ឬ NO SETUP។`
           );
@@ -2493,10 +2385,8 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           return overCap;
         }
 
-        const invalidationValue = Number(String(parsed.invalidation_level ?? "").replace(/,/g, ""));
-        parsed.invalidation_level = Number.isFinite(invalidationValue) && invalidationValue > 0 ? invalidationValue.toFixed(2) : sl.toFixed(2);
         parsed.sltp_markdown =
-          `\n\n###  SL / TP ជាក់លាក់\n* **ប្រភេទ Trade:** ${parsed.trade_style}\n* **Active Order Flow:** ${parsed.active_order_flow}\n* **POI Freshness:** ${parsed.poi_freshness}\n* **ប្រភេទ Order:** ${setupType}\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ)${parsed.sl_buffer ? ` • Buffer ${parsed.sl_buffer}` : ""}\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (${rewardDistance.toFixed(2)} ពិន្ទុ • R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n* **គម្លាត SL:** ${riskDistance.toFixed(2)}\n* **Lot Size:** 0.01\n* **Risk សរុប:** $${slLossUsd.toFixed(2)} (ត្រូវតែ < $15.00)\n* **Invalidation Level:** ${parsed.invalidation_level}\n` +
+          `\n\n###  SL / TP ជាក់លាក់\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ)${parsed.sl_buffer ? ` • Buffer ${parsed.sl_buffer}` : ""}\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (${rewardDistance.toFixed(2)} ពិន្ទុ • R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
           (tp2Ok ? `* **TP2:** ${tp2.toFixed(2)} (R:R 1:${rr2.toFixed(2)})\n` : "") +
           (warn.length ? `\n** ការត្រួតពិនិត្យ SL/TP**\n${warn.map((w) => "* " + w).join("\n")}\n` : "");
         const risk = getRiskSettings();
@@ -3134,17 +3024,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         return md;
       }
 
-      function cleanOrderLabels(text) {
-        return String(text)
-          .replace(/\b(BUY|SELL)[\s_]+(BUY|SELL)[\s_]+(LIMIT|MARKET)\b/gi, (_, a, b, c) => `${String(b).toUpperCase()} ${String(c).toUpperCase()}`)
-          .replace(/\b(BUY|SELL)_(LIMIT|MARKET)\b/g, "$1 $2");
-      }
       function displayParsedResult(parsed, options = {}) {
-        if (parsed && typeof parsed === "object") {
-          for (const k of ["khmer_summary_markdown", "sltp_markdown", "wait_plan_km", "final_note_km"]) {
-            if (typeof parsed[k] === "string") parsed[k] = cleanOrderLabels(parsed[k]);
-          }
-        }
         try { if (window.v46JournalLog) window.v46JournalLog(parsed); } catch (_) {}
         const preserveTradeState = options.preserveTradeState === true &&
           sameSignalIdentity(parsed, lastParsedResult);
@@ -3448,7 +3328,7 @@ Return concise Khmer markdown. Explicitly distinguish levels plotted on the mast
           try {
             const pv = lastParsedResult;
             if (pv && pv.has_setup && ["WAITING", "ACTIVE"].includes(activeTradeMonitorState)) {
-              prevSetupCtx = `PREVIOUS ACTIVE SETUP (keep stable): ${pv.direction} ${pv.setup_type || ""} Entry ${pv.entry_price} SL ${pv.sl_price} TP1 ${pv.tp_price}${pv.tp2_price ? " TP2 " + pv.tp2_price : ""}; monitor state ${activeTradeMonitorState}. STABILITY RULE: do NOT flip direction or change levels because Analyze/Scan was pressed again, only 1–5 minutes passed, a candle is still forming, a minor wick/quote/spread changed, the app was reopened, or the user switched device/browser. Preserve the same direction, POI, Entry/SL/TP while valid. Change only on new post-setup candle-CLOSE evidence: close through prior invalidation OR opposite BOS/MSS/CHoCH with displacement and a fresh opposing POI/retest. A stronger POI alone does not authorize a direction flip without structural flow change. If evidence/time is unavailable, preserve the old setup or WAIT/NO_SETUP.`;
+              prevSetupCtx = `PREVIOUS ACTIVE SETUP (keep stable): ${pv.direction} ${pv.setup_type || ""} Entry ${pv.entry_price} SL ${pv.sl_price} TP1 ${pv.tp_price}${pv.tp2_price ? " TP2 " + pv.tp2_price : ""}; monitor state ${activeTradeMonitorState}. STABILITY RULE: do NOT flip direction or invent a new setup because price moved a few dollars, spread changed or a wick printed. Keep the previous Entry/SL/TP unchanged and say the plan is still valid, unless (a) a candle CLOSE has broken the previous SL/invalidation, (b) a structural break (BOS/MSS) against it is visible, or (c) a clearly stronger fresh unmitigated POI exists — then explain which and replace it. Report what changed on the new chart (price, candle, wick, distance to POI).`;
             }
           } catch (_) {}
           try {
@@ -3456,7 +3336,7 @@ Return concise Khmer markdown. Explicitly distinguish levels plotted on the mast
               const m = activeLastScan();
               if (m) {
                 const ageMin = Math.round((Date.now() - Date.parse(m.at)) / 60000);
-                prevSetupCtx = `PREVIOUS SCAN (${ageMin} min ago${Number.isFinite(m.price) ? ", price " + m.price : ""}): AI direction ${m.direction} ${m.setupType || ""}${Number.isFinite(m.entry) ? " Entry " + m.entry : ""}${Number.isFinite(m.sl) ? " SL " + m.sl : ""}${Number.isFinite(m.tp) ? " TP1 " + m.tp : ""}; ${m.validated ? "that signal was approved" : "no approved signal (NO SETUP)"}. ANTI-FLIP / FLOW LOCK: for a similar chart state keep the SAME direction, primary POI and price levels. Do not flip because Analyze/Scan was repeated, 1–5 minutes elapsed, a forming candle/minor wick/quote changed, the app was reopened, or the user switched iPhone/PC/browser. Change direction only on NEW post-scan candle-CLOSE evidence: a close through the old invalidation OR opposite BOS/MSS/CHoCH with displacement plus a fresh opposing POI/retest. If time/evidence cannot be verified, preserve the prior plan or WAIT/NO_SETUP. If changed legitimately, begin khmer_summary_markdown with CHANGE: and state exact candle time, timeframe, structure, displacement, POI and invalidation evidence. Do not reuse old levels after a close through old SL/invalidation.`;
+                prevSetupCtx = `PREVIOUS SCAN (${ageMin} min ago${Number.isFinite(m.price) ? ", price " + m.price : ""}): AI direction ${m.direction} ${m.setupType || ""}${Number.isFinite(m.entry) ? " Entry " + m.entry : ""}${Number.isFinite(m.sl) ? " SL " + m.sl : ""}${Number.isFinite(m.tp) ? " TP1 " + m.tp : ""}; ${m.validated ? "that signal was approved" : "no approved signal (NO SETUP)"}. ANTI-FLIP / CONSISTENCY: for a similar chart state keep the SAME direction, the same primary POI and the same price levels. Change direction only after a clear new candle-close BOS/CHoCH/MSS against ${m.direction}, or a reaction at a new major POI supported by structure. If you change direction, POI or levels, begin the first line of khmer_summary_markdown with "CHANGE:" and state exactly what changed on the chart. Do not reuse the old levels if price has already closed through the old SL/invalidation.`;
               }
             }
           } catch (_) {}
@@ -3464,13 +3344,7 @@ Return concise Khmer markdown. Explicitly distinguish levels plotted on the mast
 
 ${STRICT_ICT ? "OANDA VERIFICATION POLICY (STRICT ICT/SMC): after you answer, the app independently searches OANDA M15/M30/H1/H4 candles for the Sweep -> Displacement -> MSS -> FVG/OB sequence you claim, in the same direction. If it cannot be found the signal becomes NO SETUP, so mark a concept CONFIRMED only when it is directly visible and unambiguous. If the uploaded chart and OANDA differ, say so and return NO_SETUP rather than guessing. Never invent prices or levels. Quality scores are evidence scores, never win probabilities." : "OANDA CONTEXT POLICY: OANDA candle evidence is an informational cross-check only. It MUST NOT veto, downgrade, replace, or force NO_SETUP when the AI chart analysis identifies a valid setup. If OANDA context differs from the uploaded chart, report the discrepancy in the learning report and explain possible feed/time differences; let the AI decide the signal from the uploaded 4H/1H/30m/15m charts and its ICT/SMC reasoning. Never claim a candle event is confirmed unless visible in the relevant source. Do not invent prices or levels. Quality scores are evidence scores, never win probabilities."} 
 
-ACTIVE ORDER FLOW IS THE PRIMARY DIRECTION AUTHORITY — HTF IS THE MAP, NOT A DIRECTIONAL COMMAND:
-First map 4H/1H external structure, liquidity, Premium/Discount and major POIs. Then determine CURRENT active order flow from the latest meaningful candle-CLOSE structure on 1H/30m/15m, requiring directionally consistent BOS/MSS/CHoCH evidence, displacement and respect/rejection of a valid POI. Do NOT blindly follow HTF bias: never apply “HTF Uptrend = BUY only” or “HTF Downtrend = SELL only”.
-- If active order flow is CONFIRMED BULLISH (bullish BOS/MSS or meaningful bullish CHoCH with displacement, a FRESH_UNMITIGATED bullish FVG/OB, and demand/POI respect), plan BUY. Prefer BUY_LIMIT at the fresh bullish POI when price is away and a valid pending price exists; use BUY_MARKET only after the 15m/30m retest and entry trigger are confirmed.
-- If active order flow is CONFIRMED BEARISH (bearish BOS/MSS or meaningful bearish CHoCH with displacement, a FRESH_UNMITIGATED bearish FVG/OB, and supply/POI rejection), plan SELL even when the 4H/1H HTF map remains bullish. This is COUNTER_TREND_PULLBACK / RETRACEMENT relative to bullish HTF; require confirmed 30m/15m bearish flow and fresh MTF supply/POI, and target only nearest realistic liquidity with conservative/shorter TP. Prefer SELL_LIMIT at the fresh bearish POI; use SELL_MARKET only after confirmed retest + trigger.
-- Apply mirrored logic to confirmed bullish LTF flow when HTF is bearish; label it COUNTER_TREND_PULLBACK and use a conservative nearest-liquidity TP.
-- Trend Continuation applies only when HTF map and active flow agree. Counter-Trend Pullback applies when confirmed active flow opposes the HTF map; HTF is context and a quality/risk check, NOT an automatic veto. Explain divergence explicitly.
-- If active flow is mixed, unconfirmed, range/choppy, or lacks a fresh defensible POI, return WATCH_PENDING / NO_SETUP. Do not force a trade. Optional OTE, AMD, IDM, killzone or Premium/Discount confluence is not a universal mandatory gate. Preserve structural SL, minimum TP1 R:R 1:1.5, strict gross risk < $15.00, and no-chasing rules.
+TREND-AWARE DECISION POLICY: First identify the active 4H/1H market regime (uptrend, downtrend, or range) using swing structure, BOS/CHoCH and price action. In a clear uptrend, prioritize continuation BUY setups on pullbacks to valid 15m/30m bullish FVG/OB, discount/OTE or reclaimed structure; ${STRICT_ICT ? "a sweep of internal/inducement liquidity before the pullback POI is still required, as are displacement and a structure break." : "do not require a fresh major sell-side sweep if continuation structure and a valid retest/trigger are already present."} In a clear downtrend, mirror this for SELL setups on rallies into bearish POI. Treat countertrend trades as lower-priority and require stronger reversal evidence. In a range, trade only clear range-edge liquidity reactions with confirmation. Do not return NO_SETUP merely because one supporting concept (OTE, AMD, IDM, killzone, or perfect premium/discount) is unavailable. Use NO_SETUP only when direction/structure is genuinely unclear, entry/SL/TP cannot be defensibly priced, the proposed entry is invalid/chasing, the structural stop is invalid, or realistic TP1 cannot meet minimum 1:1.5 R:R before an opposing HTF barrier. If a valid trend continuation setup exists, select BUY_LIMIT/SELL_LIMIT for a pullback or BUY_MARKET/SELL_MARKET only after a confirmed trigger near executable quote. Never invent a setup just to increase frequency.
 Analyze the provided charts in 4H, 1H, 30m, and 15m. Respect the uploaded timeframe labels and explain uncertainty whenever a chart is cropped, unclear, or missing.
 
 ADVANCED ICT + SMC FRAMEWORK — evaluate every item:
@@ -3483,7 +3357,7 @@ F) AMD / POWER OF 3: Assess Accumulation, Manipulation (liquidity raid), and Dis
 G) INDUCEMENT (IDM): Identify a plausible inducement swing/liquidity point before the intended POI. Explain what liquidity may be taken before price reaches the true POI; mark uncertain IDM as unconfirmed.
 H) KILLZONE + SESSION: Assess Asian range, London, and New York session context. Use the code-calculated New York clock below as the DST authority; do not calculate DST yourself. The app clock is Cambodia time (UTC+7), not the New York session clock. If chart timestamps differ or cannot be verified, state that limitation.
 ${buildSessionPromptContext()}
-I) MULTI-TIMEFRAME CONFLUENCE: Use 4H for external liquidity/dealing-range map, 1H for major structure and POIs, 30m for active-flow development, and 15m for trigger. State each timeframe's direction and evidence separately. A confirmed 30m/15m flow MAY determine trade direction even when it opposes 4H/1H; label it COUNTER_TREND_PULLBACK, explain the HTF conflict, require fresh opposing MTF POI + displacement + candle-close MSS/CHoCH/BOS, and use conservative nearest-liquidity TP. HTF conflict is not an automatic veto, but must be included in quality/risk assessment.
+I) MULTI-TIMEFRAME CONFLUENCE: Use 4H for external bias/dealing range, 1H for structure and POIs, 30m for setup development, and 15m for trigger. State alignment/conflict per timeframe. A lower-TF signal must not override a clearly opposing HTF context without an explicit countertrend warning.
 
 ICT/SMC STRATEGY LIBRARY — SELECT ONLY WHAT THE CURRENT CHART ACTUALLY SUPPORTS:
 Evaluate these models as optional playbooks, not a checklist. Never require all models in one trade and never claim a model is confirmed without visible evidence. Use one primary model and optionally supporting confluences; state the model name, timeframe, key level/zone, trigger, invalidation and liquidity objective in selection_reason_km or learning_notes_km.
@@ -3504,15 +3378,15 @@ Require a coherent narrative appropriate to the market regime. Reversal setups s
 TOP-DOWN & REACTION GUARD: If price on 15m/30m/1H is pushing into a major 4H/1H supply/resistance zone, prior swing high/low liquidity pool, or extended impulse leg without a clear pullback to a valid structure POI, flag "NEAR HTF REACTION / DO NOT CHASE" clearly and avoid forcing a weak setup.
 IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a concept exists on the current chart. For every concept explicitly state CONFIRMED / NOT_CONFIRMED / NOT_VISIBLE / NOT_APPLICABLE and cite the timeframe plus the visible swing/zone evidence.
 STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
-FIXED LOT RULE: The trading lot is permanently fixed at 0.01. Do not ask for, infer, or change the lot size. Report estimated gross cash loss from structural SL using |Entry - SL| * 0.01 * 100 (= $1 per 1.00 point), clearly excluding spread, commission, swap and slippage. The ONLY cash cap is STRICTLY LESS THAN $15.00: estimated gross SL loss must be < $15.00 (exactly $15.00 is rejected). If genuine structural SL risk is >= $15.00, return has_setup=false with status WATCH_PENDING or NO_SETUP and do not output executable/rejected numeric Entry/SL/TP levels. If risk is < $15.00, it may be actionable only after every other mandatory validation passes. Never move SL to fit $15.
+FIXED LOT RULE: The trading lot is permanently fixed at 0.01. Do not ask for, infer, or change the lot size. Report estimated gross cash loss from structural SL using |Entry - SL| * 0.01 * 100 (= $1 per 1.00 point), clearly excluding spread, commission, swap and slippage. The ONLY cash cap is: estimated SL loss must be <= $15 (15 points at lot 0.01). If the genuine structural SL risk is > $15, return the full otherwise-valid structural plan with has_setup=true; the application will independently convert it to NO SETUP and show reference-only Trade Execution. If risk is <= $15, it may be actionable only after every other mandatory validation passes. Never move SL to fit $15.
 
 STRICT COMPACT STRUCTURAL SL PREFERENCE:
 - User wants swing setups with a relatively compact SL and larger/moderate realistic TP. This is a preference filter, NOT permission to move SL inside structure.
 - Use the nearest valid 15m/30m protected swing or refined POI invalidation. Do not default to a distant 1H/4H external swing as the stop anchor when a closer 15m/30m protected structure genuinely invalidates the setup.
-- HARD FILTER: if the true structural Entry-to-SL gross loss is $15.00 or more at fixed lot 0.01, return WATCH_PENDING or NO_SETUP. Do NOT display rejected Entry/SL/TP as an executable Trade Execution plan. Do not tighten the SL to pass this filter. There is NO percentage cap. TP and SL are derived only from ICT/SMC lesson rules (swing, sweep, OB/FVG, liquidity), never from a self-invented distance.
+- HARD FILTER: if the true structural Entry-to-SL loss exceeds $15 at fixed lot 0.01 (15 points), the app will show NO SETUP but still display the Trade Execution plan, so always output the full structural levels. Do not tighten the SL to pass this filter. There is NO percentage cap. TP and SL are derived only from ICT/SMC lesson rules (swing, sweep, OB/FVG, liquidity), never from a self-invented distance.
 - Never output an apparently precise SL if chart resolution cannot identify the swing wick and POI boundary reliably; return NO_SETUP.
-ACTIVE-FLOW TRADING PROFILE (SWING PREFERRED, SCALP PERMITTED):
-Prioritize selective ICT/SMC setups with a genuinely structural invalidation distance and a realistic liquidity target. SWING is preferred when 1H/4H structure supports it; SCALP is also permitted only when a clear 15m/30m active-flow setup has a nearby realistic liquidity target, confirmed trigger, and the same strict structural SL / risk gates. Do not force a setup merely to create frequent signals.
+SWING TRADING PROFILE (USER'S PRIMARY STYLE):
+Prioritize selective ICT/SMC swing setups with a compact, but genuinely structural, invalidation distance and a realistic moderate-to-large liquidity target. Do not scalp and do not force a setup merely to create frequent signals.
 - Prefer entry at/near a refined 15m/30m FVG or OB after a confirmed sweep + displacement + MSS, aligned with 1H/4H context. Prefer the retest that allows the entry to sit close to the protected post-sweep swing.
 - For BUY, use the nearest valid protected 15m/30m swing low / SSL sweep extreme / POI invalidation edge that truly invalidates the setup. For SELL, mirror this at the nearest valid protected swing high / BSL sweep extreme / POI invalidation edge.
 - Compare the nearest valid structural anchors first. Use a farther anchor only when the nearer one does NOT invalidate the setup on a candle close. Never choose a distant external swing by default.
@@ -3529,7 +3403,7 @@ Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentag
 - Add a volatility-aware buffer outside the anchor, informed by visible wick/ATR when available and live spread. No universal fixed buffer. Never put SL inside the POI, directly on obvious liquidity, or so close that ordinary spread/noise invalidates it.
 - sl_reason must state exact anchor, timeframe, buffer and why nearer candidates are invalid. If chart resolution cannot support reliable price, return NO_SETUP.
 - "Safe" is relative to setup invalidation; no SL is guaranteed safe. Do not arbitrarily widen/tighten an active trade. Post-entry adjustment must be justified by new structure; BE guidance at 1R, or 1.5R only with a confirming structure shift.
-- If SL loss is above 85% of the $15 cap but remains strictly below $15.00, mark WIDE REVIEW. Exactly $15.00 or more is ineligible. The $15 cap is a final user-defined eligibility filter, not a requirement to force the structural anchor or its buffer inside the cap. If the true anchor + proper buffer is >= $15.00, return WATCH_PENDING / NO_SETUP without executable rejected numeric levels; never remove the buffer or move SL to pass. The app treats Premium/Discount as a weighted quality factor and enforces Killzone for MARKET; SL < 0.8xATR(M15) and TP1 > 3xATR(H1) from OANDA candles are warnings only. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
+- If SL loss is above 85% of the $15 cap but not above $15, mark WIDE REVIEW. The $15 cap is a final user-defined eligibility filter, not a requirement to force the structural anchor or its buffer inside the cap. If the true anchor + proper buffer exceeds $15, still output the full structural levels (app shows NO SETUP + reference-only Trade Execution); never remove the buffer or move SL to pass. The app treats Premium/Discount as a weighted quality factor and enforces Killzone for MARKET; SL < 0.8xATR(M15) and TP1 > 3xATR(H1) from OANDA candles are warnings only. If no defensible nearer SL exists and R:R/entry quality is poor, return NO_SETUP / wait for a better entry. Never squeeze SL merely to reduce displayed risk.
 2) MARKET-REACHABLE TAKE PROFIT:
 - BUY target nearest unswept opposing BSL/EQH/internal swing high first, then external BSL / PDH / PWH / 1H-4H resistance or bearish POI. SELL target nearest unswept opposing SSL/EQL/internal swing low first, then external SSL / PDL / PWL / 1H-4H support or bullish POI.
 - TP1 is the nearest realistic liquidity objective reachable BEFORE a major opposing 4H/1H OB/FVG/supply-demand barrier. Put TP slightly BEFORE that pool for fill likelihood. Do not choose a distant target just to inflate R:R.
@@ -3538,7 +3412,7 @@ Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentag
 - These are RULE-BASED FEASIBILITY SCORES, NOT statistical probabilities, win rates, or guarantees. Never say "80% chance to hit" or imply backtested probability. Label "TP Feasibility Score (%)" only.
 - Prefer TP1 score >=60 for actionable setup. If score <60 or unavailable, return NO_SETUP / wait for a closer, better-supported liquidity objective. Do not inflate scores.
 3) Entry/SL/TP must align with dealing range, Premium/Discount, OTE where visible, FVG/OB, sweep and HTF draw on liquidity. Explain exact level type, timeframe, price and any opposing barrier.
-4) USER-DEFINED FINAL RISK FILTER (MANDATORY): Lot is fixed at 0.01 and contract-size assumption is 100 oz per 1.00 lot. Estimated gross cash risk = |Entry-SL| * 0.01 * 100, excluding spread, commission, swap and slippage. The hard eligibility rule is STRICTLY LESS THAN $15.00. This is a personal execution constraint, NOT an ICT/SMC rule and MUST NOT be used to choose, tighten, widen or move structural SL. First derive and validate the genuine structural Entry/SL/TP, minimum TP1 R:R 1:1.5, entry type, TP feasibility and all chart/data checks. If structural SL risk is >= $15.00, return has_setup=false and WATCH_PENDING / NO_SETUP without executable rejected numeric Entry/SL/TP levels. If risk is < $15.00 and all other checks pass, it may be actionable. Never remove the buffer or squeeze SL to pass this cap.
+4) USER-DEFINED FINAL RISK FILTER (MANDATORY): Lot is fixed at 0.01 and contract-size assumption is 100 oz per 1.00 lot. Estimated gross cash risk = |Entry-SL| * 0.01 * 100, excluding spread, commission, swap and slippage. The user's maximum gross SL risk is $15. This is a personal execution constraint, NOT an ICT/SMC rule and MUST NOT be used to choose, tighten, widen or move structural SL. First derive and validate the genuine structural Entry/SL/TP, minimum TP1 R:R 1:1.5, entry type, TP feasibility and all chart/data checks. If the otherwise-valid structural SL risk is >$15, still return the complete structure-based plan with has_setup=true so the app can show it as NO SETUP + reference-only Trade Execution. If risk <=$15 and all other checks pass, return an actionable setup. Never remove the buffer or squeeze SL to pass this cap.
 5) R:R to TP1 must be at least 1:1.5 for this swing-trading profile; below that is NO_SETUP. Never move structural SL/TP to fix R:R. BE guidance: 1R, or 1.5R only with a new confirming structure shift.
 
 PRECISE XAUUSD SL/TP PROTOCOL:
@@ -3554,30 +3428,26 @@ OUTPUT FORMAT:
 - Do NOT create a long standalone section titled "Risk Management" or repeat generic fixed-lot instructions. Replace it with a concise "Trade Quality & Execution Monitor" containing: setup status (WAIT / PENDING / CONFIRMED), exact missing condition, nearest valid structural invalidation level, SL width classification (NORMAL / WIDE REVIEW), and the next action. Keep fixed lot 0.01 and estimated gross risk as a small informational line only; do not use it to choose or move SL.
 
 OUTPUT:
-- Return has_setup=false and direction=NONE if there is no complete, defensible ICT/SMC setup, chart mismatch, unclear key prices, conflicting/invalid structure, R:R below 1.5, invalid structural SL, unclear active order flow, or gross SL risk >= $15.00 at fixed lot 0.01. For risk >= $15.00, do not return an executable or reference-only numeric Entry/SL/TP plan; return WATCH_PENDING / NO_SETUP. Fixed lot is 0.01. Never alter structural SL/TP to fit a cash-risk amount.
+- Return has_setup=false and direction=NONE if there is no complete, defensible ICT/SMC setup, chart mismatch, unclear key prices, conflicting/invalid structure, R:R below 1.5, invalid structural SL, or unclear market structure. If the setup is otherwise valid but estimated gross SL risk exceeds the user's $15 cap, return has_setup=true with the complete structural plan; the app converts it to NO SETUP and displays reference-only Trade Execution. Fixed lot is 0.01. Never alter structural SL/TP to fit a cash-risk amount.
 - BUY_LIMIT must be below current executable Ask; SELL_LIMIT must be above current executable Bid. The app validates BUY_LIMIT against live Ask and SELL_LIMIT against live Bid. BUY_MARKET entry must match current Ask and SELL_MARKET entry must match current Bid within $0.50, with entry_trigger CONFIRMED. If any condition fails, return NO SETUP.
 - Do not call a pullback zone a confirmed entry trigger. Separate a pending limit idea from a confirmed trigger; do not issue an actionable setup if the required sweep/displacement/structure shift is not evidenced.
 - In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
 
-POI BOUNDS: return poi_low and poi_high = the exact lower and upper price of the FVG/OB used for the entry (numbers only, no text); leave both empty only if no POI. UNMITIGATED POI RULE: a LIMIT entry must use a FRESH, UNMITIGATED FVG/OB. Do not use an FVG/OB that price has already traded into/filled, unless you explicitly mark it PARTIALLY MITIGATED, explain why it is still valid, and lower the quality; otherwise return NO_SETUP. Never chase mid-leg price. LIMIT DISTANCE / STALE-ENTRY RULE (V55.13): the prior direction is the Flow Lock baseline, but its old Entry/SL/TP are NOT locked when the old POI is no longer fresh or the live executable quote is more than $15.00 away from the pending Entry. If the BUY POI has been fully traded through its lower boundary, or the SELL POI fully through its upper boundary, treat that POI as consumed/invalid for a new pending order. In these cases keep the prior BUY/SELL direction as the bias baseline, retire the old pending order, and return WATCH_PENDING (or NO_SETUP if flow is no longer valid) with no executable old levels. Search for a NEW fresh, unmitigated POI in the SAME direction; only issue a new LIMIT at that fresh POI after all structure/risk gates pass. Do not flip direction merely because the old LIMIT expired, and do not convert it into a MARKET order or chase current price. The client also expires pending LIMITs when live quote-to-entry gap exceeds $15.00 or the POI is fully breached.
+POI BOUNDS: return poi_low and poi_high = the exact lower and upper price of the FVG/OB used for the entry (numbers only, no text); leave both empty only if no POI. UNMITIGATED POI RULE: a LIMIT entry must use a FRESH, UNMITIGATED FVG/OB. Do not use an FVG/OB that price has already traded into/filled, unless you explicitly mark it PARTIALLY MITIGATED, explain why it is still valid, and lower the quality; otherwise return NO_SETUP. Never chase mid-leg price.
 
 
 USER'S STRICT EXECUTION RULES (OVERRIDE ANY EARLIER CONFLICTING RISK / POI / OUTPUT INSTRUCTIONS):
-1) MULTI-TIMEFRAME / ACTIVE FLOW DIRECTION: Verify every supplied chart is XAUUSD and the 15m/30m/1H/4H price context is consistent. Clearly report mismatches, unclear labels or conflicting price context; never fabricate certainty. Use 4H/1H to map HTF liquidity, Premium/Discount and major POIs; do NOT let HTF bias dictate direction automatically. Confirmed active order flow on 1H/30m/15m is the primary direction authority. CONFIRMED BULLISH flow (bullish BOS/MSS/CHoCH close + displacement + fresh bullish FVG/OB + demand respect) means plan BUY/BUY_LIMIT at the fresh bullish POI. CONFIRMED BEARISH flow (bearish BOS/MSS/CHoCH close + displacement + fresh bearish FVG/OB + supply rejection) means plan SELL/SELL_LIMIT at the fresh bearish POI EVEN IF HTF IS STILL BULLISH; label COUNTER_TREND_PULLBACK and target nearest realistic liquidity conservatively. Apply mirrored rule to bullish active flow against bearish HTF. Use MARKET only after confirmed 15m/30m retest and entry trigger. If active flow is not confirmed or no fresh defensible POI exists, return WATCH_PENDING / NO_SETUP. HTF conflict requires explicit warning and quality assessment, not an automatic veto.
+1) MULTI-TIMEFRAME / BIAS: Verify every supplied chart is XAUUSD and the 15m/30m/1H/4H price context is consistent. Clearly report mismatches, unclear labels or conflicting price context; never fabricate certainty. Use 4H/1H for primary structural bias (BOS, CHoCH, MSS, HTF liquidity and major FVG/OB); use 30m/15m for pullback and entry timing. Trend-following aligned with HTF bias is the first priority. Countertrend is permitted only at a fresh opposing HTF/MTF POI (e.g. bearish FVG/OB in Premium/Supply for a SELL against bullish HTF, or bullish FVG/OB in Discount/Demand for a BUY against bearish HTF), with clear rejection plus LTF MSS and/or liquidity sweep, and without trading directly into a major opposing HTF demand/supply barrier. Countertrend TP must be conservative and target the nearest realistic liquidity.
 2) FRESH POI / NO MID-RANGE: Prefer fresh FVG/OB not deeply mitigated or invalidated by a strong candle close. Never issue a pending order or immediate entry from the middle of a choppy/range market without a clear POI, liquidity event or structural shift. In that case return WATCH_PENDING, specify the exact trigger condition/level only when verifiable, and do not provide executable order levels. Anti-Jump POI selection: when multiple same-direction FVGs overlap/stack (including a shallow FVG near current price and a deeper cleaner FVG/OB), prefer the deeper, cleaner pullback POI that protects structure and gives a defensible risk distance; do not chase the shallow zone merely because it is closer to current price. The deeper POI must still be valid, fresh and reachable; never invent it.
 3) STRICT RISK CAP AT FIXED 0.01 LOT: Fixed lot is 0.01. Under the stated XAUUSD contract assumption (100 oz per 1.00 lot), gross SL risk = |Entry - SL| × 0.01 × 100 = $1 per $1.00 price move, excluding spread, commission, swap and slippage. The hard requirement is STRICTLY LESS THAN $15.00; risk equal to $15.00 is NOT allowed. Never widen a structurally valid SL just to approach the cap. Never tighten or move SL inside the true structural invalidation to fit the cap. First choose a valid deeper/cleaner POI and recompute Entry while keeping the same valid structural SL anchor and buffer. If no valid entry inside the selected fresh POI can produce gross risk < $15.00, return WATCH_PENDING or NO_SETUP; do not issue an executable setup. Do not output contradictory Entry/SL/TP trade figures when final status is NO_SETUP or WATCH_PENDING. No reference-only trade execution block with rejected numeric levels.
-4) ANTI-FLIP / FLOW LOCK / CROSS-DEVICE CONSISTENCY: Treat a supplied prev_signal, previous scan, pending signal or server-persisted active setup as the canonical baseline. Do NOT change BUY to SELL or SELL to BUY merely because the user pressed Analyze/Scan again, a wick or quote changed, a candle is still forming, only 1–5 minutes elapsed, the app/browser was closed/reopened, or the user switched between iPhone and PC. Keep the same direction while the prior active order flow remains valid. Preserve the old POI, Entry, SL and TP ONLY while that specific POI remains fresh/unmitigated and the pending LIMIT remains executable; if the POI is consumed or the live quote is more than $15.00 from Entry, retire those old levels and return WATCH_PENDING while retaining the direction baseline. Change direction only after NEW evidence occurring after the previous setup timestamp: a meaningful candle CLOSE through its invalidation level, or an opposite BOS/MSS/CHoCH close with displacement and a fresh opposing POI/retest. Do not treat an unclosed candle or minor wick as confirmation. If timestamps/order cannot be verified, preserve the previous plan or return WAIT/NO_SETUP; do not guess. If a legitimate change is confirmed, begin the Khmer summary with CHANGE: and identify the exact new candle time, timeframe, structure event, displacement, POI and invalidation evidence.
+4) ANTI-FLIP / CONSISTENCY: Do not switch BUY to SELL or SELL to BUY between scans because of small wicks or minor price changes. Change direction only after a clear new candle-close BOS/CHoCH/MSS against the prior direction, or a reaction at a new major POI supported by structure. For similar chart states, keep the same primary POI and levels unless visible price/structure materially changes; explain exactly what changed if the setup changes.
 5) REPORT / TERMINOLOGY CONSISTENCY: Entry, SL, TP, SL distance, R:R, fixed lot, gross risk, invalidation and status must agree everywhere in the report. Direction must be exactly BUY or SELL; setup_type must be exactly BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET or NONE. Never write duplicated order labels such as "BUY BUY_LIMIT". Use "Pullback POI / FVG" or "Premium FVG" according to the actual dealing-range location; never call a non-discount level "Discount". If final status is NO_SETUP or WATCH_PENDING, do not present executable order numbers as if approved. Answer in concise, clear Khmer while retaining standard ICT/SMC terms.
 
 ${prevSetupCtx}
 
-OUTPUT FIELDS REQUIRED: trade_style must be exactly TREND_CONTINUATION, COUNTER_TREND_PULLBACK, SCALP, SWING, or NO_TRADE; active_order_flow is a concise Khmer/ICT explanation; poi_freshness must be exactly FRESH_UNMITIGATED, PARTIALLY_MITIGATED, MITIGATED, INVALIDATED, or UNKNOWN; invalidation_level is a numeric price string or UNKNOWN.
-
-ACTIVE ORDER FLOW + TRADE CLASSIFICATION (MANDATORY): Determine the current active order flow from the latest meaningful candle-close structure on 1H/30m/15m, supported by displacement and POI respect. 4H/1H define the map, but do not automatically dictate the immediate trade direction when a confirmed lower-timeframe flow has shifted. If flow is BULLISH and the fresh bullish POI is respected, select BUY / BUY_LIMIT (or BUY_MARKET only after confirmed trigger); if flow is BEARISH and the fresh bearish POI is respected, select SELL / SELL_LIMIT (or SELL_MARKET only after confirmed trigger), even if HTF remains bullish. A bearish LTF flow against bullish HTF is explicitly COUNTER_TREND_PULLBACK with conservative nearest-liquidity TP, not an automatic NO_SETUP. Return active_order_flow as a concise Khmer/ICT description with direction and the exact confirmed/potential evidence; return trade_style as exactly one of TREND_CONTINUATION, COUNTER_TREND_PULLBACK, SCALP, SWING, or NO_TRADE. A countertrend trade requires a fresh opposing POI plus clear rejection and LTF MSS/CHoCH with displacement; target only nearest realistic liquidity and reduce TP ambition. SCALP requires a clearly short-term 15m/30m objective and tighter execution; SWING requires 1H/4H structural support. Return poi_freshness explicitly as FRESH_UNMITIGATED, PARTIALLY_MITIGATED, MITIGATED, INVALIDATED, or UNKNOWN. A primary LIMIT POI must be FRESH_UNMITIGATED; if freshness cannot be established from visible history, do not present it as an approved executable setup. Return invalidation_level as a numeric price string only when a clear structural invalidation is visible; otherwise UNKNOWN. Do not conflate HTF bias with active order flow. Explain any divergence between them.
-
 MANDATORY LEARNING REPORT (DISPLAYED DIRECTLY BELOW THE EXISTING RESULT / NO SETUP SECTION):
 Write a detailed, readable Khmer teaching report using the five dedicated schema fields below. Do not return only a short generic reason. Keep the same real-timeframe order and bullet style requested by the user:
-1) timeframe_analysis_km: four clearly separated bullets: **4H (HTF Context)**, **1H (Structure & POI)**, **30m (MTF Development)**, **15m (Trigger / Execution)**. For each TF describe actual visible price action, trend/structure, relevant swing/liquidity levels, sweep status, FVG/OB zones and relation to current price. Include numeric levels ONLY when directly readable from uploaded charts or supported by OANDA candle evidence. Identify the source timeframe for every level. If screenshot price labels, candles or numeric ticks are too small, cropped or blurry to read, NEVER estimate or invent exact Entry/SL/TP or POI prices. Instead describe the relative structural location and relationship: above/below current price, relative to visible swing high/low, protected wick, FVG/OB boundaries, supply/demand, liquidity pool and invalidation side; mark exact price NOT_VISIBLE / UNKNOWN. Use relative structure + POI evidence rather than guessing numbers. Only provide exact numeric levels after they are independently readable/verified. Distinguish CONFIRMED vs POTENTIAL.
+1) timeframe_analysis_km: four clearly separated bullets: **4H (HTF Context)**, **1H (Structure & POI)**, **30m (MTF Development)**, **15m (Trigger / Execution)**. For each TF describe actual visible price action, trend/structure, relevant swing/liquidity levels, sweep status, FVG/OB zones and relation to current price. Include numeric levels ONLY when directly readable from uploaded charts or supported by OANDA candle evidence. Identify the source timeframe for every level. If unclear, write NOT_VISIBLE / UNKNOWN instead of guessing. Distinguish CONFIRMED vs POTENTIAL.
 2) setup_assessment_km: explain current market state and why final status is BUY/SELL or NO SETUP. Describe what has happened already and whether price is in impulse, pullback, reaction, consolidation or a POI. Explain why buying or selling immediately may be premature when relevant.
 3) setup_diagnostic_km: list key checks as CONFIRMED / WAITING / INVALIDATED / NOT_VISIBLE, with evidence and timeframe. State the exact missing confirmation(s) responsible for NO SETUP. Do not report an indicator as confirmed unless evidence is present.
 4) conditional_plan_km: provide separate **BUY SCENARIO** and **SELL SCENARIO**. For each, specify the POI / price zone only when verifiable, the required trigger sequence (e.g. sweep/rejection, displacement, MSS close, POI retest), entry type (limit vs market) and invalidation logic. Show numeric Entry/SL/TP ONLY when a defensible plan passes all price/structure/risk gates; otherwise describe the conditions and say no executable order yet. Do not turn a conditional scenario into a signal.
@@ -3585,7 +3455,7 @@ Write a detailed, readable Khmer teaching report using the five dedicated schema
 The report MUST remain visible even when the independent validator converts an AI draft into NO SETUP. The validator's final NO SETUP decision is authoritative for trading; retain the educational narrative as context, clearly noting that it is NOT an executable signal. Never invent missing price levels, candles, timeframe events, or a trade plan.
 - Provide entry_y_ratio, sl_y_ratio, tp_y_ratio only when levels are clearly visible on image #1; ratios run top-to-bottom from 0.08 to 0.92. If no valid setup, use 0.5 for all ratios.
 - Avoid certainty language. This is chart interpretation, not a guaranteed signal or financial advice. Never claim a concept is confirmed if the image does not support it.
-- STATUS FORMAT: begin each ict_validation field with exactly one keyword: CONFIRMED, NOT_CONFIRMED, NOT_VISIBLE or NOT_APPLICABLE, then the evidence. AI DECISION MODE: AI selects the setup using the complete chart context and the strategy library; no single optional concept (including sweep, OTE, AMD, IDM, killzone, SMT, Silver Bullet or CE) is a universal mandatory gate. Continuation setups may use trend + valid pullback/retest + continuation evidence without a fresh major sweep. Reversal setups should normally have stronger sweep + displacement + MSS evidence. HTF alignment is a weighted context; clearly opposing HTF structure requires explicit countertrend caution, not an automatic external OANDA veto. Premium/Discount is a weighted quality factor, not an automatic veto by itself, but never invent range boundaries. For LIMIT require a confirmed FVG/OB POI and a valid pending limit price; the retest may still be pending. For MARKET require poi_retest and entry_trigger CONFIRMED on 15m/30m. Retain hard gates for structural SL, TP liquidity, minimum 1:1.5 R:R, price-side validation and gross risk STRICTLY < $15.00. Set direction to exactly BUY or SELL (never append LIMIT/MARKET to direction). Set setup_type to BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NONE. Set detected_symbol explicitly and require XAUUSD/Gold.
+- STATUS FORMAT: begin each ict_validation field with exactly one keyword: CONFIRMED, NOT_CONFIRMED, NOT_VISIBLE or NOT_APPLICABLE, then the evidence. AI DECISION MODE: AI selects the setup using the complete chart context and the strategy library; no single optional concept (including sweep, OTE, AMD, IDM, killzone, SMT, Silver Bullet or CE) is a universal mandatory gate. Continuation setups may use trend + valid pullback/retest + continuation evidence without a fresh major sweep. Reversal setups should normally have stronger sweep + displacement + MSS evidence. HTF alignment is a weighted context; clearly opposing HTF structure requires explicit countertrend caution, not an automatic external OANDA veto. Premium/Discount is a weighted quality factor, not an automatic veto by itself, but never invent range boundaries. For LIMIT require a confirmed FVG/OB POI and a valid pending limit price; the retest may still be pending. For MARKET require poi_retest and entry_trigger CONFIRMED on 15m/30m. Retain hard gates for structural SL, TP liquidity, minimum 1:1.5 R:R, price-side validation and the user's $15 risk cap. Set direction to exactly BUY or SELL (never append LIMIT/MARKET to direction). Set setup_type to BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NONE. Set detected_symbol explicitly and require XAUUSD/Gold.
 - Set pic_check.detected_symbol to the symbol read from the charts (e.g. XAUUSD). If it is not XAUUSD/Gold, set has_mismatch=true.
 
 ${liveText} User note: "${userNote}".
@@ -3619,10 +3489,6 @@ ${picCheckInstruction}`;
               has_setup: { type: "BOOLEAN" },
               direction: { type: "STRING" },
               setup_type: { type: "STRING" },
-              trade_style: { type: "STRING" },
-              active_order_flow: { type: "STRING" },
-              poi_freshness: { type: "STRING" },
-              invalidation_level: { type: "STRING" },
               setup_quality: { type: "STRING" },
               selection_reason_km: { type: "STRING" },
               no_setup_reason_km: { type: "STRING" },
@@ -3698,10 +3564,6 @@ ${picCheckInstruction}`;
               "has_setup",
               "direction",
               "setup_type",
-              "trade_style",
-              "active_order_flow",
-              "poi_freshness",
-              "invalidation_level",
               "setup_quality",
               "selection_reason_km",
               "no_setup_reason_km",
