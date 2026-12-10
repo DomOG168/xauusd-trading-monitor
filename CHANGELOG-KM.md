@@ -1,0 +1,1170 @@
+# CHANGELOG (ថ្មីបំផុតនៅខាងលើ)
+កំណែបច្ចុប្បន្ន V56.6 មើល README.txt។ ការដំឡើង មើល README-KM.txt។
+
+---
+
+## V56.5-INSTITUTIONAL-UPGRADE
+
+V56.5 — INSTITUTIONAL ORDER FLOW UPGRADE
+Base: V56.4.1. Existing UI, lessons, OANDA proxy, push notifications, trade monitor,
+and deployment files are retained.
+
+Implemented in this patch:
+1. Market regime classification (TRENDING_UP, TRENDING_DOWN, RANGE, TRANSITION,
+   INSUFFICIENT_DATA) using confirmed candles, ATR-normalized range, and swing structure.
+2. Liquidity map for equal highs/equal lows using confirmed pivot clusters and an
+   ATR-scaled tolerance. Scanner reports the nearest timeframe's pool context.
+3. Candidate freshness tightened: POI age <= 18 bars and entry distance <= 1.25 ATR.
+   Existing structural SL, risk < $15, and minimum RR 1:1.5 gates remain unchanged.
+4. Scanner metadata now includes H1/H4 regime detail, timeframe liquidity maps,
+   and explicit qualityScoreType=HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE.
+5. Existing BUY/SELL independent candidate evaluation and WATCH_CONFIRMATION_PENDING
+   behavior are preserved. OANDA candle scanning remains separate from screenshot AI.
+
+Not claimed / still requiring dedicated validation:
+- Equal-high/low clustering is an additional context signal, not proof of a sweep.
+- This patch does not claim a statistically validated win rate.
+- A true historical walk-forward backtest needs a defined historical dataset, spread,
+  slippage, fill model, and out-of-sample period. Do not use the heuristic score as
+  a substitute for those measurements.
+- Signal direction locking still depends on the existing shared-signal/Redis workflow;
+  a full reversal-veto state machine requires live regression tests before enabling.
+- No live OANDA/Render test was possible in this build environment.
+
+Validation performed:
+- node --check server.js
+- ZIP integrity test
+- Existing frontend inline-script syntax checks
+
+---
+
+## V56.4-ORDER-FLOW
+
+XAUUSD ICT + SMC — V56.4 ORDER-FLOW BALANCED DIRECTION
+
+Base: V56.3 Countertrend Watch Visibility Fix
+
+Changes:
+1) AI chart-analysis prompt now evaluates BUY and SELL as independent hypotheses on every scan.
+2) Adds an explicit order-flow sequence: liquidity pool -> sweep/breakout distinction -> displacement -> candle-close BOS/CHoCH/MSS -> fresh FVG/OB -> retest/entry.
+3) Explicitly tests BSL/EQH raid + bearish displacement + bearish MSS + fresh bearish POI for countertrend SELLs in an uptrend, and the mirrored BUY case in a downtrend.
+4) HTF alignment is context, not a direction veto or dominant ranking advantage.
+5) Background scanner quality scoring reduces the HTF-alignment bonus and adds a small evidence bonus for sweep/MSS-tagged candidates, so a stronger countertrend order-flow candidate is less likely to be buried solely by trend alignment.
+6) Unconfirmed countertrend ideas remain WATCH / WAITING; this does not authorize an order.
+
+Preserved:
+- Existing UI and other app pages/features.
+- Existing risk cap (< $15 at 0.01 lot), structural SL and minimum 1:1.5 RR checks.
+- Existing OANDA candle scanner, notifications, persistence and deployment configuration.
+
+Validation performed:
+- server.js: node --check passed.
+- All 5 non-empty inline JavaScript blocks: node --check passed.
+- ZIP integrity checked after packaging.
+
+Limitations:
+- No live Render/OANDA/Gemini integration test was performed.
+- No historical OHLC backtest or win-rate validation was performed.
+- Screenshot interpretation still depends on chart visibility and model reasoning. A WATCH is not an executable signal.
+
+
+V56.4.1 — TARGETED DETECTION TUNING
+1) Sweep scan window widened from the latest 18 to 30 confirmed candles. Liquidity is still measured against the preceding 20 candles for each possible sweep.
+2) MSS reference now uses the nearest confirmed internal pivot before the sweep; if no pivot exists, it falls back to the preceding 8-candle local range. This avoids requiring a close beyond the full 25-candle extreme in every case.
+3) Background scanner data provenance is explicitly documented: it evaluates OANDA OHLC candles and is separate from AI screenshot interpretation.
+4) Quality / feasibility scores remain heuristic evidence-ranking values, not win-rate or statistical probabilities. No scoring threshold was converted into a win probability.
+
+Validation:
+- Node syntax check and ZIP integrity check performed.
+- No live OANDA/Render integration test or historical backtest performed.
+
+---
+
+## V56.3
+
+V56.3 — WATCH CANDIDATE VISIBILITY FIX
+
+ផ្អែកលើ V56.2។ រក្សា UI និងមុខងារផ្សេងៗដដែល។
+
+ការកែប្រែ៖
+1) Backend នៅតែស្កេន BUY និង SELL ក្នុង SHORT_TERM / INTRADAY / SWING ដូចមុន។
+2) Candidate ដែលមាន setup structure, fresh POI, structural SL, TP liquidity, risk < $15 និង RR >= 1.5 ប៉ុន្តែមិនទាន់មាន directional confirmation នឹងត្រូវរក្សាជា WATCH_CONFIRMATION_PENDING ជំនួសការបោះចោល។
+3) Confirmed candidate នៅតែមានអាទិភាពលើ pending watch។ Push សម្រាប់ pending watch ត្រូវបានសម្គាល់ថា CONFIRMATION PENDING និងមិនមែន trade entry។
+4) Frontend Auto Market Scanner មិនបិទ WATCH ទៀតទេ ពេល M15/M30 ស្របគ្នា ប៉ុន្តែ H1/H4 ផ្ទុយទិស។ វាបង្ហាញ COUNTER-TREND WATCH និងប្រាប់ថាមិនទាន់ Confirmed។
+
+ចំណាំ៖
+- ការកែនេះមិនបន្ធូរ risk cap, RR ឬ structural setup requirements ទេ។
+- មិនធានាថានឹងរកឃើញគ្រប់ setup ពី screenshot TradingView ព្រោះ background scanner ប្រើ OANDA candles។
+- ត្រូវសាកល្បង Demo និងពិនិត្យ log/status endpoint /api/background-scanner-status។
+- មិនទាន់មាន historical backtest ឬ live OANDA/Render integration test ក្នុង environment នេះទេ។
+
+---
+
+## V56.2
+
+XAUUSD V56.2 — Adaptive Setup Quality & Scanner Validation
+
+Base: V56.1 Adaptive Engine Accuracy & Scanner Fix.
+
+Changes in this build:
+1. Background scanner evaluates BUY and SELL for SHORT_TERM (M15/M30), INTRADAY (M30/H1), and SWING (H1/H4).
+2. Adds a separate TREND_CONTINUATION candidate family based on established directional swing structure, candle-close BOS/displacement, and a fresh unmitigated FVG or Order Block.
+3. Keeps LIQUIDITY_REVERSAL as a separate family requiring a liquidity wick sweep, directional displacement, candle-close MSS, and a fresh unmitigated FVG or Order Block.
+4. Higher timeframe confirmation is directional/structural confirmation; it no longer must independently produce a complete entry setup. When either H1 or H4 opposes the candidate, both M15 and M30 must independently confirm the direction.
+5. Adds explicit OB freshness state in the browser OANDA evidence engine and allows fresh OB OR fresh FVG to satisfy the counter-trend POI check.
+6. Entry construction still requires correct limit side, ATR reachability (<= 1.5 x ATR), structural SL, gross risk < $15 at fixed lot 0.01, and TP1 RR >= 1.5 to a detected opposing liquidity pool.
+7. Quality score is an evidence ranking only, not a predicted win rate.
+
+Preserved:
+- Existing UI, lessons, service worker, config, package/deployment files, and other project assets.
+- Existing OANDA, Redis Flow Lock, trade monitor, journal, push notification, and AI analysis flows.
+- Existing fixed lot and risk constraints.
+
+Validation performed:
+- JavaScript syntax checks and archive integrity checks.
+- Synthetic unit tests for POI freshness and directional confirmation helpers.
+- File comparison against V56.1: only index.html, server.js, and this new README are changed.
+
+Not performed:
+- No live Render/OANDA/Gemini/Upstash integration test.
+- No historical backtest or measured win-rate study. Do not treat quality score as win probability.
+
+---
+
+## V56.1
+
+XAUUSD V56.1 — ADAPTIVE ENGINE ACCURACY & SCANNER FIX
+
+Base: user-uploaded V56.0 xauusd_v56_0_adaptive_all_timeframe_foundation.zip
+
+Scope: only index.html and server.js were updated from V56.0. All other files are preserved byte-for-byte. This README documents V56.1.
+
+Changes:
+1) FVG freshness state is now differentiated:
+   - FRESH: no subsequent candle has entered the FVG.
+   - PARTIALLY_MITIGATED: price has entered the near edge but has not traversed the full zone.
+   - FILLED: price has traversed the full FVG zone.
+   - The background scanner only accepts FRESH FVGs for new LIMIT candidates.
+2) Scanner checks three execution/confirmation pairs:
+   - SHORT_TERM: M15 execution + M30 confirmation.
+   - INTRADAY: M30 execution + H1 confirmation.
+   - SWING: H1 execution + H4 confirmation.
+   It evaluates both BUY and SELL for each horizon. A candidate must independently validate on both timeframes in its pair.
+3) Entry freshness/reachability:
+   - New scanner LIMIT candidates must remain on the correct side of the current execution candle close.
+   - Entry gap must be no greater than 1.5 x ATR(14) for the execution timeframe.
+   - Existing gross risk rule remains strictly below $15 at fixed lot 0.01; RR minimum remains 1:1.5.
+4) Candidate evidence score is explicitly a deterministic evidence score, not a win-rate estimate. It combines MSS/sweep recency, RR, fresh FVG, paired-timeframe confirmation and HTF context.
+5) OANDA independent validator now treats either opposing H1 OR opposing H4 bias as countertrend context. In that case both M15 and M30 must independently show a recent complete same-direction sweep/displacement/MSS sequence with a FRESH FVG. The status label and hard-pass decision use the same effective confirmation rule.
+
+Preserved:
+- Existing UI, OANDA feed, Gemini chart analysis, push subscription flow, journal, learning pages, Reset, Flow Lock, trade monitor, fixed lot, risk and RR constraints.
+- Existing app files other than index.html and server.js remain unchanged from V56.0.
+
+Validation:
+- server.js Node syntax check passed.
+- All non-empty inline JavaScript blocks in index.html passed Node syntax checks.
+- ZIP integrity checked.
+- Archive compared with V56.0: only index.html, server.js and this new README-V56.1-KM.txt differ/add.
+
+Not performed:
+- No live Render/OANDA/Gemini/Upstash test.
+- No historical backtest or forward-test. Scanner output and evidence scores are not a guarantee of profitable trades.
+- Scanner uses the supplied OANDA M15/M30/H1/H4 candles only; it does not invent M5 data.
+
+---
+
+## V56.0
+
+XAUUSD V56.0 — ADAPTIVE ALL-TIMEFRAME FOUNDATION
+
+Base: user-uploaded xauusd_v55_14_entry_freshness_stability_fix(2).zip
+
+Scope (only index.html and server.js were modified; all other original files are preserved byte-for-byte):
+
+1) Adaptive direction evaluation
+- AI strategy prompt now classifies market regime as TRENDING_UP, TRENDING_DOWN, RANGE or TRANSITION using visible structure and candle closes.
+- Each scan is instructed to evaluate BUY and SELL scenarios, not to infer trade direction from HTF trend alone.
+- Continuation and counter-trend reversal scenarios are both considered. Counter-trend requires stronger evidence: fresh opposing POI, rejection/sweep, displacement and candle-close MSS/CHoCH; M15 and M30 confirmation is required when both are available.
+- Opportunity horizon is described as SHORT_TERM (15m/30m), INTRADAY (30m/1H), or SWING (1H/4H), based only on supplied chart evidence. No missing timeframe is fabricated.
+
+2) Independent OANDA evidence validator
+- Removed the unconditional H1+H4 opposing-bias veto for counter-trend candidates.
+- When both H1 and H4 oppose the proposed direction, the validator now requires BOTH M15 and M30 to independently show a recent complete same-direction sweep/displacement/MSS/FVG sequence.
+- Counter-trend is labelled in the evidence reasons and remains subject to freshness, TP liquidity, score, risk and all existing execution gates.
+
+3) Background scanner
+- Evaluates both BUY and SELL on every scan instead of first requiring H1 and H4 to agree on one direction.
+- Requires matching valid M15 and M30 candidates for a direction.
+- Adds market-regime, bias-relation and deterministic quality-score metadata to the selected watch candidate.
+- Risk boundary is now strictly below $15; exactly $15 is rejected (risk >= 15).
+
+4) Consistency
+- Removed the conflicting legacy prompt instruction that allowed a reference-only trade plan when gross risk exceeded the $15 cap. Prompt now agrees with the independent validator: >= $15 is WATCH_PENDING / NO_SETUP with no executable levels.
+- Existing UI, OANDA price feed, push subscription flow, learning report, journal, Reset, fixed lot and trade monitor were not intentionally redesigned.
+
+Validation performed:
+- server.js Node syntax check passed.
+- All 10 inline JavaScript blocks in index.html passed Node syntax checks.
+- ZIP integrity verified.
+- Only index.html and server.js differ from the supplied V55.14 archive; README-V56.0-KM.txt is newly added.
+
+Not performed:
+- No live Render/OANDA/Gemini/Upstash test.
+- No historical backtest or forward-test. Quality scores are deterministic evidence scores, not win probabilities.
+- Background scanner uses M15/M30 execution confirmation with H1/H4 context; it does not invent M5 or other unavailable candle data.
+
+---
+
+## V55.14
+
+XAUUSD V55.14 — ENTRY FRESHNESS + SCAN STABILITY FIX
+
+Based on the user-uploaded best version.zip. Only index.html and server.js are modified; all other original archive files are copied unchanged.
+
+Changes:
+- BUY_LIMIT / SELL_LIMIT must remain on the correct executable side and within $15.00 of current OANDA Ask/Bid. This is a pending-entry freshness guard, not the SL risk cap.
+- LIMIT requires verifiable POI low/high bounds and entry inside that POI.
+- Retire a LIMIT if price has fully traded through the POI. Preserve the prior BUY/SELL direction reference; do not force a direction flip.
+- Repeated-scan prompt distinguishes direction lock from entry lock: old levels are not permanent and must be revalidated.
+- Cached analyses are not reused as active signals after freshness checks fail, including when no API key is available.
+- Persist POI bounds in local/shared signal state for cross-scan and cross-device context.
+- Unified conflicting prompt instructions so gross SL risk must be strictly less than $15.00; exactly $15.00 is rejected, consistent with the validator.
+- Gemini temperature was already 0.0; retained.
+
+Validation: server.js and all inline JavaScript syntax checks passed; ZIP integrity verified. No live Gemini/OANDA/Render test was performed.
+
+---
+
+## V55.13
+
+V55.13 — Active Flow + Fresh LIMIT Entry Guard
+
+មូលហេតុដែលកែ៖ V55.12 រក្សា Flow Lock បាន ប៉ុន្តែ LIMIT ចាស់អាចនៅតែបង្ហាញជាសកម្ម ទោះតម្លៃទីផ្សាររត់ឆ្ងាយពី Entry ឬ POI ត្រូវបានឆ្លងកាត់រួចហើយក៏ដោយ។
+
+ការកែប្រែ (មានតែ index.html ប៉ុណ្ណោះដែលបានកែពី V55.12):
+1. រក្សា BUY/SELL direction ជា Flow Lock baseline ដដែល។ ការផុតសុពលភាពរបស់ LIMIT មិនបង្កឱ្យប្តូរទិសដោយស្វ័យប្រវត្តិទេ។
+2. បន្ថែម LIMIT gap guard៖ បើ live executable quote ឆ្ងាយពី Entry លើស $15.00 នោះ LIMIT ចាស់ត្រូវបានចាត់ទុកថាផុតសុពលភាព។
+3. បន្ថែម POI breach guard៖ BUY POI ត្រូវបានចាត់ទុកថាអស់សុពលភាព បើ Bid ឆ្លងកាត់ poi_low; SELL POI បើ Ask ឆ្លងកាត់ poi_high។
+4. Trade Monitor លុប pending LIMIT ដែលផុតសុពលភាព ហើយបង្ហាញថាត្រូវរង់ចាំ Fresh POI ថ្មី។
+5. Execution panel មិនបង្ហាញ Entry/SL/TP ចាស់ជាការបញ្ជាទិញដែលអាចអនុវត្តបានទៀតទេ នៅពេល LIMIT ផុតសុពលភាព។
+6. AI prompt បែងចែក Direction Lock និង Entry/POI freshness ឱ្យដាច់ពីគ្នា៖ រក្សាទិស ប៉ុន្តែបោះបង់ levels ចាស់ និងស្វែងរក POI ថ្មីក្នុងទិសដដែល។ មិន chase និងមិនបម្លែងទៅ MARKET ដោយស្វ័យប្រវត្តិ។
+
+ចំណាំ៖ $15.00 ជា client-side maximum distance guard សម្រាប់ pending LIMIT មិនមែនជាការធានាថា POI មានសុពលភាពទេ។ ត្រូវពិនិត្យ POI freshness និង structure ផងដែរ។
+
+Validation: JavaScript syntax / ZIP integrity / unchanged-file comparison ត្រូវពិនិត្យមុនចែកចាយ។ មិនទាន់ធ្វើ live test ជាមួយ Render, OANDA ឬ Gemini ទេ។
+
+---
+
+## V55.12
+
+V55.12 — ACTIVE ORDER FLOW PROMPT CONSISTENCY FIX
+
+Base: xauusd_v55_11_active_flow_fresh_poi_final.zip
+
+Changes:
+1. Active Order Flow is explicitly the primary direction authority; 4H/1H are the market map, not automatic BUY/SELL commands.
+2. Confirmed Bullish Flow -> BUY / BUY_LIMIT at a fresh bullish POI; MARKET only after confirmed retest and trigger.
+3. Confirmed Bearish Flow -> SELL / SELL_LIMIT at a fresh bearish POI even when HTF remains bullish; classify as COUNTER_TREND_PULLBACK and use conservative nearest-liquidity TP.
+4. Replaced the conflicting HTF-first / countertrend-lower-priority instruction in USER'S STRICT EXECUTION RULES.
+5. Expanded Flow Lock prompt: no flips from repeated scans, 1–5 minute candle/wick noise, app restarts, or switching between iPhone and PC. Require new post-setup candle-close structural evidence.
+6. Added explicit screenshot fallback: if numeric labels are unreadable, describe relative structure/POI location and mark exact levels NOT_VISIBLE/UNKNOWN instead of guessing.
+7. Unified all prompt risk instructions to STRICTLY LESS THAN $15.00. Exactly $15.00 is rejected. No rejected numeric trade plan is to be returned as executable/reference-only.
+8. Updated server background scanner to reject risk rounded to cents at >= $15.00.
+
+Files modified:
+- index.html
+- server.js
+
+All other files from V55.11 are copied byte-for-byte.
+UI, Gemini configuration, API endpoints, timeout settings, and existing Redis Flow Lock implementation were not intentionally changed.
+
+Validation performed:
+- server.js passed node --check
+- all non-empty inline JavaScript blocks in index.html passed node --check
+- ZIP integrity verified
+- Existing archive file hashes compared; only index.html and server.js changed
+- New README-V55.12-KM.txt added
+
+Limitations:
+This is static/code validation only. Live Gemini, OANDA, Render, and Upstash Redis behavior must still be tested after deployment.
+
+---
+
+## V55.11
+
+V55.11 — Active Flow / Fresh POI / Risk Consistency Fix
+
+កែពី V55.10 ដោយរក្សា UI និងមុខងារចាស់។
+
+ការកែ៖
+1) POI Freshness = UNKNOWN មិនអាចអនុម័ត BUY LIMIT / SELL LIMIT ទេ។ ត្រូវមានប្រវត្តិ Chart ដែលបញ្ជាក់ FRESH_UNMITIGATED ជាមុន។
+2) POI MITIGATED / INVALIDATED ត្រូវបានបដិសេធ។ PARTIALLY_MITIGATED ឬ UNKNOWN សម្រាប់ MARKET ត្រូវការការបញ្ជាក់ Retest + Entry Trigger + MSS + Displacement ទាំងអស់។
+3) Flow Lock ខាង Client ត្រូវការលំដាប់ post-lock ដែល complete, មាន displacement + MSS និង FVG/OB ថ្មី ឬ Candle Close M15/M30 ហួស Invalidation។ ធ្វើឱ្យលក្ខខណ្ឌស្របគ្នាជាមួយ Server។
+4) Server បដិសេធ POI freshness enum មិនត្រឹមត្រូវ និង LIMIT ដែលមិនមែន FRESH_UNMITIGATED។ Server នៅតែទទួល MARKET UNKNOWN/PARTIAL តាមការផ្ទៀងផ្ទាត់ Client ដាច់ដោយឡែក។
+5) អនុញ្ញាត SCALP តែនៅពេល 15m/30m Active Flow និង Trigger ច្បាស់។ SWING នៅតែជាចំណូលចិត្ត។ ដកការណែនាំចាស់ “Do not scalp” ដែលផ្ទុយនឹង Trade Style SCALP។
+6) កែ Prompt ដែលផ្ទុយគ្នាអំពី Risk >= $15៖ ត្រូវជា WATCH_PENDING / NO_SETUP ហើយមិនបង្ហាញលេខដែលត្រូវបដិសេធជាផែនការ Entry អាចអនុវត្តបាន។ កូដ Validation ដើមនៅតែប្រើ Strict < $15.00។
+
+ឯកសារដែលបានកែ៖ index.html និង server.js។ UI, Gemini model, retry, timeout, OANDA endpoints និង service worker មិនបានកែ។
+
+កម្រិតសុពលភាព៖ ពិនិត្យ Syntax និង ZIP integrity ក្នុង local environment ប៉ុណ្ណោះ។ មិនទាន់មាន Live integration test ជាមួយ Gemini, OANDA, Render ឬ Upstash Redis របស់អ្នកទេ។ Server validation ទទួល Flow Evidence ដែល Client ផ្ញើ; វាមិនមែនជា independent candle verification ពី Server ទេ។
+
+---
+
+## V55.10
+
+V55.10 — កែតែច្បាប់ទាំង 5 លើ V55.9 ដើម (Gemini មិនប៉ះ)
+
+គោលដៅ៖ ឱ្យ Order ត្រឹមត្រូវតាមច្បាប់ ហើយមិនបដិសេធ Setup ដែលគួរចូល។ មានតែ index.html ប្រែ។ ការកែ Gemini (V55.9.1) មិនត្រូវបានដាក់បញ្ចូលទេ។
+
+ច្បាប់ទី 2 (POI Fresh) + ទី 3 (SL ហួសគែម POI)
+- POI = MITIGATED / INVALIDATED → NO SETUP (ធ្លាប់ត្រូវប៉ះ/ទម្លុះ)។
+- POI = PARTIALLY_MITIGATED → ប្រើបានតែ Market Entry ដែលមាន Retest + Entry Trigger + MSS + Displacement បញ្ជាក់។
+- POI = UNKNOWN (AI មិនអាចបញ្ជាក់ពីប្រវត្តិ Chart) → ពីមុន LIMIT ត្រូវបដិសេធទាំងអស់ ឥឡូវអនុញ្ញាតជាមួយការព្រមាន និង Quality ទម្លាក់ទៅ MODERATE (Market ត្រូវការ Retest បញ្ជាក់)។ ច្បាប់របស់អ្នកហាមតែ POI ដែលដឹងថាត្រូវប៉ះរួច មិនបានហាម UNKNOWN ទេ។
+- ថ្មី៖ បើ AI រាយការណ៍ poi_low/poi_high ត្រឹមត្រូវ LIMIT Entry ត្រូវនៅក្នុង POI (±$0.75) ហើយ SL ត្រូវនៅហួសគែមឆ្ងាយនៃ POI (BUY: ក្រោម poi_low, SELL: លើ poi_high)។ បើអត់ → NO SETUP ដើម្បីកុំឱ្យ Order ខុសទីតាំង។ បើគ្មានព្រំដែន POI ការពិនិត្យនេះរំលង។
+
+ច្បាប់ទី 4 (Flow Lock)
+- ប្តូរទិសបានពេល OANDA M15/M30 ឃើញ MSS/CHoCH + Displacement ទិសថ្មី ដែលកើតក្រោយពេលទិសមុនចាប់ផ្តើម (មិនត្រូវការ Sweep ឬ FVG/OB ទៀត ព្រោះអត្ថបទច្បាប់មិនតម្រូវ) ឬ candle បិទហួស Invalidation Level។
+- បើ OANDA candles មិនត្រៀម → ព្រមាន មិនរារាំងទៀត (ពីមុនរារាំងទាំងអស់)។
+- Lock គ្មានកំណត់ពេល និងចែករំលែក PC/ទូរស័ព្ទតាម Redis ដូច V55.9។
+
+ច្បាប់ទី 5 (របាយការណ៍)
+- ជំនួស "BUY BUY_LIMIT", "SELL SELL_LIMIT", "BUY_LIMIT" ក្នុងអត្ថបទបង្ហាញទាំងអស់ដោយ "BUY LIMIT" / "SELL LIMIT" / "BUY MARKET" ដោយកូដ មិនពឹងលើ AI។
+
+មិនបានកែ៖ ច្បាប់ទី 1 (Counter-Trend TP ខ្លី, Scalp, Swing នៅ prompt + gate ដើម), ច្បាប់ទី 3 ហានិភ័យ < $15.00 (កូដដើម), Gemini retry/model/timeout (រក្សា V55.9: retry 0, model តែមួយ, 45 វិនាទី), server.js, config.js។
+
+ការតេស្ត៖ syntax; unit test ច្បាប់ POI/freshness 10 ករណី, flow-lock decision 6 ករណី, order labels 6 ករណី។ មិនទាន់តេស្តជាមួយ Gemini/OANDA ពិត ហើយមិនទាន់ដឹងថាចំនួន Setup កើនឡើងប៉ុណ្ណាក្នុងការពិត។
+
+---
+
+## V55.6
+
+V55.6 — Anti-Flip ដំណើរការពិតប្រាកដ + បញ្ចូល V55.5 + លុប "$10–$13"
+
+មូលដ្ឋាន៖ xauusd_v55_4_1_strict_execution_rules_only.zip (ច្បាប់ទាំង 5 ក្នុង prompt រក្សាដូចដើម)។ ឯកសារផ្សេង (config.js, lessons.html, service-worker.js, strategy, OANDA veto) មិនប្តូរ។
+
+1) Anti-Flip (ច្បាប់ទី 4)
+- បញ្ហា៖ ច្បាប់ទី 4 ជាអត្ថបទក្នុង prompt ប៉ុន្តែ AI មិនដឹងថា scan មុនបាននិយាយអ្វី (ព័ត៌មានមុនត្រូវបានផ្ញើតែពេល Trade WAITING/ACTIVE)។
+- ដំណោះស្រាយ៖
+  a) App រក្សា "scan ចុងក្រោយ" (ទិស, Entry/SL/TP, approved ឬ NO SETUP, ម៉ោង, តម្លៃ) ក្នុង localStorage key xauusd_last_scan_v1 ដាច់ដោយឡែក ដូច្នេះ Reset/Clear មិនលុបវា។ ប្រើបានរហូតដល់ 90 នាទី (window.ANTI_FLIP_MINUTES ជាជម្រើស) ឬរហូតតម្លៃបិទទម្លុះ SL ចាស់។
+  b) Scan ថ្មីរាល់ដងទទួលបរិបទ "PREVIOUS SCAN" ក្នុង prompt (រក្សាទិស/POI/កម្រិតដដែលលើកលែងតែមាន CHoCH/MSS ឬ POI ធំថ្មី; បើប្តូរ AI ត្រូវចាប់ផ្តើមដោយ "CHANGE:" ហើយប្រាប់អ្វីដែលប្តូរ)។ ពេលមាន Trade ដែលកំពុង WAITING/ACTIVE បរិបទ Trade នោះនៅអាទិភាពដដែល។
+  c) ការពារក្នុងកូដ៖ បើទិសថ្មីផ្ទុយពី scan មុន ត្រូវតែមាន OANDA M15/M30 sequence ពេញលេញ (Sweep→Displacement→MSS→FVG/OB) ក្នុងទិសថ្មី ដែលកើតក្រោយពេលទិសមុនចាប់ផ្តើម។ បើអត់ → NO SETUP "Anti-Flip" ហើយ scan នោះមិនសរសេរជាន់ memory។ បើ OANDA candles មិនត្រៀម → អនុញ្ញាតជាមួយការព្រមាន។
+  d) បើ model ចម្បងមិនទំនេរ ហើយប្រើ model ជំនួស App បង្ហាញការព្រមាន (analysis_meta.fallbackModel)។
+- ដែនកំណត់៖ memory ស្ថិតក្នុង browser នីមួយៗ (PC និងទូរស័ព្ទមិនចែករំលែក); បើទីផ្សារប្តូរពិតតាមរយៈ CHoCH ដែល OANDA មិនចាប់ (ហួស 12 bars ឬ candles មិនគ្រប់) អាចត្រូវរារាំងខុស — បន្ទាប់ពី 90 នាទី ឬពេលតម្លៃបំបែក SL ចាស់ memory ផុតកំណត់។
+
+2) ច្បាប់ទី 3៖ លុបប្រយោគ "Preferred natural risk range is $10.00–$13.00" ដែលមិនមានក្នុងអត្ថបទរបស់អ្នក។ ច្បាប់ < $15.00 និងកូដ (>= $15 → NO SETUP) រក្សាដដែល។
+
+3) បញ្ចូលការកែ V55.5 (zip នេះមិនមាន)៖
+- រង់ចាំ OANDA candles ដល់ 4 វិនាទី មុន validator។
+- Cache TTL 20 នាទី + ផ្ទៀងផ្ទាត់ម្តងទៀតជាមួយ Bid/Ask (Trade WAITING/ACTIVE ដដែលបើកដូចដើម)។
+- server.js: Rate limit 120 → 300/នាទី; candle 30 → 60។
+
+ការតេស្ត៖ syntax គ្រប់ inline script/server/config/service-worker; unit test តក្កវិជ្ជា Anti-Flip (save/restore, dirSince, flip decision 7 ករណី, blocked flip មិនសរសេរជាន់, TTL, invalidation, direction NONE) និង cache staleness 8 ករណី។ មិនទាន់តេស្តជាមួយ Gemini/OANDA/Render ពិត ហើយមិនទាន់ដឹងថាការ scan ស្ថិរភាពប៉ុណ្ណាក្នុងការពិត។ ត្រូវ deploy server.js ទៅ Render សម្រាប់ rate limit។
+
+---
+
+## V55.5
+
+V55.5 — កែ 3 ចំណុចលើ V55.4.1 (មិនប៉ះអ្វីផ្សេង)
+
+មូលដ្ឋាន៖ xauusd_v55_4_1_khmer_text_preserve_fix_1.zip។ ឯកសារផ្សេង (config.js, lessons.html, service-worker.js, strategy, OANDA veto តូច, Language Lock) រក្សាដូចដើម។
+
+1) រង់ចាំ OANDA candles មុនពិនិត្យ
+- បន្ទាប់ពី Gemini ឆ្លើយ App រង់ចាំ candles ដល់ 4 វិនាទី មុនដំណើរការ validator។ ពីមុន candles ទាញស្របគ្នា ហើយ validator អាចរត់មុនវាមកដល់ ធ្វើឱ្យ veto មិនដំណើរការស្ងាត់ៗ។ បើ candles មិនមកក្នុង 4 វិនាទី App បន្តដូចដើម (ទិន្នន័យ UNVERIFIED មិន veto)។
+
+2) Cache TTL 20 នាទី + ផ្ទៀងផ្ទាត់ម្តងទៀត
+- រូបភាពដូចគ្នាប្រើលទ្ធផលចាស់បានតែពេលវាថ្មីជាង 20 នាទី (window.CACHE_MAX_AGE_MIN ជាជម្រើស លំនាំដើម 20) ហើយនៅអនុវត្តបានជាមួយ Bid/Ask បច្ចុប្បន្ន៖ Limit នៅខាងត្រូវ, តម្លៃមិនទាន់បំបែក SL, មិនទាន់ដល់ TP, Market នៅក្នុង $0.50 ពី quote។
+- បើចាស់ ឬលែងអនុវត្តបាន៖ មាន API Key → វិភាគថ្មី (ប្រៀបធៀបជាមួយលទ្ធផលចាស់); គ្មាន Key → បង្ហាញលទ្ធផលចាស់ជាមួយការព្រមាន "កុំប្រើជា Signal"។
+- Trade ដែលកំពុង WAITING/ACTIVE សម្រាប់ Signal ដដែល បើកឡើងវិញដូចដើមជានិច្ច (មិនត្រូវ re-run ជំនួស)។
+- បើគ្មាន live Bid/Ask ការពិនិត្យតម្លៃរំលង (ពិនិត្យតែអាយុ)។
+
+3) Rate limit (server.js)
+- ទូទៅ 120 → 300 ក្នុងមួយនាទី/IP; candle endpoints 30 → 60។
+
+ការតេស្ត៖ syntax (5 inline script, server.js, config.js, service-worker.js); តេស្តតក្កវិជ្ជា cache staleness ជាមួយ 8 ករណី។ មិនទាន់តេស្តជាមួយ Gemini/OANDA/Render ពិត ហើយមិនមែន backtest ទេ។ ត្រូវ deploy server.js ទៅ Render សម្រាប់ចំណុចទី 3។
+
+---
+
+## V55.4
+
+V55.4 — LANGUAGE, SIGNAL CONSISTENCY & GEMINI RELIABILITY FIX
+
+This update is based on the complete V55.3 archive. Existing application files, lessons, API routes, OANDA scanner, journal, active-trade monitor, risk rules, and strategy prompts are retained; changes are targeted to the reported defects.
+
+1) Chart price vs live quote:
+- Pic Check no longer rejects an otherwise valid historical screenshot only because its visible last price differs from the current OANDA quote.
+- Symbol, chart validity, and requested timeframe checks remain.
+- The screenshot price and live quote are treated as separate timestamps/context.
+
+2) Final signal/report consistency:
+- Every application-level NO SETUP decision now sets an explicit final status and reason.
+- The teaching report's setup assessment, diagnostic, and conditional plan are synchronized with the final validator result.
+- The rendered report repeats the final NO SETUP state and reason; it must not look like an actionable order after a validation failure.
+- Entry/SL/TP are cleared from the executable signal when the validator rejects it.
+
+3) Khmer language protection:
+- Detect Thai script and common Vietnamese diacritics/phrases in AI output.
+- Request one language-only repair while instructing the model to preserve all prices, evidence, direction, and decision.
+- If foreign-language text remains, hide that affected explanation with a Khmer-safe message rather than displaying Thai/Vietnamese text.
+
+4) Gemini reliability and error display:
+- Per-request timeout increased from 16s to 24s.
+- One bounded retry is enabled for transient overload, timeout, and network errors before trying the configured fallback model.
+- User-facing errors are shown in Khmer with technical details collapsed; raw API text is HTML-escaped.
+- API failure never fabricates a new trade signal.
+
+5) Existing behavior retained:
+- SHA-256 image-content cache and saved analysis reuse.
+- Reset clears the current visual/trade session but keeps exact-image analysis cache.
+- Fresh analysis remains explicit and records model/time/live-price snapshot.
+- Fixed lot 0.01, user's $15 gross-risk limit, structural SL/TP checks, minimum R:R 1:1.5, OANDA informational context / configured contradiction check, lessons, scanner, alerts, and journal are retained.
+
+Validation performed for this archive:
+- All 10 inline JavaScript blocks pass `node --check`.
+- `server.js` and `service-worker.js` pass `node --check`.
+- ZIP integrity and source-file inventory checked.
+- No live Gemini/OANDA request or production deployment was performed. Test on demo before live use.
+
+---
+
+## V55.3
+
+V55.3 — CHART CONSISTENCY & RESET CACHE FIX
+
+- Exact SHA-256 fingerprint of uploaded image content + mode/timeframe/note.
+- Same exact chart set reuses the saved, validated analysis after Reset or re-upload.
+- Reset clears visible images/current trade session but preserves analysis cache.
+- Re-Run button is now a genuine fresh analysis action.
+- Fresh analysis records model name, analysis timestamp and live-price snapshot.
+- Fresh result is compared with previous saved result (direction/setup/entry/SL/TP).
+- Cached result reuse warns when live price has moved at least $2 from the original snapshot.
+- API key is required only for a fresh Gemini request; cached result can be reopened without it.
+
+Safety note: identical screenshots do not guarantee that a previously saved setup remains executable after the live market moves. Check the stored timestamp and price-drift warning before any manual trade.
+
+---
+
+## V55.2
+
+V55.2 — Candle Diagnostics, Narrow OANDA Contradiction Check, DST Sessions & ICT Lessons
+
+មូលដ្ឋាន៖ V55.1 Khmer Language + Faster Analysis។ កំណែនេះរក្សា UI និងមុខងារដើម រួមមាន Scanner, Watch Alert, Notifications, Journal, Risk, OANDA និង Gemini integration។
+
+ការកែប្រែ៖
+1) Candle diagnostics៖ ពិនិត្យចំនួន Candle, OHLC validity, chronological order និង freshness សម្រាប់ M15/M30/H1/H4។ ស្ថានភាពបង្ហាញក្នុង OANDA ICT/SMC panel។ ទិន្នន័យមិន Fresh/មិនគ្រប់/មិនត្រឹមត្រូវ ត្រូវចាត់ទុកជា UNVERIFIED ហើយមិនអាចប្រើបដិសេធ AI Signal បាន។
+2) Candle API rate limit៖ បន្ថែមកម្រិតដាច់ដោយឡែក 30 requests/IP/minute សម្រាប់ OANDA candle/history endpoints បន្ថែមលើ general rate limit 120 requests/minute។
+3) OANDA narrow veto៖ អនុញ្ញាត NO SETUP ពី OANDA តែក្នុងករណី Candle data គ្រប់គ្រាន់ និង Fresh ហើយមាន complete opposite-direction sequence ថ្មីជាង complete same-direction sequence ដែលនៅ Fresh ក្នុង 12 bars ចុងក្រោយ។ បើគ្មាន same-direction sequence សម្រាប់ប្រៀបធៀប ឬ data មិនគ្រប់/មិន Fresh គឺ UNVERIFIED មិន veto។ H1/H4 conflict តែមួយឯងមិន veto។
+4) DST-aware Silver Bullet clock៖ Code ប្រើ IANA timezone America/New_York។ Windows៖ London 03:00–04:00, New York AM 10:00–11:00, New York PM 14:00–15:00 តាម New York local time។ បញ្ជូនកាលបរិច្ឆេទ, EST/EDT និង ACTIVE/UPCOMING/PASSED status ទៅ Gemini prompt។
+5) Strategy execution playbooks៖ បញ្ជាក់ model, timeframe, POI/zone, trigger, entry type, structural invalidation/SL និង liquidity TP សម្រាប់ Silver Bullet, Turtle Soup, Unicorn, CE, DOL, Opening Range, OTE, Breaker/Mitigation និង FVG continuation។ IFVG, BPR, Propulsion/Rejection Block និង Liquidity Void ជា supporting confluence optional ប៉ុណ្ណោះ។
+6) SMT៖ ត្រូវសម្គាល់ NOT_AVAILABLE ព្រោះ app ផ្ដល់តែ XAUUSD បើគ្មាន second synchronized instrument feed/image។
+7) Lessons៖ បន្ថែមមេរៀន 5៖ Silver Bullet, Turtle Soup, Unicorn Model, Consequent Encroachment និង Draw on Liquidity។
+
+មិនបានប្តូរ៖ Lot 0.01, MAX_SL_USD $15, minimum TP1 R:R 1:1.5, structural SL/TP rules, Watch Alert, UI និង Scanner cadence។
+
+ការធ្វើតេស្ត៖ ត្រូវ run node --check server.js និង inline JavaScript syntax checks។ ZIP integrity check។ មិនមានការអះអាងថាបាន Live-test Gemini/OANDA ឬ deploy ទៅ Render/GitHub Pages ទេ។ សូមសាកល្បង Demo មុនប្រើเงินจริง។
+
+---
+
+## V55.1
+
+V55.1 — Khmer Language Lock + Faster Analysis
+
+ការកែសំខាន់ៗ៖
+1. បន្ថែម Language Lock ឱ្យ Gemini សរសេរអត្ថបទដែលអ្នកប្រើអានជាភាសាខ្មែរ។ អនុញ្ញាត English សម្រាប់ពាក្យបច្ចេកទេស ICT/SMC និងស្លាក Signal ប៉ុណ្ណោះ។
+2. បើលទ្ធផលមានអក្សរថៃ App សាកសួរ Gemini ម្តងទៀតឱ្យកែភាសា ដោយណែនាំមិនឱ្យប្តូរ Direction, Entry, SL, TP ឬភស្តុតាង។ បើនៅសល់អក្សរថៃ App ជំនួសអត្ថបទនោះដោយសារខ្មែរព្រមាន មិនបង្ហាញអក្សរថៃ។
+3. បន្ថយ Gemini request timeout ពី 20s មក 16s ក្នុងមួយ Model និងបិទ Retry ដដែលៗលើ Model នីមួយៗ។ ប្រសិនបើ Model ដំបូងបរាជ័យ វាសាក Model fallback ម្តង។
+4. បន្ថយ maxOutputTokens ពី 4096 មក 3072 ដើម្បីកាត់បន្ថយពេលបង្កើត Learning Report។
+5. ចាប់ផ្តើមទាញយក OANDA candles ស្របពេល Gemini កំពុងវិភាគ។ មិនរង់ចាំ OANDA 18s ក្រោយ Gemini ទៀតទេ។ Evidence panel នឹង Update ពេលទិន្នន័យមកដល់។
+6. OANDA candle freshness និង candle-distance/ATR comparison ជា Warning/Informational ប៉ុណ្ណោះ មិនអាចបដិសេធ ឬប្តូរ AI Signal។
+7. រក្សា Live Bid/Ask execution checks សម្រាប់ LIMIT/MARKET ដើម្បីមិនឱ្យបង្ហាញ Pending Limit ខុសខាង ឬ Market Entry ដែលឆ្ងាយពី quote។ ការត្រួតពិនិត្យនេះជាការផ្ទៀងផ្ទាត់តម្លៃអនុវត្ត មិនមែន OANDA candle evidence។
+8. ប្តូរ Cache Version ដើម្បីកុំឱ្យ App យកលទ្ធផលចាស់ដែលអាចមានអក្សរថៃមកបង្ហាញឡើងវិញ។
+
+រក្សាទុក៖
+- Strategy ICT/SMC ទាំងអស់ក្នុង V55, Trend-following, Entry, SL/TP, Risk 0.01 lot / $15, Watch Alert, Scanner, Journal, Lessons, UI និង Backend។
+- មិនបានប្តូរ Structural SL ឬកំណត់ TP ថ្មីដោយស្វ័យប្រវត្តិ។
+
+ការតេស្ត៖
+- JavaScript syntax check (inline frontend scripts): PASS
+- Backend Node.js syntax check: PASS
+- ZIP integrity check: PASS
+- មិនទាន់ Live-test Gemini API, OANDA feed, browser notifications ឬ Deploy production។
+- Timeout 16s ជាការកំណត់របស់ request នីមួយៗ មិនមែនការធានាថាវិភាគចប់ក្នុង 16s ទេ។ Fallback ឬ language repair អាចបន្ថែមពេលបាន។
+
+---
+
+## V55
+
+V55 — ICT/SMC Strategy Expansion + AI Trend/Execution Update
+
+អ្វីដែលបានបន្ថែម៖
+- ICT Silver Bullet
+- Turtle Soup
+- ICT Unicorn Model
+- SMT Divergence (ត្រូវការទិន្នន័យ instrument ទីពីរដែល synchronized; មិនអាចសន្មត់)
+- Consequent Encroachment (CE / 50% FVG)
+- Draw on Liquidity (DOL)
+- Opening Range / Session Range Liquidity
+- OTE + Market Structure Alignment
+- Breaker Block / Mitigation Block
+- Displacement + FVG Continuation
+- Judas Swing ជា session context បន្ថែម
+
+របៀបប្រើ Strategy៖
+- Strategy ទាំងនេះជាជម្រើសតាមស្ថានភាព Chart មិនមែន checklist ដែលត្រូវ CONFIRMED ទាំងអស់។
+- AI ជ្រើស Primary Model មួយ និង supporting confluence តាម evidence ដែលមើលឃើញ។
+- មិនត្រូវបង្កើត SMT បើគ្មាន data ពី instrument ទីពីរ។
+- Session/Silver Bullet/Opening Range ត្រូវប្រើ timestamp និង DST ត្រឹមត្រូវ។
+
+ការកែ Logic តាមសំណើ៖
+1. Trend-following: Uptrend ផ្តោត BUY pullback; Downtrend ផ្តោត SELL rally; continuation មិនត្រូវការបង្ខំឱ្យមាន major reversal sweep ថ្មី។
+2. Entry: BUY/SELL LIMIT សម្រាប់ pending pullback; BUY/SELL MARKET ត្រូវការ POI Retest + Entry Trigger CONFIRMED និង quote ជិត executable Bid/Ask។
+3. SL/TP: រក្សា structural invalidation ក្រោយ protected swing/POI; TP តាម nearest realistic opposing liquidity; Minimum R:R 1:1.5។
+4. Risk/Watch Alert: រក្សា lot 0.01, gross risk cap $15 និង Watch Alert ដដែល។ មិនបង្រួម SL ដើម្បីឱ្យឆ្លង Risk Cap។
+
+OANDA:
+- OANDA evidence panel នៅតែបង្ហាញ Market Context/verification ជាព័ត៌មានបន្ថែម។
+- OANDA មិនអាច approve, reject, downgrade ឬ rewrite AI signal ទៀតទេ។
+- STRICT_ICT=false និង VERIFY_MODE=informational។
+
+រក្សាទុក៖
+- UI, chart, lessons, journal, scanner, notifications, Watch Alert, OANDA backend/API routes និង settings ផ្សេងៗ។
+- មិនបានប្តូរ fixed lot/risk cap/SL/TP execution guards។
+
+ការតេស្តដែលត្រូវធ្វើបន្ទាប់ពី deploy៖
+- Upload ទៅ GitHub Pages និង deploy Backend តាម workflow ដើម។
+- ពិនិត្យ Gemini response និង OANDA live data ក្នុង Demo។
+- សាក BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, NO_SETUP និង Watch Alert។
+- Syntax/ZIP integrity មិនមែនជាការធានាថា strategy មាន profitability ឬថា Live integration ដំណើរការពិតទេ។
+
+---
+
+## V54
+
+V54 — Watch-Level Alert (ជូនដំណឹងពេលតម្លៃមកដល់តំបន់ដែល SL ≤ $15)
+
+របៀបដំណើរការ៖
+- ពេលលទ្ធផលជា NO SETUP ដោយសារ SL លើស $15 (ឬ Gate បដិសេធ) App គណនា "Watch Level"៖
+  * បើ Entry របស់ AI ធ្វើឱ្យខាត ≤ $15 រួចហើយ → ឃ្លាំមើល Entry នោះ។
+  * បើខាតលើស → ឃ្លាំមើលកម្រិតជ្រៅជាង ដែល SL (មិនប្តូរ) ខាត ≤ $15 និង R:R ≥ 1.5។ កម្រិតនេះត្រូវនៅក្នុង FVG/OB ដែល AI រាយការណ៍ (poi_low/poi_high)។ បើនៅក្រៅ ឬគ្មានព្រំដែន POI → គ្មាន Alert។
+- Server ពិនិត្យតម្លៃរៀងរាល់ 15 វិនាទី ហើយផ្ញើ Push "WATCH LEVEL REACHED" ពេលតម្លៃមកដល់ (±$1.5, ដាក់ WATCH_BUFFER_USD) ។ នេះមិនមែន Signal ទេ — ត្រូវបើក App ហើយវិភាគម្តងទៀត។
+- Alert ផ្ញើតែពេលតម្លៃ "មកដល់" (ត្រូវនៅឆ្ងាយជាង $4.5 ជាមុន) មិនមែនពេលវានៅក្នុងតំបន់ស្រាប់ទេ។
+- លុបស្វ័យប្រវត្តិ៖ ពេលតម្លៃបំបែក SL, ផុត 12 ម៉ោង (WATCH_EXPIRY_HOURS), ពេលមាន Signal ពិត, ឬពេល Reset។
+- ត្រូវការ Push + Redis ដូច V51។ Status៖ /api/background-scanner-status → hasWatch; GET /api/watch-level។
+
+ដែនកំណត់ដែលត្រូវដឹង៖
+- ឧទាហរណ៍ Entry 3620 / SL 3570 / POI 3600–3620៖ គ្មានតម្លៃណាក្នុង POI ដែលខាត ≤ $15 → App មិនបង្កើត Alert (ត្រឹមត្រូវ មិនមែន bug)។
+- Watch តែមួយក្នុងពេលតែមួយ (Analysis ថ្មីជំនួសចាស់)។
+- ការតេស្ត៖ syntax + integration test server (arm → trigger, មិនផ្ញើពេលនៅក្នុងតំបន់ស្រាប់, លុបពេលបំបែក SL) + តេស្តគណិត buildWatch។ មិនទាន់តេស្ត Gemini ពិតថាបញ្ចូល poi_low/poi_high ត្រឹមត្រូវទេ។
+
+---
+
+## V53
+
+V53 — កាត់បន្ថយ NO SETUP ដោយមិនទទួលយក Setup អាក្រក់
+
+បញ្ហាដែលរកឃើញពី screenshot៖
+- OANDA ទាញតែ 100 candles (bug: loadCandles ទទួល index ជា count) ហើយរកមើល sweep ក្នុង 50 candles ចុងក្រោយ។
+- Gate ចាស់ត្រូវការ OANDA រកឃើញលំដាប់ទាំងមូល បើមិនឃើញ → NO SETUP ទោះ AI CONFIRMED ក៏ដោយ។
+
+ការកែ៖
+1. Candles៖ ទាញ 300 ក្នុងមួយ timeframe (count=300; server អនុញ្ញាត 100–1000) ហើយស្កេន Sweep 120 candles ចុងក្រោយ។
+2. OANDA Engine រកលំដាប់ Sweep→Displacement→MSS→FVG/OB ដាច់ដោយឡែកសម្រាប់ទិស BUY និង SELL (មុននេះរក្សាតែ sweep ចុងក្រោយតែមួយ ដែលអាចត្រូវការជំនួសដោយទិសផ្ទុយ)។
+3. Gate ថ្មី (VERIFY_MODE = "balanced" ក្នុង config.js)៖
+   - VERIFIED → ចេញ Signal។
+   - UNVERIFIED (OANDA រកមិនឃើញ តែក៏គ្មានទិសផ្ទុយថ្មីជាង) → ចេញ Signal ជាមួយការព្រមាន និង Quality ទម្លាក់ទៅ MODERATE។
+   - CONTRADICTED (មានលំដាប់ទិសផ្ទុយពេញលេញដែលថ្មីជាង) → NO SETUP។ នេះជាករណី BUY ពេលតម្លៃកំពុងធ្លាក់ខ្លាំង។
+   - H1 និង H4 ប្រឆាំងទាំងពីរ → NO SETUP។
+   - AI ត្រូវតែ CONFIRMED៖ sweep, displacement, mss, fvg_order_block (Strict mode បន្ថែម structure)។
+   - VERIFY_MODE = "strict" ត្រឡប់ទៅតម្រូវ OANDA រកឃើញលំដាប់ទាំងមូលដូច V52។
+4. ពេល NO SETUP ដោយសារ Gate សារបង្ហាញ "ផែនការយោង" (Entry/SL/TP របស់ AI) ប៉ុន្តែមិនមែន Signal ទេ។
+5. Panel OANDA បង្ហាញ VERIFIED / UNVERIFIED / CONTRADICTED និងអ្វីដែលឃើញក្នុងទិស BULL និង BEAR។
+
+មិនបានកែ៖ ដែនកំណត់ SL ≤ $15 (lot 0.01)។ នេះប្រហែលជាមូលហេតុ NO SETUP ធំបំផុតមួយទៀត ព្រោះ XAUUSD ~3,650 ធ្វើចលនាធំ។ បើចង់ឱ្យ Setup កាន់តែច្រើន ត្រូវបង្កើន MAX_SL_USD (ការសម្រេចចិត្តរបស់អ្នក)។
+
+ការតេស្ត៖ Node syntax និង engine test ជាមួយ candles សំយោគ (bull-only → VERIFIED, bull ហើយបន្ទាប់មក bear → CONTRADICTED សម្រាប់ BUY, chop → UNVERIFIED)។ មិនទាន់តេស្តជាមួយ OANDA/Gemini ពិតទេ។
+
+---
+
+## V52.2-FIXES
+
+XAUUSD ICT + SMC — V52.3 PROVIDER RELIABILITY + TIMEOUT FIX
+==================================================
+បញ្ហា (ពី screenshot): AI ឆ្លើយបានតែ 1/3 ដូច្នេះ Consensus ជា NO_SETUP ជានិច្ច។
+- GEMINI: 503 "high demand" (បណ្តោះអាសន្ន)
+- OPENROUTER: finish_reason=length — reasoning model គិតអស់ token មុនបញ្ចេញ JSON
+
+ដំណោះស្រាយ (server.js តែមួយ):
+1. Retry + exponential backoff លើ 503/429/timeout/empty output (Gemini ×3, Groq ×2, OpenRouter ×2)។
+2. Gemini: បើ model ដើមរវល់ → ធ្លាក់ទៅ GEMINI_FALLBACK_MODELS (default gemini-2.5-flash-lite, gemini-2.5-flash)។
+3. OpenRouter: reasoning effort=low (retry=minimal), max_tokens 16000/24000, បើ model មិនគាំទ្រ response_format/reasoning → ផ្ញើម្តងទៀតដោយគ្មាន, បើ content ទទេ → អានពី reasoning field, fallback ទៅ OPENROUTER_FALLBACK_MODELS។
+4. Vote logic មិនប្តូរ៖ នៅតែត្រូវការ ≥2/3 យល់ស្រប + Entry/SL/TP ជិតគ្នា។ មិនបន្លំ vote។
+
+Render Environment (ជម្រើស): GEMINI_FALLBACK_MODELS, OPENROUTER_FALLBACK_MODELS
+Deploy: replace server.js នៅ Render repo → Save/Deploy → Ctrl+F5 → run analysis ម្តង → ពិនិត្យ providerStatus។
+ចំណាំ: free tier អាចនៅតែ 429 (OpenRouter free = 50 request/ថ្ងៃ)។ ឈ្មោះ fallback model មិនបានសាកល្បងផ្ទាល់ — ពិនិត្យ model list របស់ Google/OpenRouter។
+
+V52.3: កែ "signal is aborted without reason"
+- មូលហេតុ: browser timeout 100s ខ្លីជាង server retry។
+- index.html: timeout 130s + សារកំហុសច្បាស់លាស់; ប្តូរអត្ថបទ "Gemini + OpenAI + Claude" → "Gemini + Groq + OpenRouter"។
+- server.js: កំណត់ provider នីមួយៗអតិបរមា 105s (provider យឺតបង្ហាញ ERROR ហើយ provider ផ្សេងនៅតែរាប់)។
+ត្រូវ update ទាំង server.js (Render) និង index.html (GitHub Pages)។
+
+V52.4 SPEED-UP
+- server.js: ឆ្លើយភ្លាមពេល AI 2 ឯកភាពគ្នា (រង់ចាំ AI ទី 3 អតិបរមា 5 វិនាទី; កែបានដោយ env AI_GRACE_MS)។
+- timeout ក្នុង provider ខ្លីជាងមុន (Gemini 45s, Groq 40s, OpenRouter 50s; cap 75s), retry តិចជាងមុន, OpenRouter max_tokens 8000 ជាដំបូង។
+- index.html: រូប Chart តូចជាងមុន (collage 2200x1372 ពី 2800x1724, JPEG 0.8) → upload/ដំណើរការលឿន ហើយប្រើ token តិច (Groq limit)។
+- browser timeout 110s។
+ត្រូវ update ទាំង server.js និង index.html។
+
+---
+
+## V52.1-FIXES
+
+XAUUSD ICT + SMC — V52.1 FREE-TIER 3-AI STABILITY FIX
+======================================================
+
+FIXES
+1. GROQ INPUT TOKEN LIMIT
+   - All providers receive the same prompt after removing duplicated long structural SL/TP instructions.
+   - The compact shared prompt preserves ICT/SMC evidence requirements, swing-entry preference, structural SL, liquidity-based TP, fixed 0.01 lot, $15 gross-risk filter and minimum TP1 R:R 1.5.
+   - If Groq still reaches its rolling input-token-per-minute quota, wait for the quota window to reset. Do not upgrade or add payment details.
+
+2. OPENROUTER JSON PARSING
+   - Request JSON-object output mode.
+   - Parse complete JSON even if a provider adds a short preamble or Markdown fence.
+   - Strip hidden <think> blocks and report a short response preview / finish reason when output is empty or malformed.
+   - Provider errors remain visible; no synthetic vote is created.
+
+UNCHANGED
+- Gemini + Groq + OpenRouter remain independent providers.
+- Same prompt/schema/images are sent to all three.
+- 2/3 agreement and materially compatible Entry/SL/TP are still required.
+- Fixed lot 0.01, maximum gross risk filter $15, TP1 minimum 1.5R, structural SL and liquidity-based TP remain.
+- Existing UI, OANDA feed, Lessons, scanner, journal, notifications and cache are unchanged.
+
+DEPLOY
+1. Replace the existing backend files in the Render-connected repository with the files from this ZIP, preserving the existing repository root and Render settings.
+2. Keep GEMINI_API_KEY, GROQ_API_KEY and OPENROUTER_API_KEY in Render Environment only.
+3. Save/deploy and wait for Render to become Live.
+4. Update GitHub Pages static files from this ZIP (index.html, lessons.html, config.js, service worker, manifest and icon) while preserving repository structure.
+5. Hard refresh the website (Ctrl+F5), upload the same four XAUUSD charts and run one analysis.
+6. Inspect /api/ai-consensus. A genuine 3/3 run requires providerStatus.gemini.ok, providerStatus.groq.ok and providerStatus.openrouter.ok all true.
+
+TEST STATUS
+- server.js passed Node syntax check.
+- ZIP integrity is checked before delivery.
+- Live provider calls were not tested because they require the user's private API keys and available free-tier quotas.
+
+---
+
+## V52
+
+V52 — Notification ពេញលេញ + Strict ICT/SMC កែលម្អ
+
+1) LIMIT ដែលមិនត្រូវបានបំពេញ
+- បើតម្លៃទៅដល់ TP មុនប៉ះ Entry → "SETUP CANCELLED (missed)" ។
+- បើ LIMIT មិនបំពេញក្នុង 24 ម៉ោង (PENDING_EXPIRY_HOURS ក្នុង Render env) → "SETUP CANCELLED (expired)" ។
+- Server ពិនិត្យ M5 candles ជាមុន ដើម្បីកុំឱ្យខកខាន wick ដែលប៉ះ Entry រវាង tick 15 វិនាទី (បើប៉ះ → ENTRY HIT ជំនួស)។
+- App បង្ហាញ badge "SETUP CANCELLED" ។
+
+2) Strict Gate
+- OANDA រកមើល Sweep ក្នុង 50 candles ចុងក្រោយ (ពីមុន 20)។
+- window.STRICT_KILLZONE = true ក្នុង config.js → LIMIT ក្រៅ Killzone ក៏ NO SETUP (លំនាំដើម false; MARKET ត្រូវការ Killzone ជានិច្ច)។
+
+3) សុវត្ថិភាព /api/active-trade
+- Rate limit + secret ជាជម្រើស៖ ដាក់ API_SECRET ក្នុង Render env និង window.API_SECRET ក្នុង config.js (តម្លៃដូចគ្នា)។ config.js ជាសាធារណៈ ដូច្នេះការពារបានតែការប្រើបំពានធម្មតា។
+
+4) Prompt
+- Stability Rule៖ ពេលមាន Setup WAITING/ACTIVE Prompt ទទួល Entry/SL/TP មុន ហើយមិនត្រូវប្តូរទិស ឬ Setup ដោយសារតម្លៃរំកិលបន្តិច លុះត្រាតែ candle បិទទម្លុះ SL/មាន BOS/MSS ឬ POI ថ្មីខ្លាំងជាង។
+- Unmitigated POI Rule៖ LIMIT ត្រូវប្រើ FVG/OB ថ្មី មិនទាន់ត្រូវប្រើ។
+- Risk ($15), Lot 0.01 និង R:R 1.5 មិនប្តូរ។
+
+5) Model
+- ផ្ទៀងផ្ទាត់ថា gemini-3.8-flash និង gemini-3.5-flash-lite មានពិត។ V52 សាកល្បង 3.8-flash មុន (អានតម្លៃ chart ត្រឹមត្រូវជាង) ហើយ fallback 3.5-flash-lite។
+
+ការដំឡើង៖ index.html, config.js, service-worker.js → GitHub Pages; server.js → Render។ បន្ទាប់មកចុច Enable Background Alerts ម្តងទៀត។
+ការតេស្ត៖ Node syntax និង integration test server (ENTRY→1R→TP, missed LIMIT, wick-fill, មិនជាន់គ្នា)។ មិនទាន់តេស្ត Gemini/OANDA/iPhone ពិតទេ។
+
+---
+
+## V52-FREE-3AI
+
+XAUUSD ICT + SMC — V52 FREE-TIER 3-AI CONSENSUS
+================================================
+
+PROVIDERS
+- Gemini API: GEMINI_API_KEY (existing provider; current Gemini model default retained).
+- Groq Vision: GROQ_API_KEY, model qwen/qwen3.8-27b. Groq vision accepts up to 3 images per request.
+- OpenRouter: OPENROUTER_API_KEY, model nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free. This is a zero-price free model variant with image input.
+
+IMAGE HANDLING
+- Standard 4-timeframe analysis combines the four original chart screenshots into one labeled 2x2 JPEG collage in the browser. The exact same composite bytes and prompt are sent independently to all three providers. This avoids Groq's 3-image maximum.
+- Key Levels mode with four uploads keeps original image #1 untouched as the master chart and combines uploads #2-#4 into a source-chart collage. This preserves master-chart overlay coordinates.
+- For up to three images, the original compressed image payloads are passed through unchanged.
+
+CONSENSUS AND SAFETY
+- Each provider receives the same prompt/schema/images independently; no provider sees another provider's response.
+- A valid final trade signal still requires at least 2 of 3 matching setup types and materially compatible Entry/SL/TP. If fewer than two providers succeed or agree, final status is NO_SETUP.
+- Existing frontend OANDA/ICT/SMC validator remains authoritative: fixed lot 0.01, structural SL, max gross risk $15 filter, TP1 minimum 1.5R, price-side and execution checks.
+- Provider failures and free-tier rate-limit errors are shown explicitly; the app must not fake a 2/3 vote.
+
+RENDER ENVIRONMENT VARIABLES
+Required secrets (Render Dashboard > oanda-xauusd-api > Environment):
+- GEMINI_API_KEY
+- GROQ_API_KEY
+- OPENROUTER_API_KEY
+
+Optional model overrides:
+- GEMINI_MODEL=gemini-3.5-flash-lite
+- GROQ_MODEL=qwen/qwen3.8-27b
+- OPENROUTER_MODEL=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+
+Remove old OPENAI_API_KEY and ANTHROPIC_API_KEY variables if they are no longer used. Do not put any API keys in index.html, config.js, GitHub, or chat.
+
+FREE-TIER LIMITATIONS
+- Free plans have quotas, request/token limits, temporary model availability constraints and may return 429/503 errors. They are not guaranteed production capacity.
+- OpenRouter free model variants currently have a low daily request allowance (50/day and 20/minute for accounts without purchased credits; provider/model limits can also apply).
+- Groq Qwen vision currently accepts at most 3 images and has free-tier limits; current account limits are visible in Groq Console.
+- Gemini free quotas vary by model, region, and account.
+- Auto Scanner should not call all three providers every 60 seconds. Keep price/candle scanning independent and invoke multi-AI only on explicit chart analysis or a candidate setup.
+
+DEPLOY
+1. Upload/commit the updated v35_work files to the existing backend repository, keeping Render root/build/start settings unchanged.
+2. Add the three provider keys above in Render Environment.
+3. Save changes and wait for successful deployment.
+4. Update GitHub Pages with the new index.html and related static files from this ZIP.
+5. Hard refresh the website (Ctrl+F5), upload four charts in the order you intend, then run analysis.
+6. In /health verify aiProvidersConfigured.gemini, groq, and openrouter are true. This only confirms keys exist, not that credits/quota/model access is valid.
+7. Inspect the ai-consensus response. A successful 3/3 run should show all three providerStatus entries ok:true.
+
+TEST STATUS
+- Syntax and package/ZIP integrity checks must be run before deployment.
+- Provider live calls require the user's own API keys and cannot be verified from this local build.
+- This is an analysis aid, not automatic order execution or a guarantee of trading results.
+
+
+V52.1 STABILITY FIX
+- All three providers now receive the same compacted ICT/SMC prompt and identical schema.
+- Removed duplicated long SL/TP instruction blocks while preserving structural SL, liquidity TP, 0.01 lot, $15 risk filter, and minimum 1.5R rules. This reduces Groq input-token pressure.
+- OpenRouter requests JSON mode and the parser tolerates a JSON object wrapped in a short preamble/fence; malformed/empty output reports a useful response preview/finish reason.
+- These changes do not guarantee that a free-tier quota will be available. If Groq still returns an ITPM limit, wait for the rolling minute quota to reset or reduce image dimensions in the browser before analysis.
+
+---
+
+## V51
+
+V51 — Strict ICT/SMC Gate + Server-side Trade Notifications
+
+1) Notification ទោះបិទ App
+- Browser ផ្ញើ Signal បច្ចុប្បន្ន (Entry/SL/TP/Lot/State) ទៅ Backend តាម POST /api/active-trade រាល់ពេល Signal ឬ State ប្តូរ។
+- Backend (server.js) ពិនិត្យ OANDA Bid/Ask រៀងរាល់ 15 វិនាទី ហើយផ្ញើ Web Push ពេល៖ ENTRY HIT, 1R (Move to BE), STOP LOSS, TAKE PROFIT។
+- State រក្សាក្នុង Upstash Redis (លើកលែងតែ Redis មិនកំណត់ ត្រូវប្រើ memory ហើយបាត់ពេល restart)។
+- ពេលបើក App វិញ វាទាញ State ពី Server (GET /api/active-trade) ហើយមិនដែលបង្វិលថយក្រោយ (WAITING→ACTIVE→SL/TP)។
+- Tag របស់ Notification មាន trade id + event ដូច្នេះ App និង Server មិនផ្ញើជាន់គ្នា។
+- ត្រូវការ៖ Render Web Service ដែលមិន sleep (paid), VAPID keys, Upstash Redis, ចុច Enable Background Alerts ម្តងលើទូរស័ព្ទ (iPhone: បើកពី Home Screen)។
+- ចុច Enable Background Alerts ឡើងវិញម្តង បន្ទាប់ពី Deploy V51 ដើម្បី sync Trade បច្ចុប្បន្ន។
+- Status: GET /api/background-scanner-status → tradeWatcher / hasActiveTrade។
+
+2) ICT/SMC Strict Gate (config.js: window.STRICT_ICT = true)
+- ច្បាប់ដែលត្រូវតែ CONFIRMED៖ liquidity_sweep, displacement, mss_confirmation, structure, fvg_order_block។ បើខ្វះ → NO SETUP។
+- H1 និង H4 ប្រឆាំងទិសទាំងពីរ → NO SETUP។
+- OANDA candles (M15/M30) ត្រូវរកឃើញលំដាប់ Sweep→Displacement→MSS→FVG/OB ទិសដូចគ្នា (ពេល OANDA data ready)។ មិនរកឃើញ → NO SETUP។
+- Prompt ដកការអនុញ្ញាត "continuation ដោយគ្មាន sweep"។
+- ដាក់ window.STRICT_ICT = false ដើម្បីត្រឡប់ទៅ V50 (AI decides)។
+
+3) Bug fix
+- okStatus() មិនត្រូវបានកំណត់ → BUY/SELL MARKET error។ បានកែ។
+
+ការដំឡើង៖ Frontend (index.html, config.js, service-worker.js) → GitHub Pages; Backend (server.js) → Render redeploy។
+ការតេស្ត៖ Node syntax check និង integration test server watcher (mock OANDA/Redis/push: ENTRY→1R→TP, មិនជាន់គ្នា, មិនបង្វិលថយ)។ មិនទាន់តេស្ត Gemini/OANDA/iPhone ពិត ឬ Strict Gate លើ screenshot ពិតទេ។
+
+---
+
+## V51-3AI-CONSENSUS
+
+XAUUSD ICT + SMC — V51 THREE-AI CONSENSUS
+=========================================
+
+WHAT CHANGED
+- Same uploaded chart images and same ICT/SMC prompt are sent independently to Gemini, OpenAI Vision, and Claude Vision.
+- Each provider returns its own structured analysis. They do not receive the other providers' answers.
+- The backend displays each provider vote, proposed Entry/SL/TP, and short rationale.
+- A signal requires at least 2 of 3 providers to agree on the exact setup type AND have sufficiently close Entry/SL/TP levels.
+- If fewer than two agree, or levels materially disagree, the consensus becomes NO SETUP.
+- The existing independent frontend validator still runs after consensus and can veto the signal using OANDA evidence, structural SL, $15 max risk at 0.01 lot, TP1 minimum 1.5R, and price/entry checks. Majority vote cannot override these gates.
+- Existing chart cache, journal, scanner, push alerts, Lessons, OANDA settings, and user preferences are retained.
+
+RENDER ENVIRONMENT VARIABLES
+Required secrets (never commit these to GitHub or enter them into the browser):
+- GEMINI_API_KEY
+- OPENAI_API_KEY
+- ANTHROPIC_API_KEY
+
+Optional model overrides (defaults are already configured):
+- GEMINI_MODEL=gemini-3.5-flash-lite
+- OPENAI_MODEL=gpt-4.1-mini
+- ANTHROPIC_MODEL=claude-sonnet-4-5
+
+DEPLOY
+1. Keep the Render service root directory and build/start commands unchanged.
+2. Upload/commit the updated v35_work files to the same backend repository.
+3. Confirm all three API keys are set in Render > Environment.
+4. Save changes and wait for deployment.
+5. In the browser, refresh GitHub Pages with Ctrl+F5. The old browser-stored Gemini key is automatically removed; API keys now remain server-side.
+6. Upload the same four XAUUSD charts (4H, 1H, 30m, 15m) and run analysis.
+
+TEST STATUS / LIMITATIONS
+- JavaScript syntax and ZIP integrity should be checked before deployment.
+- Live provider calls cannot be confirmed without sending a real chart request against the user's Render environment and paid/active provider accounts.
+- Provider model IDs can be overridden using the optional environment variables if the account does not have access to a default model.
+- Each analysis invokes three separate provider APIs and may incur three sets of usage charges.
+- This tool is an analysis aid, not an automated order execution system or a guarantee of results.
+
+---
+
+## V50-LEARNING-REPORT
+
+V50 — ICT + SMC Learning Report (under the existing result section)
+
+Changes:
+- Adds a five-part Khmer teaching report directly beneath the current signal / NO SETUP result.
+- Explains 4H, 1H, 30m and 15m separately, then current setup state, exact missing checks, conditional BUY/SELL scenarios, and relevant ICT/SMC lesson notes.
+- The report is retained when the independent validator converts a proposed setup to NO SETUP; the validator remains authoritative for trade eligibility.
+- Requires evidence-based prices and labels missing chart evidence UNKNOWN / NOT_VISIBLE rather than inventing levels.
+- Preserves existing V49 UI, scanner, push notification code, OANDA integration, journal, lessons, Risk $15 and fixed Lot 0.01.
+
+Deployment: Replace the existing frontend files from this ZIP in GitHub Pages. Backend changes are not required for this frontend report enhancement.
+
+Validation: JavaScript syntax and ZIP integrity should be checked separately; live Gemini/OANDA behavior still requires testing after deployment.
+\n\nUPDATE NOTE — AI DECIDES / OANDA INFO ONLY\n- OANDA Evidence Engine is displayed as informational market context only. It no longer vetoes, rejects, downgrades, or rewrites AI-selected signals.\n- AI chart analysis is the sole signal-direction/setup decision-maker, subject to basic execution safety checks (valid chart, valid Entry/SL/TP ordering, LIMIT/MARKET quote rules, structural SL, and minimum TP1 R:R).\n- Prompt is trend-aware: prioritize pullback continuation BUY in uptrends and SELL in downtrends. Reversal trades need stronger sweep/MSS evidence. OTE/AMD/IDM/Killzone and OANDA evidence are not universal mandatory gates.\n- NO_SETUP remains for genuinely unclear/invalid setups, unpriceable structural levels, chasing/invalid execution, or insufficient realistic TP1 R:R. This reduces unnecessary NO_SETUP without forcing trades.\n
+
+---
+
+## V49-FIXES
+
+V49 FIX PACK — XAUUSD ICT/SMC + Background Push
+
+អ្វីដែលបានកែពី V48៖
+1) Setup sequence៖ Liquidity wick sweep -> directional displacement -> MSS close -> post-MSS FVG។ ប្រើ closed candles ប៉ុណ្ណោះ។
+2) SELL/BUY FVG entry zone៖ normalize entryLow/entryHigh ឱ្យតូចទៅធំជានិច្ច។
+3) TP1៖ មិនបង្កើតជា 1.5R ដោយស្វ័យប្រវត្តិទេ។ ត្រូវមាន opposing liquidity pivot ដែលអាចកំណត់បាន និង RR យ៉ាងតិច 1:1.5។
+4) Risk៖ fixed lot 0.01, contract assumption 100 oz, gross risk estimate excludes spread/commission/swap/slippage; max gross risk $15 remains a filter, never moves structural SL.
+5) Push test៖ បន្ថែម POST /api/push-test និងប៊ូតុង Test Push; endpoint ផ្ញើ test notification ទៅ subscriptions ដែលបានរក្សាទុក។
+
+Screenshot consistency fix៖
+- Final NO SETUP ឥឡូវជំនួស AI draft summary និងលុប Entry/SL/TP ដែលអាចបង្កការយល់ច្រឡំ។
+- Independent evidence តម្រូវ M30 setup + M15 confirmation និង H1/H4 alignment ទាំងពីរ។ Neutral/Unknown មិនត្រូវរាប់ថាស្របទិស។
+- TP liquidity check ត្រូវមាន target ដែលបានកំណត់ពិត; គ្មាន target = មិនឆ្លង។
+
+Push test៖ Enable Background Alerts មុន រួចចុច Test Push។ ត្រូវអនុញ្ញាត Notification។ iPhone/iPad ត្រូវបើក Website ជា Home Screen Web App ដើម្បីប្រើ Web Push។
+
+ចំណាំ៖ Scanner នៅក្នុង server.js Web Service ដំណើរការរៀងរាល់ 60 វិនាទី នៅពេល process រស់។ Free instance ដែល sleep មិនធានា 24/7 ទេ; ត្រូវប្រើ instance/worker ដែលមិន sleep។
+
+---
+
+## V49-BALANCED-MODE
+
+V49 BALANCED INSTITUTIONAL MODE UPDATE
+
+គោលបំណង៖ បន្ធូរ Quality Filters ដែលតឹងពេក ដោយមិនបន្ធូរ Structural Safety។
+
+ការកែប្រែ៖
+1) Independent OANDA Evidence Engine មិនទាមទារ M15 និង M30 ឱ្យធ្វើព្រឹត្តិការណ៍ដូចគ្នាទាំងអស់ទៀតទេ។ Sweep, Displacement + MSS និង POI អាចបញ្ជាក់បានពី M15/M30 ជាលំដាប់។
+2) HTF: H1/H4 aligned ទាំងពីរទទួលបានពិន្ទុខ្ពស់; Neutral ឬ mixed context បាត់បង់ពិន្ទុ ប៉ុន្តែមិន reject ដោយស្វ័យប្រវត្តិ។ Reject នៅពេល H1 និង H4 ទាំងពីរប្រឆាំងទិស។
+3) Premium/Discount ក្លាយជា weighted quality factor។ Entry នៅខាងមិនសូវអំណោយផល ឬ Range មិនច្បាស់ បង្ហាញ warning និងដកពិន្ទុ មិនមែន hard veto ដោយឯកឯង។
+4) Quality threshold = 70/100។ TP opposing-liquidity evidence នៅតែជាលក្ខខណ្ឌចាំបាច់។
+5) នៅតែរក្សា Hard Requirements៖ Liquidity Sweep, Displacement, MSS, Structure, FVG/OB POI, Structural SL, TP liquidity, TP1 minimum 1:1.5, live price-side validation, Fixed Lot 0.01 និង Max Gross Risk $15។
+6) មិនបង្កើត BUY/SELL ដើម្បីឱ្យមាន Signal ទេ។ ប្រសិនបើខ្វះ Core Evidence ឬ Risk មិនសមស្រប ត្រូវ NO SETUP។
+
+ការតេស្ត៖ Node syntax check សម្រាប់ inline JavaScript, server.js, service-worker.js និង config.js។ នេះមិនមែនជា live OANDA integration test ឬ backtest ទេ។
+
+---
+
+## V48
+
+V48 — Advanced Background Auto Scanner + Push Alerts
+
+អ្វីថ្មី
+1. Background scanner ដំណើរការនៅ server.js រៀងរាល់ 60 វិនាទី ទោះបិទ Website ក៏ដោយ (server ត្រូវនៅ online)។
+2. MTF gate៖ H4 និង H1 ត្រូវមាន structure bias ដូចគ្នា; M30 និង M15 ត្រូវបញ្ជាក់ setup ទិសដូចគ្នា។ UNKNOWN/NEUTRAL មិនត្រូវបានចាត់ទុកថា aligned ទេ។
+3. Candidate ត្រូវមាន liquidity sweep, displacement, MSS close និង FVG; H1/H4 structure ត្រូវ align ហើយ M30/M15 ត្រូវបញ្ជាក់ setup ទិសដូចគ្នា។
+4. Risk filter៖ Lot 0.01 និង SL distance មិនលើស $15 (ប្រើការប៉ាន់ស្មាន XAUUSD 0.01 lot ≈ 1 oz)។ TP1 កំណត់ 1.5R។
+5. Push Notification ទៅ Service Worker; មិនពឹងលើ tab បើកចំហ។
+6. UI Auto Scanner ត្រូវបានលាក់តាម behavior V47 ដដែល។
+
+សំខាន់៖ WATCH candidate មិនមែនជាការណែនាំឱ្យចូល trade ឬ order ស្វ័យប្រវត្តិទេ។ Logic នេះជាការត្រួតពិនិត្យ rule-based ដំបូង (swing-structure proxy) មិនមែន full ICT discretionary engine ទេ; មិនទាន់បាន backtest និងមិនធានាភាពត្រឹមត្រូវ/ប្រាក់ចំណេញ។
+
+ការដំឡើង
+A) Backend Render
+- Deploy folder v35_work ជា Node Web Service ដដែល។
+- Render Environment Variables ត្រូវមាន OANDA_TOKEN, OANDA_ACCOUNT_ID, OANDA_ENV, ALLOWED_ORIGIN ដូចមុន។
+- បង្កើត VAPID keys ដោយ run: npx web-push generate-vapid-keys
+- ដាក់ public key ក្នុង VAPID_PUBLIC_KEY និង private key ក្នុង VAPID_PRIVATE_KEY។ កុំដាក់ private key ក្នុង GitHub ឬ config.js។
+- VAPID_SUBJECT ដាក់ mailto ដែលអ្នកគ្រប់គ្រង។
+- បង្កើត Upstash Redis database ហើយដាក់ REST URL និង REST TOKEN ក្នុង UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN ដើម្បីរក្សា subscriptions ឆ្លងកាត់ server restart។
+- FRONTEND_URL = https://domog168.github.io/xauusd-trading-monitor/
+B) Frontend GitHub Pages
+- Copy index.html, config.js, icon.png, manifest.webmanifest និង service-worker.js ទៅ root របស់ GitHub Pages repository។
+- Commit និង push។
+C) Enable notification
+- បើក Website តាម HTTPS ម្តង។ ចុច Enable Background Alerts ហើយ Allow Notification។
+- Desktop Chrome/Edge: អាចទទួល Push ពេល tab បិទ ប្រសិនបើ Browser/OS អនុញ្ញាត background notifications។
+- iPhone iOS 16.4+: ត្រូវ Add to Home Screen ហើយបើកជា Web App ពី Home Screen មុនចុច Enable Background Alerts។ កុំ force-close browser/app ឬបិទ notification permission ប្រសិនបើចង់ទទួលដំណឹង។
+
+កំណត់សម្គាល់ Render
+- Render ត្រូវប្រើ paid Starter ឬ Background Worker ដែលមិន sleep ដើម្បីធានាការស្កេនបន្ត។ render.yaml កំណត់ plan: starter; អ្នកត្រូវមាន paid Render instance។ Free instance អាច sleep ហើយមិនអាចធានា 24/7 scan បានទេ។
+- ប្រសិនបើ server restart, last alert dedupe key នៅ memory អាច reset; subscription នៅ Redis រក្សាទុក។
+- Backend worker ប្រើ OANDA M15/M30/H1/H4 candles; មិនប្រើ AI image reading។ Final verification ដោយអ្នកនៅតែចាំបាច់។
+
+---
+
+## V47
+
+V47 - Clean UI + Trade Journal
+1) លុប Historical Backtest (UI + function)។ Auto Scanner នៅតែមាន (បត់ជាប់)។
+2) Live Chart បង្ហាញជានិច្ច (លែងលាក់)។
+3) លុប Emoji/Sticker ទាំងអស់ ជំនួសដោយ SVG icon ខ្សែស្តើង (shield, bolt, target, warning) ឬអត្ថបទ។ អត្ថបទ AI ក៏ត្រូវលុប Emoji មុនបង្ហាញ។
+4) Trade Journal (បត់បាន): កត់ត្រា Signal ត្រឹមត្រូវស្វ័យប្រវត្តិ (មិនស្ទួនក្នុងថ្ងៃតែមួយ) ចុច WIN/LOSS/BE ពេលចប់។ បង្ហាញ Closed, Win Rate, Avg R (WIN=+R:R, LOSS=-1, BE=0), Profit Factor។ Copy CSV / Clear។ ទិន្នន័យនៅក្នុង localStorage ក្នុងឧបករណ៍នេះ (លុប Site Data = បាត់)។
+ដាក់ឱ្យប្រើ: ជំនួស index.html។ server.js មិនប្តូរ (endpoint /api/oanda-history នៅដដែល តែលែងប្រើ)។
+
+---
+
+## V46
+
+V46 - Clean iPhone Home Screen UI + V45 engine fixes
+UI: Header ខ្លីលើទូរស័ព្ទ (លាក់ Title/Subtitle, ទុក Nav + តម្លៃ); safe-area (notch/home bar); status bar black-translucent; Input 16px (iOS មិន zoom); padding/gap តូចលើទូរស័ព្ទ។
+បត់/លាក់បាន (ចងចាំស្ថានភាព): Live Chart (បិទលើទូរស័ព្ទ), Gemini API Key (បើកតែពេលមិនទាន់មាន Key), Auto Scanner, V45 Evidence (លាក់ទាល់តែមានការវិភាគ), Historical Backtest។ បង្ហាញជានិច្ច: Upload/វិភាគ, Trade Quality, លទ្ធផល, Active Trade Monitor។
+Engine: (1) M15 ឬ M30 មួយណាក៏បាន Sweep→Displacement→MSS→FVG/OB (បង្អួច Sweep 20 candle, យក Sweep ថ្មីជាងគេ); (2) HTF Conflict តែពេល H4 ផ្ទុយទិស (H1 Pullback អនុញ្ញាត), bias ក្នុង 60 candle; (3) TP ប្រើ Swing ធំ 11-candle ជា External Liquidity; បើគ្មាន Pool ខាងមុខ មិនបដិសេធ; (4) Backtest រាប់ Spread $0.35 (window.BACKTEST_SPREAD) ហើយ Ambiguous = LOSS។
+ដាក់ឱ្យប្រើ: ជំនួស index.html (server.js/config.js មិនប្តូរ)។ លុប Home Screen icon ចាស់ ហើយ Add ម្តងទៀត បើ status bar មិនប្តូរ។ មិនបានតេស្តលើ iPhone/OANDA/Gemini ពិត។
+
+---
+
+## V45
+
+XAUUSD V45 — Full Institutional-Style ICT/SMC Engine
+
+V45 បន្ថែម Independent Evidence Engine ពី OANDA Candles M15/M30/H1/H4 ដើម្បីពិនិត្យ Swing, Liquidity Sweep, Displacement, MSS, FVG, OB candidate, EQH/EQL និង HTF Structure។ Actionable setup ត្រូវឆ្លង M15/M30 confirmation, HTF alignment, Premium/Discount និងការផ្ទៀងផ្ទាត់ TP ទៅ External Liquidity។
+
+មាន Deterministic Evidence Score ដែលគណនាដោយ Code (មិនមែន Win Rate) និង Historical M15 Backtest Button ដែលទាញយករហូតដល់ 1,000 candles តាម Backend `/api/oanda-history`។ Backtest ប្រើ simplified sweep + displacement + MSS + FVG, 1.5R TP និង SL anchor; មិនទាន់រាប់ historical spread, commission, slippage, news, session filters និង full HTF context ដូច្នេះមិនមែនជា Backtest ពេញលេញសម្រាប់បញ្ជាក់ Profitability ទេ។
+
+រក្សា Lot 0.01, Risk Cap $15, Structural SL, TP1 R:R យ៉ាងតិច 1:1.5, UI, Scanner, Lessons និង OANDA feed។ ប៊ូតុង Reset លុបរូបភាព, Signal, Active Trade, Alerts និង Saved Analysis; API/Gemini settings និង Lessons នៅដដែល។
+
+Deployment៖ ត្រូវ Update frontend files និង `server.js` ទៅ Render ដើម្បីឱ្យ `/api/oanda-history` ដំណើរការ។ មិនត្រូវដាក់ OANDA credentials ក្នុង `config.js` ទេ។
+
+សំខាន់៖ V45 មានលក្ខខណ្ឌតឹងជាងមុន ដូច្នេះអាចបង្ហាញ NO SETUP ច្រើនជាងមុន។ Paper-test និងពង្រីក Backtest ដោយគិត execution cost មុនប្រើเงินจริง។
+
+---
+
+## V44
+
+V44 — ICT/SMC Validation & $15 Risk Filter Alignment
+
+អ្វីដែលបានកែពី V43៖
+1. រក្សា Lot 0.01 និង Maximum Gross SL Risk $15 ដដែល តាមការកំណត់របស់អ្នក។
+2. ប្ដូរលំដាប់ Validation៖ ពិនិត្យ Structural ICT/SMC, R:R >= 1:1.5, Limit/Market execution, OANDA data និង TP1 Feasibility មុនអនុវត្ត Risk Cap $15។
+3. បើ SL Risk > $15 ប៉ុន្តែ Setup ឆ្លងលក្ខខណ្ឌផ្សេងៗទាំងអស់៖ Signal = NO SETUP ហើយបង្ហាញ Trade Execution ជាផែនការយោង (Entry/SL/TP/R:R/Risk)។ មិនមែនជាសញ្ញាឱ្យចូល Trade ទេ។
+4. បើ Setup ខុសលក្ខខណ្ឌ SMC/ICT, R:R, TP Score ឬ Entry Type វានៅតែ NO SETUP ដោយមូលហេតុនោះ មិនបង្ហាញវាជា Valid Plan ដោយសារតែ SL លើស $15 ទេ។
+5. BUY LIMIT ផ្ទៀងផ្ទាត់ជាមួយ OANDA Ask; SELL LIMIT ផ្ទៀងផ្ទាត់ជាមួយ OANDA Bid។
+6. Premium/Discount ត្រូវមាន Dealing Range High/Low ត្រឹមត្រូវ និង ict_validation.premium_discount = CONFIRMED។ បើ Range មិនអាចកំណត់បាន ត្រូវ NO SETUP។ OANDA candle matching នៅតែជាការព្រមាន មិនមែនជាការបញ្ជាក់ Swing ដោយស្វ័យប្រវត្តិទេ។
+7. កែ Prompt ឱ្យមិនទាស់គ្នាអំពី $15 cap និងការបង្ហាញ Trade Execution។
+
+សូម Deploy ជំនួស index.html, config.js និងរក្សា lessons.html ដដែល។
+
+ការត្រួតពិនិត្យ៖ Inline JavaScript syntax check បានឆ្លង Node.js --check។ មិនទាន់បាន Live Test ជាមួយ OANDA/Gemini ឬ Historical Backtest ទេ។
+
+---
+
+## V43
+
+V43 - ដោះស្រាយ NO SETUP ខុស (Premium/Discount)
+មូលហេតុ: ច្បាប់ Premium/Discount ដែលបន្ថែមក្នុង V41 គណនា EQ ពី 30 candle 4H ចុងក្រោយ (ថេរ) ដូច្នេះពេលតម្លៃឡើងខ្លាំង BUY ណាក៏ត្រូវចាត់ជា Premium ទោះ AI ថា Discount ក្នុង Dealing Range ត្រឹមត្រូវ។
+ដំណោះស្រាយ: AI ត្រូវផ្តល់ dealing_range_high/low (swing ដែលកំណត់ leg បច្ចុប្បន្ន តាមមេរៀន) ហើយកូដគណនា EQ 50% ពី Range នោះ។ BUY ត្រូវ <= EQ, SELL ត្រូវ >= EQ។ បើ AI មិនផ្តល់ Range = ព្រមាន (មិនបដិសេធ)។ ផ្ទៀងផ្ទាត់ High/Low ជាមួយ candle OANDA (±$3) ជាការព្រមាន។
+SL > $15 => NO SETUP + បង្ហាញ Trade Execution (មានរួចហើយក្នុង V42)។
+ដាក់ឱ្យប្រើ: ជំនួស index.html តែមួយ។
+
+---
+
+## V42
+
+V42 - Signal មិនត្រូវបង្ហាញ NO SETUP ដោយសារ SL % cap
+1) លុប cap 0.30% (MAX_SL_PCT)។ ជំនួសដោយ MAX_SL_USD = 15 ក្នុង config.js (Lot 0.01 => $15 = 15 points)។
+2) SL ខាត <= $15 => បង្ហាញ Trade Execution (BUY/SELL LIMIT ឬ MARKET) ធម្មតា។
+3) SL ខាត > $15 => Badge ជា NO SETUP ប៉ុន្តែនៅតែបង្ហាញ Trade Execution (Entry/SL/TP1/TP2/R:R) សម្រាប់ចាំពិចារណា។ មិនបង្រួម SL ដោយបង្ខំ។
+4) SL < 0.8xATR(M15) និង TP1 > 3xATR(H1) ក្លាយជាការព្រមាន (មិនបិទ Setup)។ SL/TP ត្រូវតាម SMC + ICT។
+5) កែ Prompt AI និង Rules modal ឱ្យស្របគ្នា (R:R អប្បបរមា 1:1.5)។
+ដាក់ឱ្យប្រើ: ជំនួស index.html និង config.js។ មិនបាន run ជាមួយ OANDA/Gemini ពិត។
+
+---
+
+## V41
+
+V41 - Data-driven guards
+1) Premium/Discount បង្ខំក្នុងកូដ (H4 30 candles EQ): BUY ក្នុង Discount, SELL ក្នុង Premium។
+2) Killzone (London/NY តាមម៉ោង New York, DST ស្វ័យប្រវត្តិ): MARKET ក្រៅ Killzone = NO SETUP; LIMIT = ព្រមាន។
+3) News blackout: បញ្ចូលម៉ោង News ក្នុង config.js NEWS_EVENTS (UTC)។ មិនមាន calendar ស្វ័យប្រវត្តិទេ។
+4) ផ្ទៀងផ្ទាត់ជាមួយ OANDA candles: Entry ក្នុង 3xATR(H1) ពីតម្លៃបច្ចុប្បន្ន, SL >= 0.8xATR(M15), TP1 <= 3xATR(H1), Spread MARKET <= $1.00។
+5) SL cap 0.30% ឥឡូវនៅកន្លែងតែមួយ (MAX_SL_PCT); លុប 0.40% ដែលមិនដំណើរការ; buffer ត្រូវនៅក្នុង cap។
+6) TP Feasibility Score ដាក់ស្លាក AI self-score។
+7) Scanner: Sweep អាចកើតក្នុង 3 candle ចុងក្រោយ មុន MSS/Displacement/FVG។
+8) លុប check.js (កំណែចាស់)។
+ដាក់ឱ្យប្រើ: ជំនួស index.html និង config.js។ មិនបាន run ជាមួយ OANDA/Gemini ពិត ឬ backtest ទេ។
+
+---
+
+## V40-SWING-SL
+
+V40 - Swing compact structural SL + stable cached result
+
+1) Re-Run/Load Saved restores the exact cached result for the same uploaded chart and note.
+2) For a genuinely new analysis, use Reset Picture and upload a newly updated chart.
+3) Structural SL uses the nearest valid protected 15m/30m swing/POI invalidation.
+4) If true structural SL distance exceeds 0.30% of Entry, validator returns NO SETUP. It never squeezes SL to satisfy the preference.
+5) 0.30% is a conservative user preference, not a universal ICT/SMC rule. Wider valid structures are skipped.
+6) TP remains constrained by visible opposing liquidity and HTF barriers; TP1 R:R minimum remains 1:1.5.
+7) Fixed lot remains 0.01.
+
+---
+
+## V38-TP-REACHABILITY
+
+XAUUSD ICT + SMC MONITOR — V3.8 TP REACHABILITY + STRUCTURAL SL
+
+- TP1: nearest unswept opposing liquidity before major opposing 4H/1H POI.
+- TP2: optional next external liquidity only when the path is clear.
+- TP Feasibility Score (%) uses five evidence factors: HTF draw (25), visible unswept liquidity (25), HTF barrier clearance (20), volatility/distance (15), and MTF/session support (15).
+- This is a rule-based score, NOT statistical probability, win rate, or guarantee.
+- TP1 score below 60 or unavailable => NO SETUP.
+- SL: outside genuine protected swing / sweep extreme / OB-FVG invalidation, with volatility-aware buffer; never inside POI or on obvious liquidity.
+- Fixed lot 0.01 and existing backend/config are retained.
+Deploy: replace repository-root index.html. No server.js/config.js change required. The lessons.html file remains unchanged.
+No live OANDA/Render runtime test or historical backtest has been performed.
+
+---
+
+## V37-STRUCTURAL-SL
+
+XAUUSD ICT + SMC MONITOR — V3.7 STRUCTURAL SL REFINEMENT
+
+V3.7 builds on the V3.6 Auto Scanner project. Main change:
+1) SL selection now prefers the nearest genuinely valid structural invalidation (protected 15m/30m swing or actual OB/FVG boundary) instead of defaulting to the farthest external swing.
+2) If SL distance exceeds 0.40% of entry, the app displays an advisory WIDE SL REVIEW warning and asks the analysis to compare nearer valid structure.
+3) This 0.40% value is only a review trigger, NOT a hard stop-distance rule. The app must never squeeze SL into invalid structure. If no defensible nearer invalidation exists, the correct result is NO SETUP / wait for a better entry.
+4) Structural SL/TP, liquidity targets, fixed lot 0.01 and minimum R:R 1:1.2 are retained.
+5) The analysis prompt replaces the long generic Risk Management section with a concise Trade Quality & Execution Monitor. Fixed-lot estimated gross risk remains informational only.
+6) V3.6 Auto Market Scanner and OANDA candle endpoint are retained.
+
+Deploy:
+- Replace the repository-root index.html with this ZIP's v35_work/index.html and commit.
+- Replace the Render service's server.js with this ZIP's v35_work/server.js only if your deployed backend is not already the matching V3.6 backend. V3.7 changes the frontend analysis rules; the V3.6 server.js is retained unchanged.
+- Keep config.js and existing Render environment variables unchanged.
+- Refresh the site after GitHub Pages deploys.
+
+Checks performed in this build:
+- node --check server.js: PASS
+- node --check check.js: PASS
+- Inline JavaScript in index.html: PASS
+- No live OANDA/Render runtime test was performed.
+
+---
+
+## V36-AUTO-SCANNER
+
+XAUUSD ICT + SMC MONITOR — V3.6 AUTO SCANNER (BETA)
+
+បន្ថែមពី V3.5:
+1) Backend endpoint GET /api/oanda-candles?timeframes=M15,M30,H1,H4 ទាញយក OHLC candles ពី OANDA។
+2) Frontend Auto Market Scanner ពិនិត្យ M15/M30/H1/H4 រៀងរាល់ 60 វិនាទី។
+3) បង្ហាញ WATCH / WAIT និងលក្ខខណ្ឌដែលមិនទាន់ឃើញ។
+4) បើ M15 និង M30 មាន WATCH ទិសដូចគ្នា ហើយ H1/H4 មិនផ្ទុយ ប្រព័ន្ធជូនដំណឹងឱ្យថត Screenshot និង Upload ឱ្យ AI ពិនិត្យ។
+5) Scanner មិនដាក់ Order និងមិនបង្កើត BUY/SELL entry signal ទេ។ WATCH គឺ heuristic alert សម្រាប់ជួយកំណត់ពេលពិនិត្យ Chart ប៉ុណ្ណោះ។
+
+ការដំឡើង:
+- ជំនួស index.html ក្នុង GitHub repository ដោយ index.html ក្នុង ZIP។
+- ជំនួស server.js ក្នុង Render service ដោយ server.js ក្នុង ZIP រួច commit/push ឬ deploy តាមវិធីដែលអ្នកប្រើ។
+- Render Environment ត្រូវមាន OANDA_TOKEN និង ALLOWED_ORIGIN ដូចការកំណត់បច្ចុប្បន្ន។ Candle endpoint មិនត្រូវការ account ID បន្ថែមទេ ប៉ុន្តែ price endpoint ចាស់នៅតែប្រើ OANDA_ACCOUNT_ID។
+- config.js និង OANDA_API_BASE នៅដដែល។ មិនចាំបាច់ប្ដូរ config.js។
+- បន្ទាប់ពី Deploy Render ជោគជ័យ សូម Refresh GitHub Pages ដោយ Ctrl+F5 ហើយចុច Enable Notifications។
+
+របៀបប្រើ:
+- បើបង្ហាញ WAIT / NO SETUP: មិនចាំបាច់ថតភ្លាមទេ។ Scanner នឹងពិនិត្យឡើងវិញរៀងរាល់ 60 វិនាទី ខណៈទំព័របើក។
+- បើបង្ហាញ WATCH FOUND ឬទទួល Notification: ថត TradingView/OANDA chart ដែលបង្ហាញ 4H, 1H, 30M, 15M ហើយ Upload ទៅ AI Review។
+- កុំចូល Trade ដោយផ្អែកលើ WATCH តែមួយ។ ត្រូវឱ្យ AI ពិនិត្យរូបភាព, Entry, SL, TP និង R:R ជាមុន។
+
+ដែនកំណត់សំខាន់:
+- Auto Scan ដំណើរការតែពេល webpage បើក និងមាន Internet។ បិទ browser/tab ឬ device sleep អាចបញ្ឈប់ការស្កេន និង notification។
+- Browser Notification ត្រូវការអ្នកអនុញ្ញាត permission។ វាមិនមែនជា server push notification ទេ។
+- Scanner នេះជាច្បាប់សាមញ្ញសម្រាប់ Liquidity Sweep, candle displacement, MSS និង FVG ដោយប្រើ candle data។ វាមិនអាចអាន context ទាំងអស់របស់ ICT/SMC ដូចអ្នកវិភាគ ឬ AI ពី Chart បានទេ ហើយអាចមាន false alert ឬ miss setup។
+- OANDA feed និង TradingView អាចខុសគ្នាបន្តិច ដោយសារ broker pricing/spread/timezone។
+- មិនមានការធានាចំណេញ។ សូមប្រើ Demo និងផ្ទៀងផ្ទាត់ដោយខ្លួនឯង។
+
+ការត្រួតពិនិត្យក្នុង build:
+- server.js: node --check PASS
+- index.html inline JavaScript: node --check PASS
+- មិនទាន់បាន runtime test ជាមួយ OANDA credentials/Render account ឬ Browser របស់អ្នកទេ។
+
+---
+
+## V35.5
+
+XAUUSD ICT + SMC INSTITUTIONAL GOLD ENGINE — V3.5 Strict Signal Types
+
+ការកែប្រែសំខាន់ៗ
+1) Signal អាចមាន 5 លទ្ធផល៖ BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET ឬ NO_SETUP។
+2) Lot Size ចាក់សោ 0.01 ជានិច្ច។
+3) Hard Validation ទាមទារ៖ XAUUSD symbol, 4H/1H/30m/15m, Liquidity Sweep, Displacement, MSS/CHoCH close, Structure, FVG/OB POI និង HTF Bias Confirmation។
+4) LIMIT ជា Pending Setup៖ តម្លៃ BUY LIMIT ត្រូវនៅក្រោម Live Price; SELL LIMIT ត្រូវនៅលើ Live Price។ POI ត្រូវបានបញ្ជាក់ ប៉ុន្តែ Retest អាចនៅមិនទាន់កើតឡើង។
+5) MARKET ត្រូវមាន POI Retest និង Entry Trigger Confirmed នៅ 15m/30m ហើយ Entry ត្រូវនៅជិត OANDA executable quote ក្នុងចម្ងាយមិនលើស $0.50 ដើម្បីជៀសវាង Chase Price។
+6) MARKET signal មិនបើក Trade ដោយស្វ័យប្រវត្តិទេ។ អ្នកត្រូវដាក់ Order នៅ Broker ដោយខ្លួនឯង រួចចុច “I ENTERED” ដើម្បីចាប់ផ្តើម Trade Monitor។
+7) Cache key ត្រូវបានប្តូរ ដើម្បីមិនប្រើ Analysis Cache ចាស់ដែលមិនមាន Strict Signal Type fields។ Cached analysis ដែលបាន Validate រួច មិនត្រូវ Validate ឡើងវិញដោយ Live Price ថ្មី ដើម្បីកុំឱ្យ Signal ចាស់ប្រែប្រួល។
+8) ដក Hardcoded SL distance percentage rejection ចេញ។ SL នៅតែត្រូវតាម Structural Invalidation និង R:R អប្បបរមា 1:1.2។
+
+ដំឡើង
+- ដាក់ index.html ថ្មីជំនួស index.html ចាស់ក្នុង GitHub repository ហើយ Commit Changes។
+- lessons.html, server.js, config.js និង Render backend មិនបានផ្លាស់ប្តូរ ដូច្នេះមិនចាំបាច់ Deploy Render ឡើងវិញទេ។
+- បើក Website ហើយ Refresh ដោយ Ctrl+F5។
+
+ចំណាំសុវត្ថិភាព
+- BUY/SELL MARKET និង LIMIT គឺជាការវិភាគ/ជូនដំណឹងប៉ុណ្ណោះ។ Website មិនបញ្ជូន Order ទៅ Broker ទេ។
+- OANDA Live feed ត្រូវដំណើរការ ដើម្បី Validate MARKET entry។
+- កុំប្រើ Signal ដោយគ្មានការផ្ទៀងផ្ទាត់ Chart, Spread និងការអនុវត្តតម្លៃនៅ Broker។
+- Contract size 100 oz/lot ជាការសន្មត់សម្រាប់គណនា; ផ្ទៀងផ្ទាត់ Contract Specification របស់ Broker។
+
+
+ចំណាំ៖ ឯកសារ V3.5.5 នេះជាកំណែមុន។ សម្រាប់ Auto Scanner សូមប្រើ V3.6 និង Deploy ទាំង index.html (GitHub Pages) និង server.js (Render) ពី ZIP ថ្មី។
+
+---
+
+## V35
+
+XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
+
+អ្វីដែលបានកែ:
+1. ដក Advanced Risk Management panel, Risk Budget, Safe Lot និង Apply Safe Lot ចេញពី UI។
+2. Lot Size ចាក់សោ 0.01 ជានិច្ច។ Code មិនអាន Lot ពី input អ្នកប្រើទៀតទេ។
+3. បន្ថែម Trade Quality & Execution Monitor៖ Direction, Entry, Structural SL, TP1, R:R, ចម្ងាយ Entry-SL, estimated gross loss លើ 0.01 lot និង Live Spread ពី OANDA Bid/Ask។
+4. ការប៉ាន់ស្មាន Gross Loss = |Entry - SL| × 0.01 × 100 (សន្មត់ XAUUSD contract 100 oz/lot) មិនរាប់ Spread/Commission/Swap/Slippage។
+5. Prompt ត្រូវបានកែឱ្យមិនប្រើ Risk Budget និងមិនស្នើឱ្យប្តូរ Lot។ SL/TP នៅតែផ្អែកលើ Structure និង Liquidity។
+6. រក្សា server.js, config.js, lessons.html និង assets ចាស់ដដែល។
+
+ដាក់ Update:
+- GitHub Pages: ជំនួស index.html ដោយ index.html ក្នុង ZIP នេះ។
+- មិនចាំបាច់ Deploy Render ម្តងទៀតទេ ព្រោះ server.js និង config.js មិនបានផ្លាស់ប្តូរ។
+- បើក Website រួច Ctrl+F5។
+
+ការត្រួតពិនិត្យ:
+- JavaScript syntax បានឆ្លង node --check។
+- មិនទាន់អាចសាកល្បង Runtime ជាមួយ OANDA/Gemini និង Browser របស់អ្នកបានទេ។
+- សូមបញ្ជាក់ contract size 100 oz/lot តាម specification របស់ Broker របស់អ្នក។
+
+---
+
+## CONDITIONAL-SCANNER
+
+ការកែ Auto Market Scanner — Conditional Display
+
+- ពេលវិភាគបាន BUY/SELL Setup ត្រឹមត្រូវ: លាក់ផ្ទាំង Auto Market Scanner។
+- ពេល NO SETUP ឬ Reset/មិនទាន់មាន Setup: បង្ហាញផ្ទាំង Scanner។
+- Scanner polling (រៀងរាល់ 60 វិនាទី តាម logic ចាស់) នៅតែដំណើរការ; កែតែការបង្ហាញ UI ប៉ុណ្ណោះ។
+- ជំនួស index.html នៅ Root GitHub ដោយ v35_work/index.html ក្នុង ZIP នេះ រួច Commit Changes។
+- មិនបានកែ server.js, config.js ឬ Render backend។
+- បានពិនិត្យ syntax JavaScript; មិនទាន់បាន Live test ជាមួយ OANDA/Render ឬ deployed GitHub Pages។
