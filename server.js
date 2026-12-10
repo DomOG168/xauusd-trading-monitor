@@ -259,15 +259,28 @@ function detectSetup(candles, direction, opposingCandles=[]) {
   const n=a.length;
   // Reversal family: sweep -> displacement -> candle-close MSS -> fresh FVG OR OB.
   let sweep=null, sweepIndex=-1;
-  for(let i=Math.max(25,n-18);i<n-5;i++) {
+  // Search a wider recent window so valid sweeps are not missed merely
+  // because they formed just outside the previous 18-candle cutoff.
+  for(let i=Math.max(25,n-30);i<n-5;i++) {
     const prior=a.slice(Math.max(0,i-20),i); if(prior.length<12) continue;
     const hi=Math.max(...prior.map(c=>c.high)), lo=Math.min(...prior.map(c=>c.low)), x=a[i];
     if(direction==='BUY'&&x.low<lo&&x.close>lo){sweep={level:lo,extreme:x.low,time:x.time};sweepIndex=i;}
     if(direction==='SELL'&&x.high>hi&&x.close<hi){sweep={level:hi,extreme:x.high,time:x.time};sweepIndex=i;}
   }
   if(!sweep) return null;
-  const base=a.slice(Math.max(0,sweepIndex-25),sweepIndex+1);
-  const structureRef=direction==='BUY'?Math.max(...base.map(c=>c.high)):Math.min(...base.map(c=>c.low));
+  // MSS should break the nearest meaningful internal swing in the
+  // opposite direction, not the extreme of the entire 25-bar range.
+  // Use confirmed pivots before the sweep; fall back to a short local range.
+  const structureBase=a.slice(Math.max(0,sweepIndex-24),sweepIndex);
+  const internalPivots=pivotLevels(structureBase,direction==='BUY'?'high':'low',2,2);
+  const recentInternal=internalPivots.at(-1);
+  const fallbackBase=structureBase.slice(-8);
+  if(!fallbackBase.length) return null;
+  const structureRef=recentInternal
+    ? recentInternal.price
+    : direction==='BUY'
+      ? Math.max(...fallbackBase.map(c=>c.high))
+      : Math.min(...fallbackBase.map(c=>c.low));
   const priorBodies=a.slice(Math.max(0,sweepIndex-30),sweepIndex).map(c=>Math.abs(c.close-c.open));
   const avgBody=priorBodies.reduce((x,y)=>x+y,0)/Math.max(1,priorBodies.length);
   let displacementIndex=-1;
@@ -334,6 +347,8 @@ async function runBackgroundScan() {
   if(backgroundScanBusy || !TOKEN) return;
   backgroundScanBusy=true;
   try {
+    // Scanner uses OANDA OHLC candles. It is a separate evidence stream
+    // from the AI's uploaded TradingView screenshot interpretation.
     const [m15,m30,h1,h4]=await Promise.all(['M15','M30','H1','H4'].map(tf=>loadCandles(tf,250)));
     const b4=trendBias(h4.candles), b1=trendBias(h1.candles);
     const regime=(b4===b1 && b4==='BUY')?'TRENDING_UP':(b4===b1 && b4==='SELL')?'TRENDING_DOWN':(b4==='NEUTRAL'&&b1==='NEUTRAL')?'RANGE_OR_TRANSITION':(b4==='UNKNOWN'||b1==='UNKNOWN')?'INSUFFICIENT_HTF_DATA':'HTF_TRANSITION_OR_CONFLICT';
