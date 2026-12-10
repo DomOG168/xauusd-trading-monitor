@@ -385,6 +385,58 @@ function confirmDirection(candles, direction) {
   }
   return false;
 }
+// V56.6: conservative candle-by-candle walk-forward backtest.
+// A signal is counted only when its limit entry is touched; if SL and TP
+// are both touched in one candle, SL wins (conservative intrabar assumption).
+function runHistoricalBacktest(rawCandles, granularity='M15') {
+  const candles=confirmedCandles(rawCandles);
+  if(candles.length<120) throw new Error('At least 120 completed candles are required for backtesting.');
+  if(candles.length>600) throw new Error('Backtest is limited to 600 candles per request.');
+  const results=[]; let nextAllowed=80;
+  for(let i=80;i<candles.length-5;i+=2) {
+    if(i<nextAllowed) continue;
+    const prefix=candles.slice(0,i+1);
+    const choices=[];
+    for(const direction of ['BUY','SELL']) {
+      const c=[detectSetup(prefix,direction),detectContinuationSetup(prefix,direction)].filter(Boolean);
+      for(const candidate of c) choices.push(candidate);
+    }
+    choices.sort((a,b)=>b.rr-a.rr);
+    const signal=choices[0]; if(!signal) continue;
+    let outcome='UNFILLED', entryIndex=-1, exitIndex=-1, exitPrice=null;
+    for(let j=i+1;j<candles.length;j++) {
+      const bar=candles[j];
+      const touched=bar.low<=signal.entry && bar.high>=signal.entry;
+      if(!touched) continue;
+      entryIndex=j; outcome='OPEN';
+      for(let k=j;k<candles.length;k++) {
+        const b=candles[k];
+        const slHit=signal.direction==='BUY'?b.low<=signal.sl:b.high>=signal.sl;
+        const tpHit=signal.direction==='BUY'?b.high>=signal.tp1:b.low<=signal.tp1;
+        if(slHit || tpHit) {
+          // If both levels occur in one OHLC candle, assume the adverse level first.
+          outcome=slHit?'LOSS':'WIN'; exitIndex=k; exitPrice=slHit?signal.sl:signal.tp1; break;
+        }
+      }
+      if(outcome==='OPEN') outcome='UNRESOLVED';
+      break;
+    }
+    results.push({direction:signal.direction,setupFamily:signal.setupFamily,signalTime:candles[i].time,
+      entry:signal.entry,sl:signal.sl,tp:signal.tp1,rr:signal.rr,outcome,
+      entryTime:entryIndex>=0?candles[entryIndex].time:null,exitTime:exitIndex>=0?candles[exitIndex].time:null,exitPrice});
+    nextAllowed=i+5;
+  }
+  const filled=results.filter(x=>x.outcome!=='UNFILLED'), wins=filled.filter(x=>x.outcome==='WIN').length,
+    losses=filled.filter(x=>x.outcome==='LOSS').length, unresolved=filled.filter(x=>x.outcome==='UNRESOLVED').length;
+  const totalR=filled.reduce((sum,x)=>sum+(x.outcome==='WIN'?x.rr:x.outcome==='LOSS'?-1:0),0);
+  return {ok:true,source:'OANDA_COMPLETED_CANDLES',granularity,candlesTested:candles.length,
+    assumptions:['Limit entry must be touched after signal candle','SL is assumed first when SL and TP are touched in the same candle','UNRESOLVED trades are excluded from win-rate and R totals','No spread, commission, slippage, or partial fills modeled'],
+    summary:{signals:results.length,filled:filled.length,unfilled:results.length-filled.length,wins,losses,unresolved,
+      winRateOnResolved: wins+losses?Number((wins/(wins+losses)*100).toFixed(1)):null,
+      netR: Number(totalR.toFixed(2)),profitFactor:losses?Number((filled.filter(x=>x.outcome==='WIN').reduce((v,x)=>v+x.rr,0)/losses).toFixed(2)):null},
+    trades:results.slice(-100)};
+}
+
 async function sendBackgroundPush(candidate) {
   if (!VAPID_PUBLIC || !VAPID_PRIVATE) throw new Error('VAPID keys are not configured');
   const subscriptions=await readSubscriptions(); if(!subscriptions.length) return;
@@ -440,7 +492,11 @@ async function runBackgroundScan() {
           const qualityScore=Math.min(100,recency+rrPoints+poiPoints+familyPoints+htfPoints+orderFlowPoints+15);
           const execLiquidity=liquidityMap[h.exec]||{};
           const equalPools=primary.direction==='BUY'?(execLiquidity.equalLows||[]):(execLiquidity.equalHighs||[]);
-          const liquidityEvidence=equalPools.length?`Equal ${primary.direction==='BUY'?'Lows / SSL':'Highs / BSL'} detected nearby`:'No clustered equal-high/low pool detected';
+          const nearestPool=equalPools.sort((x,y)=>Math.abs(x.level-primary.entry)-Math.abs(y.level-primary.entry))[0]||null;
+          const poolNear=Boolean(nearestPool&&Math.abs(nearestPool.level-primary.entry)<=primary.atr*1.5);
+          const liquidityPoints=poolNear?5:0;
+          qualityScore=Math.min(100,qualityScore+liquidityPoints);
+          const liquidityEvidence=poolNear?`Nearby equal ${primary.direction==='BUY'?'Lows / SSL':'Highs / BSL'} pool (${nearestPool.level}, ${nearestPool.touches} touches)`:equalPools.length?'Equal liquidity exists but is not close to entry':'No clustered equal-high/low pool detected';
           const record={...primary,marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,qualityScoreType:'HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE',
             liquidityContext:{equalPools:equalPools.slice(0,3),recentSwingHigh:execLiquidity.recentHigh,recentSwingLow:execLiquidity.recentLow},
             evidence:[...primary.evidence,`${h.exec} setup`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`,liquidityEvidence,'Quality score is heuristic, not win probability']};
@@ -473,16 +529,26 @@ async function runBackgroundScan() {
 // when the web app is closed. Logic mirrors updateActiveTradeMonitor() in index.html.
 const TRADE_KEY = 'xauusd:v51:active-trade';
 const SIGNAL_STATE_KEY = 'xauusd:v55:shared-signal-state';
+const PENDING_SIGNAL_KEY = 'xauusd:v56:pending-opposite-signal';
 let sharedSignalState = null;
+let pendingOppositeSignal = null;
 async function loadSharedSignalState() {
   if (!redisReady()) return;
-  try { const raw = await redisCommand(['GET', SIGNAL_STATE_KEY]); if (raw) { const value = JSON.parse(raw); if (value && ['BUY','SELL'].includes(value.direction)) sharedSignalState = value; } }
-  catch (e) { console.error('V55 shared signal load failed:', e.message); }
+  try {
+    const [raw,pendingRaw]=await Promise.all([redisCommand(['GET', SIGNAL_STATE_KEY]),redisCommand(['GET',PENDING_SIGNAL_KEY])]);
+    if(raw){const value=JSON.parse(raw);if(value&&['BUY','SELL'].includes(value.direction))sharedSignalState=value;}
+    if(pendingRaw){const value=JSON.parse(pendingRaw);if(value&&['BUY','SELL'].includes(value.direction))pendingOppositeSignal=value;}
+  } catch (e) { console.error('V56 shared signal load failed:', e.message); }
 }
 async function persistSharedSignalState() {
   if (!redisReady()) throw new Error('Upstash Redis is not configured');
   if (sharedSignalState) await redisCommand(['SET', SIGNAL_STATE_KEY, JSON.stringify(sharedSignalState)]);
   else await redisCommand(['DEL', SIGNAL_STATE_KEY]);
+}
+async function persistPendingOppositeSignal() {
+  if (!redisReady()) throw new Error('Upstash Redis is not configured');
+  if (pendingOppositeSignal) await redisCommand(['SET',PENDING_SIGNAL_KEY,JSON.stringify(pendingOppositeSignal),'EX',86400]);
+  else await redisCommand(['DEL',PENDING_SIGNAL_KEY]);
 }
 function sanitizeSharedSignal(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -777,17 +843,32 @@ const server = http.createServer(async (req, res) => {
       if (!redisReady()) return sendJson(res, 503, { ok: false, redisConfigured: false, error: 'Upstash Redis is not configured; signal was not saved to the server.' });
       try {
         const body = await jsonBody(req, 5000);
-        if (body.clear === true) { sharedSignalState = null; await persistSharedSignalState(); return sendJson(res, 200, { ok: true, state: null, cleared: true }); }
+        if (body.clear === true) { sharedSignalState = null; pendingOppositeSignal=null; await Promise.all([persistSharedSignalState(),persistPendingOppositeSignal()]); return sendJson(res, 200, { ok: true, state: null, cleared: true }); }
         const incoming = sanitizeSharedSignal(body.signal);
         if (!incoming) return sendJson(res, 400, { ok: false, error: 'Invalid signal state.' });
-        // Preserve the first timestamp for a continuing direction; the browser's existing
-        // ICT/OANDA Anti-Flip validator remains responsible for confirming any direction change.
-        if (sharedSignalState && sharedSignalState.direction === incoming.direction) {
+        // V56.6: opposite direction must be validated and persist across two distinct
+        // completed-candle timestamps. Until then keep the last accepted direction.
+        if (sharedSignalState && sharedSignalState.direction !== incoming.direction) {
+          const candleKey=incoming.candleTime;
+          if (!incoming.validated || !candleKey) {
+            pendingOppositeSignal={direction:incoming.direction,count:0,lastCandleTime:'',candidate:incoming,reason:'Waiting for validated opposite structure and candle timestamp'};
+            await persistPendingOppositeSignal();
+            return sendJson(res,200,{ok:true,redisConfigured:true,state:sharedSignalState,reversalPending:true,confirmations:0,requiredConfirmations:2,reason:pendingOppositeSignal.reason});
+          }
+          const samePending=pendingOppositeSignal&&pendingOppositeSignal.direction===incoming.direction;
+          const count=samePending&&pendingOppositeSignal.lastCandleTime!==candleKey?(pendingOppositeSignal.count||0)+1:samePending?(pendingOppositeSignal.count||0):1;
+          pendingOppositeSignal={direction:incoming.direction,count,lastCandleTime:candleKey,candidate:incoming,reason:'Opposite signal confirmation'};
+          if(count<2){await persistPendingOppositeSignal();return sendJson(res,200,{ok:true,redisConfigured:true,state:sharedSignalState,reversalPending:true,confirmations:count,requiredConfirmations:2,reason:'Opposite direction needs a second distinct validated candle.'});}
+          incoming.dirSince=new Date().toISOString();
+          pendingOppositeSignal=null;
+          await persistPendingOppositeSignal();
+        } else if (sharedSignalState && sharedSignalState.direction === incoming.direction) {
           incoming.dirSince = sharedSignalState.dirSince || sharedSignalState.at;
+          if(pendingOppositeSignal){pendingOppositeSignal=null;await persistPendingOppositeSignal();}
         }
         sharedSignalState = incoming;
         await persistSharedSignalState();
-        return sendJson(res, 200, { ok: true, redisConfigured: true, state: sharedSignalState });
+        return sendJson(res, 200, { ok: true, redisConfigured: true, state: sharedSignalState,reversalPending:false });
       } catch (e) { return sendJson(res, 503, { ok: false, error: 'Could not persist shared signal state.' }); }
     }
     return sendJson(res, 405, { error: 'Method not allowed' });
@@ -832,6 +913,20 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname === '/api/background-scanner-status' && req.method === 'GET') {
     return sendJson(res,200,{...backgroundState,tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
+  }
+
+  if (pathname === '/api/oanda-backtest' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res,403,{error:'Origin not allowed'});
+    if (rateLimited(req) || candleRateLimited(req)) return sendJson(res,429,{error:'Backtest request rate limit reached.'},{'Retry-After':'30'});
+    if (!TOKEN) return sendJson(res,503,{error:'OANDA_TOKEN is not configured in Render Environment.'});
+    try {
+      const url=new URL(req.url||'/','http://localhost');
+      const granularity=url.searchParams.get('granularity')||'M15';
+      const count=Math.max(120,Math.min(600,Number(url.searchParams.get('count'))||300));
+      if(!CANDLE_GRANULARITIES.includes(granularity)) return sendJson(res,400,{error:'granularity must be M15, M30, H1, or H4.'});
+      const history=await loadCandles(granularity,count);
+      return sendJson(res,200,runHistoricalBacktest(history.candles,granularity));
+    } catch(e) { return sendJson(res,e.status||400,{error:e.message||'Backtest failed.'}); }
   }
 
   if (pathname === '/api/oanda-history' && req.method === 'GET') {
