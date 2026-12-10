@@ -325,7 +325,7 @@ function confirmDirection(candles, direction) {
 async function sendBackgroundPush(candidate) {
   if (!VAPID_PUBLIC || !VAPID_PRIVATE) throw new Error('VAPID keys are not configured');
   const subscriptions=await readSubscriptions(); if(!subscriptions.length) return;
-  const payload=JSON.stringify({ title:`XAUUSD ${candidate.direction} WATCH`, body:`Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}. Candidate only — verify before trading.`, data:{ url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' }, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
+  const payload=JSON.stringify({ title:`XAUUSD ${candidate.direction} WATCH`, body:`${candidate.scanStatus==='WATCH_CONFIRMATION_PENDING'?'CONFIRMATION PENDING — ':''}Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}. Candidate only — verify before trading.`, data:{ url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' }, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
   const keep=[];
   for(const sub of subscriptions) { try { await webpush.sendNotification(sub, payload); keep.push(sub); } catch(e) { if(e.statusCode!==404&&e.statusCode!==410) keep.push(sub); } }
   await writeSubscriptions(keep);
@@ -344,6 +344,7 @@ async function runBackgroundScan() {
       {name:'SWING',exec:'H1',confirm:'H4',a:h1.candles,b:h4.candles}
     ];
     const candidates=[];
+    const watchCandidates=[];
     for(const h of horizons) {
       for(const direction of ['BUY','SELL']) {
         const primaryCandidates=[detectSetup(h.a,direction,context),detectContinuationSetup(h.a,direction,context)].filter(Boolean);
@@ -357,7 +358,6 @@ async function runBackgroundScan() {
           // Counter-trend must be confirmed by both lower execution frames, even when scanning Intraday/Swing.
           confirmed=confirmDirection(m15.candles,direction)&&confirmDirection(m30.candles,direction);
         }
-        if(!confirmed) continue;
         const relation=aligned?'WITH_TREND':opposingHtf?'COUNTERTREND':mixedHtf?'MIXED_HTF':'RANGE_OR_TRANSITION';
         for(const primary of primaryCandidates) {
           const recency=Math.max(0,20-(primary.mssBarsAgo??primary.sweepBarsAgo??20));
@@ -366,20 +366,25 @@ async function runBackgroundScan() {
           const familyPoints=primary.setupFamily==='TREND_CONTINUATION'?15:20;
           const htfPoints=aligned?15:opposingHtf?5:10;
           const qualityScore=Math.min(100,recency+rrPoints+poiPoints+familyPoints+htfPoints+15);
-          candidates.push({...primary,marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,
-            evidence:[...primary.evidence,`${h.exec} setup + ${h.confirm} directional confirmation`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`]});
+          const record={...primary,marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,
+            evidence:[...primary.evidence,`${h.exec} setup`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`]};
+          if(confirmed) candidates.push({...record,scanStatus:'CONFIRMED_WATCH',evidence:[...record.evidence,`${h.confirm} directional confirmation`]});
+          else watchCandidates.push({...record,scanStatus:'WATCH_CONFIRMATION_PENDING',watchReason:opposingHtf?'Counter-trend: M15 and M30 confirmation still required':`${h.confirm} directional confirmation pending`,evidence:[...record.evidence,opposingHtf?'M15 + M30 confirmation pending':`${h.confirm} confirmation pending`]});
         }
       }
     }
     candidates.sort((a,b)=>b.qualityScore-a.qualityScore || (b.rr-a.rr));
     const candidate=candidates[0]||null;
-    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,lastCandidate:candidate,marketRegime:regime,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length};
-    if(candidate) {
-      const key=`${candidate.direction}:${candidate.tradeHorizon}:${candidate.candleTime}`;
+    watchCandidates.sort((a,b)=>b.qualityScore-a.qualityScore || (b.rr-a.rr));
+    const watchCandidate=watchCandidates[0]||null;
+    const alertCandidate=candidate||watchCandidate;
+    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length};
+    if(alertCandidate) {
+      const key=`${alertCandidate.scanStatus}:${alertCandidate.direction}:${alertCandidate.tradeHorizon}:${alertCandidate.candleTime}`;
       const persistedKey=await redisCommand(['GET', ALERT_KEY]).catch(()=>null);
       if(key!==lastBackgroundAlertKey && key!==persistedKey) {
         const subs=await readSubscriptions();
-        if(subs.length) { await sendBackgroundPush(candidate); await redisCommand(['SET', ALERT_KEY, key]); lastBackgroundAlertKey=key; }
+        if(subs.length) { await sendBackgroundPush(alertCandidate); await redisCommand(['SET', ALERT_KEY, key]); lastBackgroundAlertKey=key; }
       }
     }
   } catch(e) { backgroundState={...backgroundState,enabled:true,lastScan:new Date().toISOString(),lastError:e.message}; console.error('V56.2 adaptive background scan failed:',e.message); }

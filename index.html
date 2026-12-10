@@ -3808,13 +3808,16 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           const h4 = results.H4;
           const candidate = m15 && m15.direction && m30 && m30.direction === m15.direction;
           const higherTFConflict = (h1?.direction && h1.direction !== m15?.direction) || (h4?.direction && h4.direction !== m15?.direction);
-          if (candidate && !higherTFConflict) {
-            if (guidance) guidance.textContent = `${m15.direction} WATCH៖ M15 និង M30 បង្ហាញលក្ខខណ្ឌដូចគ្នា។ ${m15.detail} នេះមិនមែនជា Entry signal ទេ។`;
-            if (badge) { badge.textContent = "WATCH FOUND"; badge.className = "px-2 py-1 rounded-lg bg-instamber/15 text-instamber text-[10px] font-bold"; }
-            const alertKey = `${m15.direction}:${m15.candleTime}`;
+          if (candidate) {
+            const countertrendWatch = Boolean(higherTFConflict);
+            if (guidance) guidance.textContent = countertrendWatch
+              ? `${m15.direction} COUNTER-TREND WATCH៖ M15 និង M30 បង្ហាញលក្ខខណ្ឌដូចគ្នា ប៉ុន្តែ H1/H4 ផ្ទុយទិស។ មិនទាន់ Confirmed — រង់ចាំ Structure បន្ថែម។ ${m15.detail}`
+              : `${m15.direction} WATCH៖ M15 និង M30 បង្ហាញលក្ខខណ្ឌដូចគ្នា។ ${m15.detail} នេះមិនមែនជា Entry signal ទេ។`;
+            if (badge) { badge.textContent = countertrendWatch ? "COUNTER-TREND WATCH" : "WATCH FOUND"; badge.className = "px-2 py-1 rounded-lg bg-instamber/15 text-instamber text-[10px] font-bold"; }
+            const alertKey = `${countertrendWatch ? "COUNTER" : "ALIGNED"}:${m15.direction}:${m15.candleTime}`;
             if (alertKey !== lastScannerAlertKey) {
               lastScannerAlertKey = alertKey;
-              const message = `${m15.direction} WATCH លើ XAUUSD។ សូមថត Chart 4 TF ហើយ Upload ឱ្យ AI ពិនិត្យ។`;
+              const message = `${m15.direction} ${countertrendWatch ? "COUNTER-TREND " : ""}WATCH លើ XAUUSD។ សូមថត Chart 4 TF ហើយ Upload ឱ្យ AI ពិនិត្យ មុនសម្រេចចូល Order។`;
               showToast(message);
               if ("Notification" in window && Notification.permission === "granted") {
                 try { new Notification("XAUUSD — Screenshot Review Needed", { body: message, tag: "xauusd-scanner-watch" }); } catch (_) {}
