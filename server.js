@@ -35,7 +35,17 @@ let inflight = null;
 
 // Simple per-IP rate limit: 120 requests / minute.
 const RATE_LIMIT = 300; // V55.5: PC + phone + several tabs poll price every 2 s each
-const CANDLE_RATE_LIMIT = 60; // Dedicated OANDA candle endpoint limit per IP / minute.
+const CANDLE_RATE_LIMIT = 60;
+// V57 ICT filters (Render env; defaults follow the ICT lessons)
+const MIN_RR = Number(process.env.MIN_RR || 1.5);
+const MAX_RISK_PRICE = Number(process.env.MAX_RISK_PRICE || 15);   // $ price distance (= $ at 0.01 lot)
+const BACKTEST_SPREAD = Number(process.env.BACKTEST_SPREAD || 0.30); // XAUUSD spread in $ for backtest
+const ALLOW_COUNTERTREND = process.env.ALLOW_COUNTERTREND === 'true'; // false = countertrend is WATCH only
+const REQUIRE_KILLZONE = process.env.REQUIRE_KILLZONE !== 'false';   // push CONFIRMED only in London/NY killzone
+const MIN_DISP_TICKVOL = Number(process.env.MIN_DISP_TICKVOL || 1.2); // displacement tick volume vs 20-candle average (0 = off)
+const REQUIRE_SMT = process.env.REQUIRE_SMT === 'true';               // true = reversal needs XAU/XAG SMT divergence
+const CANDLE_INSTRUMENTS = ['XAU_USD', 'XAG_USD'];
+const SERVER_NEWS_EVENTS = (process.env.NEWS_EVENTS || '').split(',').map(x => Date.parse(x.trim())).filter(Number.isFinite); // Dedicated OANDA candle endpoint limit per IP / minute.
 const hits = new Map();
 const candleHits = new Map();
 setInterval(() => { hits.clear(); candleHits.clear(); }, 60000).unref();
@@ -108,14 +118,15 @@ async function getPrice() {
 
 
 const CANDLE_GRANULARITIES = ['M15', 'M30', 'H1', 'H4'];
-async function loadCandles(granularity, count = 100) {
+async function loadCandles(granularity, count = 100, instrument = 'XAU_USD') {
+  if (!CANDLE_INSTRUMENTS.includes(instrument)) throw new Error('Unsupported instrument.');
   if (!CANDLE_GRANULARITIES.includes(granularity)) {
     const err = new Error('Unsupported granularity. Use M15, M30, H1, or H4.');
     err.status = 400;
     throw err;
   }
   const safeCount = Math.max(100, Math.min(2000, Number(count) || 100));
-  const endpoint = `${HOST}/v3/instruments/XAU_USD/candles?granularity=${granularity}&count=${safeCount}&price=M`;
+  const endpoint = `${HOST}/v3/instruments/${instrument}/candles?granularity=${granularity}&count=${safeCount}&price=M`;
   const upstream = await fetch(endpoint, {
     headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' },
     signal: AbortSignal.timeout(12000)
@@ -248,6 +259,78 @@ function isCandidateFresh(candidate, lastPrice, atr) {
   return gap<=1.25*atr && (candidate.direction==='BUY'?candidate.entry<lastPrice:candidate.entry>lastPrice);
 }
 
+// V57: ICT killzone in New York local time (DST-safe): London 02-05, New York 07-10.
+function nyKillzone(date=new Date()) {
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'numeric',weekday:'short',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value]));
+  const h=Number(parts.hour)+Number(parts.minute)/60;
+  if(parts.weekday==='Sat'||parts.weekday==='Sun') return null;
+  if(h>=2&&h<5) return 'LONDON_KILLZONE';
+  if(h>=7&&h<10) return 'NEW_YORK_KILLZONE';
+  return null;
+}
+function newsBlackout(now=Date.now()) { return SERVER_NEWS_EVENTS.some(t => now>=t-30*60000 && now<=t+15*60000); }
+// V57: Premium/Discount from the latest confirmed swing high/low dealing range.
+function dealingRange(candles) {
+  const a=confirmedCandles(candles).slice(-60); if(a.length<20) return null;
+  const highs=pivotLevels(a,'high',3,3), lows=pivotLevels(a,'low',3,3);
+  const hi=highs.length?Math.max(...highs.slice(-3).map(x=>x.price)):Math.max(...a.map(c=>c.high));
+  const lo=lows.length?Math.min(...lows.slice(-3).map(x=>x.price)):Math.min(...a.map(c=>c.low));
+  if(!(hi>lo)) return null;
+  return {high:Number(hi.toFixed(3)),low:Number(lo.toFixed(3)),eq:Number(((hi+lo)/2).toFixed(3))};
+}
+function premiumDiscountOk(direction, entry, range) {
+  if(!range) return null;
+  return direction==='BUY' ? entry<=range.eq : entry>=range.eq;
+}
+// V58: tick volume proxy. OANDA spot gold has no exchange volume; tick volume = number of price updates.
+function tickVolumeRatio(a, i, lookback=20) {
+  const prior=a.slice(Math.max(0,i-lookback),i).map(c=>Number(c.volume)||0).filter(v=>v>0);
+  const v=Number(a[i]?.volume)||0;
+  if(prior.length<Math.min(10,lookback)||!(v>0)) return null; // no usable volume data
+  return v/(prior.reduce((x,y)=>x+y,0)/prior.length);
+}
+function tickVolumeOk(a, i) {
+  if(!(MIN_DISP_TICKVOL>0)) return true;
+  const r=tickVolumeRatio(a,i); return r===null || r>=MIN_DISP_TICKVOL;
+}
+// V58: ICT order-flow state. Bullish order flow = bullish FVGs hold (no candle CLOSES below them);
+// a bullish FVG closed through = bullish POI failed (bearish pressure). Mirror for bearish.
+function orderFlowState(candles, lookback=60) {
+  const a=confirmedCandles(candles); if(a.length<lookback) return null;
+  const start=a.length-lookback, pois=[];
+  for(let i=Math.max(2,start);i<a.length;i++) {
+    const L=a[i-2], R=a[i];
+    if(L.high<R.low) pois.push({dir:'BUY',low:L.high,high:R.low,index:i});
+    if(L.low>R.high) pois.push({dir:'SELL',low:R.high,high:L.low,index:i});
+  }
+  const evaluated=pois.map(z=>{
+    let failedAt=-1, tested=false;
+    for(let k=z.index+1;k<a.length;k++){
+      const c=a[k];
+      if(z.dir==='BUY'){ if(c.low<=z.high) tested=true; if(c.close<z.low){failedAt=k;break;} }
+      else { if(c.high>=z.low) tested=true; if(c.close>z.high){failedAt=k;break;} }
+    }
+    return {...z,tested,failed:failedAt>=0,failedAt};
+  });
+  const recent=(d)=>evaluated.filter(z=>z.dir===d).slice(-4);
+  const bull=recent('BUY'), bear=recent('SELL');
+  const bullHeld=bull.filter(z=>z.tested&&!z.failed).length, bullFailed=bull.filter(z=>z.failed).length;
+  const bearHeld=bear.filter(z=>z.tested&&!z.failed).length, bearFailed=bear.filter(z=>z.failed).length;
+  const failures=evaluated.filter(z=>z.failed).sort((x,y)=>y.failedAt-x.failedAt);
+  const last=failures[0]||null;
+  const lastFailure=last?{poiDirection:last.dir,barsAgo:a.length-1-last.failedAt,level:Number((last.dir==='BUY'?last.low:last.high).toFixed(3))}:null;
+  const bullScore=bullHeld+bearFailed, bearScore=bearHeld+bullFailed;
+  const state=bullScore>=bearScore+2?'BULLISH':bearScore>=bullScore+2?'BEARISH':'MIXED';
+  return {state,bullHeld,bullFailed,bearHeld,bearFailed,lastFailure};
+}
+// V58: SMT divergence (XAU vs XAG). BUY: gold sweeps a low but silver does NOT make a lower low at the same time.
+function smtDivergence(gold, silver, direction, sweepTime, lookback=20) {
+  const s=confirmedCandles(silver); if(!sweepTime||s.length<lookback+2) return null;
+  const idx=s.findIndex(c=>c.time===sweepTime); if(idx<lookback) return null;
+  const prior=s.slice(idx-lookback,idx), win=s.slice(idx,Math.min(s.length,idx+2)); // same candle +1 for feed timing
+  if(direction==='BUY') { const priorLow=Math.min(...prior.map(c=>c.low)); return {divergence:Math.min(...win.map(c=>c.low))>=priorLow,silverLevel:Number(priorLow.toFixed(3))}; }
+  const priorHigh=Math.max(...prior.map(c=>c.high)); return {divergence:Math.max(...win.map(c=>c.high))<=priorHigh,silverLevel:Number(priorHigh.toFixed(3))};
+}
 function findFreshPoi(candles, direction, startIndex=2, endIndex=candles.length-1, impulseIndex=endIndex) {
   const a=candles, n=a.length, bull=direction==='BUY';
   const candidates=[];
@@ -270,6 +353,10 @@ function findFreshPoi(candles, direction, startIndex=2, endIndex=candles.length-
   for(let i=Math.min(n-2,impulseIndex-1);i>=Math.max(1,impulseIndex-5);i--) {
     const c=a[i], opposite=bull?c.close<c.open:c.close>c.open;
     if(!opposite) continue;
+    // V57: a valid OB must be followed by displacement that leaves an imbalance (FVG) in the leg.
+    let legFvg=false;
+    for(let k=i+2;k<=Math.min(n-1,impulseIndex+2);k++) { if(bull?a[k-2].high<a[k].low:a[k-2].low>a[k].high){legFvg=true;break;} }
+    if(!legFvg) continue;
     const zone={type:'OB',low:c.low,high:c.high,index:i};
     // The impulse itself may originate inside the OB; only subsequent candles count as mitigation.
     const later=[...a.slice(i+1,impulseIndex),...a.slice(impulseIndex+1)];
@@ -285,16 +372,18 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
   if(!poi || poi.status!=='FRESH') return null;
   const n=a.length, last=a[n-1], entry=(poi.low+poi.high)/2;
   const risk=Math.abs(entry-sl);
-  if(!(risk>0) || risk>=15) return null;
+  if(!(risk>0) || risk>=MAX_RISK_PRICE) return null;
   const pools=[];
   for(const cs0 of [a,...opposingCandles]) {
     const cs=confirmedCandles(cs0); if(cs.length<15) continue;
     const ps=pivotLevels(cs,direction==='BUY'?'high':'low',2,2);
     for(const x of ps) if(direction==='BUY'?x.price>entry&&x.price>last.close:x.price<entry&&x.price<last.close) pools.push(x.price);
   }
+  // TP1 = nearest opposing liquidity (internal). TP2 = farthest swing = external range liquidity.
   const target=pools.length?(direction==='BUY'?Math.min(...pools):Math.max(...pools)):null;
+  const external=pools.length?(direction==='BUY'?Math.max(...pools):Math.min(...pools)):null;
   if(!Number.isFinite(target)) return null;
-  const rr=Math.abs(target-entry)/risk; if(rr<1.5) return null;
+  const rr=Math.abs(target-entry)/risk; if(rr<MIN_RR) return null;
   const atr=calcAtr(a,14); if(!Number.isFinite(atr)||atr<=0) return null;
   const entryGap=Math.abs(last.close-entry);
   const correctlyPositioned=direction==='BUY'?entry<last.close:entry>last.close;
@@ -302,7 +391,7 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
   // Never chase a stale POI; a valid level must remain fresh and reasonably reachable.
   if(!correctlyPositioned || entryGap>1.25*atr || poiAge>18) return null;
   const low=Number(Math.min(poi.low,poi.high).toFixed(3)), high=Number(Math.max(poi.low,poi.high).toFixed(3));
-  return {direction,setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),tp1:Number(target.toFixed(3)),risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', 'External liquidity TP']};
+  return {direction,setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),tp1:Number(target.toFixed(3)),tp2:Number.isFinite(external)&&external!==target?Number(external.toFixed(3)):null,rr2:Number.isFinite(external)&&external!==target?Number((Math.abs(external-entry)/risk).toFixed(2)):null,risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', 'TP1 nearest (internal) liquidity', 'TP2 external range liquidity']};
 }
 function detectSetup(candles, direction, opposingCandles=[]) {
   const a=confirmedCandles(candles); if(a.length<80) return null;
@@ -337,7 +426,7 @@ function detectSetup(candles, direction, opposingCandles=[]) {
   for(let i=sweepIndex+1;i<n-2;i++) {
     const x=a[i], range=Math.max(1e-8,x.high-x.low), body=Math.abs(x.close-x.open);
     const aligned=direction==='BUY'?x.close>x.open&&x.close>x.low+range*.75:x.close<x.open&&x.close<x.low+range*.25;
-    if(aligned&&body>=avgBody*1.35&&body/range>=.55){displacementIndex=i;break;}
+    if(aligned&&body>=avgBody*1.35&&body/range>=.55&&tickVolumeOk(a,i)){displacementIndex=i;break;}
   }
   if(displacementIndex<0) return null;
   let mssIndex=-1;
@@ -348,7 +437,7 @@ function detectSetup(candles, direction, opposingCandles=[]) {
   const sl=direction==='BUY'?Math.min(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.low))-0.05:Math.max(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.high))+0.05;
   const candidate=buildCandidate(a,direction,poi,sl,opposingCandles,['LIQUIDITY_REVERSAL','Liquidity wick sweep','Post-sweep displacement','MSS candle close']);
   if(!candidate) return null;
-  candidate.sweepBarsAgo=n-1-sweepIndex; candidate.mssBarsAgo=n-1-mssIndex; candidate.sweepTime=sweep.time; candidate.candleTime=a[mssIndex].time;
+  candidate.dispTickVolRatio=tickVolumeRatio(a,displacementIndex); candidate.sweepBarsAgo=n-1-sweepIndex; candidate.mssBarsAgo=n-1-mssIndex; candidate.sweepTime=sweep.time; candidate.candleTime=a[mssIndex].time;
   return candidate;
 }
 function detectContinuationSetup(candles, direction, opposingCandles=[]) {
@@ -361,7 +450,7 @@ function detectContinuationSetup(candles, direction, opposingCandles=[]) {
     const level=direction==='BUY'?Math.max(...piv.map(x=>x.price)):Math.min(...piv.map(x=>x.price));
     const c=a[i], range=Math.max(1e-8,c.high-c.low), body=Math.abs(c.close-c.open);
     const directional=direction==='BUY'?c.close>c.open&&c.close>level:c.close<c.open&&c.close<level;
-    if(directional&&body>=avgBody*1.2&&body/range>=.52){impulse=i;brokenLevel=level;}
+    if(directional&&body>=avgBody*1.2&&body/range>=.52&&tickVolumeOk(a,i)){impulse=i;brokenLevel=level;}
   }
   if(impulse<0) return null;
   const poi=findFreshPoi(a,direction,Math.max(2,impulse),n-1,impulse); if(!poi) return null;
@@ -369,7 +458,7 @@ function detectContinuationSetup(candles, direction, opposingCandles=[]) {
   const sl=direction==='BUY'?Math.min(...structure.map(c=>c.low))-0.05:Math.max(...structure.map(c=>c.high))+0.05;
   const candidate=buildCandidate(a,direction,poi,sl,opposingCandles,['TREND_CONTINUATION','Trend structure + directional BOS','Displacement close beyond confirmed swing']);
   if(!candidate) return null;
-  candidate.bosLevel=Number(brokenLevel.toFixed(3)); candidate.mssBarsAgo=n-1-impulse; candidate.candleTime=a[impulse].time;
+  candidate.dispTickVolRatio=tickVolumeRatio(a,impulse); candidate.bosLevel=Number(brokenLevel.toFixed(3)); candidate.mssBarsAgo=n-1-impulse; candidate.candleTime=a[impulse].time;
   return candidate;
 }
 function confirmDirection(candles, direction) {
@@ -388,7 +477,8 @@ function confirmDirection(candles, direction) {
 // V56.6: conservative candle-by-candle walk-forward backtest.
 // A signal is counted only when its limit entry is touched; if SL and TP
 // are both touched in one candle, SL wins (conservative intrabar assumption).
-function runHistoricalBacktest(rawCandles, granularity='M15') {
+function runHistoricalBacktest(rawCandles, granularity='M15', spread=BACKTEST_SPREAD) {
+  const half=Math.max(0,Number(spread)||0)/2;
   const candles=confirmedCandles(rawCandles);
   if(candles.length<120) throw new Error('At least 120 completed candles are required for backtesting.');
   if(candles.length>600) throw new Error('Backtest is limited to 600 candles per request.');
@@ -406,13 +496,15 @@ function runHistoricalBacktest(rawCandles, granularity='M15') {
     let outcome='UNFILLED', entryIndex=-1, exitIndex=-1, exitPrice=null;
     for(let j=i+1;j<candles.length;j++) {
       const bar=candles[j];
-      const touched=bar.low<=signal.entry && bar.high>=signal.entry;
+      // Mid candles: BUY LIMIT fills on Ask (mid+half), SELL LIMIT on Bid (mid-half).
+      const touched=signal.direction==='BUY'?bar.low+half<=signal.entry:bar.high-half>=signal.entry;
       if(!touched) continue;
       entryIndex=j; outcome='OPEN';
       for(let k=j;k<candles.length;k++) {
         const b=candles[k];
-        const slHit=signal.direction==='BUY'?b.low<=signal.sl:b.high>=signal.sl;
-        const tpHit=signal.direction==='BUY'?b.high>=signal.tp1:b.low<=signal.tp1;
+        // BUY closes on Bid (mid-half), SELL closes on Ask (mid+half).
+        const slHit=signal.direction==='BUY'?b.low-half<=signal.sl:b.high+half>=signal.sl;
+        const tpHit=signal.direction==='BUY'?b.high-half>=signal.tp1:b.low+half<=signal.tp1;
         if(slHit || tpHit) {
           // If both levels occur in one OHLC candle, assume the adverse level first.
           outcome=slHit?'LOSS':'WIN'; exitIndex=k; exitPrice=slHit?signal.sl:signal.tp1; break;
@@ -429,8 +521,8 @@ function runHistoricalBacktest(rawCandles, granularity='M15') {
   const filled=results.filter(x=>x.outcome!=='UNFILLED'), wins=filled.filter(x=>x.outcome==='WIN').length,
     losses=filled.filter(x=>x.outcome==='LOSS').length, unresolved=filled.filter(x=>x.outcome==='UNRESOLVED').length;
   const totalR=filled.reduce((sum,x)=>sum+(x.outcome==='WIN'?x.rr:x.outcome==='LOSS'?-1:0),0);
-  return {ok:true,source:'OANDA_COMPLETED_CANDLES',granularity,candlesTested:candles.length,
-    assumptions:['Limit entry must be touched after signal candle','SL is assumed first when SL and TP are touched in the same candle','UNRESOLVED trades are excluded from win-rate and R totals','No spread, commission, slippage, or partial fills modeled'],
+  return {ok:true,source:'OANDA_COMPLETED_CANDLES',granularity,spread:half*2,candlesTested:candles.length,
+    assumptions:['Limit entry must be touched after signal candle','SL is assumed first when SL and TP are touched in the same candle','UNRESOLVED trades are excluded from win-rate and R totals',`Spread ${(half*2).toFixed(2)} USD modeled on mid candles; no commission, swap, slippage, or partial fills`],
     summary:{signals:results.length,filled:filled.length,unfilled:results.length-filled.length,wins,losses,unresolved,
       winRateOnResolved: wins+losses?Number((wins/(wins+losses)*100).toFixed(1)):null,
       netR: Number(totalR.toFixed(2)),profitFactor:losses?Number((filled.filter(x=>x.outcome==='WIN').reduce((v,x)=>v+x.rr,0)/losses).toFixed(2)):null},
@@ -440,7 +532,7 @@ function runHistoricalBacktest(rawCandles, granularity='M15') {
 async function sendBackgroundPush(candidate) {
   if (!VAPID_PUBLIC || !VAPID_PRIVATE) throw new Error('VAPID keys are not configured');
   const subscriptions=await readSubscriptions(); if(!subscriptions.length) return;
-  const payload=JSON.stringify({ title:`XAUUSD ${candidate.direction} WATCH`, body:`${candidate.scanStatus==='WATCH_CONFIRMATION_PENDING'?'CONFIRMATION PENDING — ':''}Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}. Candidate only — verify before trading.`, data:{ url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' }, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
+  const payload=JSON.stringify({ title:`XAUUSD ${candidate.direction} WATCH`, body:`${candidate.scanStatus==='WATCH_CONFIRMATION_PENDING'?`PENDING (${candidate.watchReason||'confirmation'}) — `:''}Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}${candidate.tp2?` | TP2 ${candidate.tp2}`:''}. Candidate only — verify before trading.`, data:{ url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' }, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
   const keep=[];
   for(const sub of subscriptions) { try { await webpush.sendNotification(sub, payload); keep.push(sub); } catch(e) { if(e.statusCode!==404&&e.statusCode!==410) keep.push(sub); } }
   await writeSubscriptions(keep);
@@ -452,6 +544,10 @@ async function runBackgroundScan() {
     // Scanner uses OANDA OHLC candles. It is a separate evidence stream
     // from the AI's uploaded TradingView screenshot interpretation.
     const [m15,m30,h1,h4]=await Promise.all(['M15','M30','H1','H4'].map(tf=>loadCandles(tf,250)));
+    // V58: silver for SMT divergence (optional; scan continues if unavailable)
+    const silverTf={};
+    await Promise.all(['M15','M30','H1'].map(tf=>loadCandles(tf,250,'XAG_USD').then(r=>{silverTf[tf]=r.candles;}).catch(()=>{})));
+    const flowByTf={M15:orderFlowState(m15.candles),M30:orderFlowState(m30.candles),H1:orderFlowState(h1.candles),H4:orderFlowState(h4.candles)};
     const b4=trendBias(h4.candles), b1=trendBias(h1.candles);
     const regime4=classifyMarketRegime(h4.candles), regime1=classifyMarketRegime(h1.candles);
     const regime=(regime4.regime==='TRENDING_UP'&&regime1.regime==='TRENDING_UP')?'TRENDING_UP':
@@ -489,7 +585,10 @@ async function runBackgroundScan() {
           // HTF alignment is context only: do not let it bury a better countertrend order-flow candidate.
           const htfPoints=aligned?5:opposingHtf?0:3;
           const orderFlowPoints=(primary.sweepBarsAgo!==undefined?5:0)+(primary.mssBarsAgo!==undefined?5:0);
-          const qualityScore=Math.min(100,recency+rrPoints+poiPoints+familyPoints+htfPoints+orderFlowPoints+15);
+          // V57 ICT location filter: BUY in Discount, SELL in Premium of the H1 dealing range.
+          const range=dealingRange(h1.candles);
+          const pdOk=premiumDiscountOk(primary.direction,primary.entry,range);
+          let qualityScore=Math.min(100,recency+rrPoints+poiPoints+familyPoints+htfPoints+orderFlowPoints+15);
           const execLiquidity=liquidityMap[h.exec]||{};
           const equalPools=primary.direction==='BUY'?(execLiquidity.equalLows||[]):(execLiquidity.equalHighs||[]);
           const nearestPool=equalPools.sort((x,y)=>Math.abs(x.level-primary.entry)-Math.abs(y.level-primary.entry))[0]||null;
@@ -497,11 +596,32 @@ async function runBackgroundScan() {
           const liquidityPoints=poolNear?5:0;
           qualityScore=Math.min(100,qualityScore+liquidityPoints);
           const liquidityEvidence=poolNear?`Nearby equal ${primary.direction==='BUY'?'Lows / SSL':'Highs / BSL'} pool (${nearestPool.level}, ${nearestPool.touches} touches)`:equalPools.length?'Equal liquidity exists but is not close to entry':'No clustered equal-high/low pool detected';
-          const record={...primary,marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,qualityScoreType:'HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE',
+          if(pdOk) qualityScore=Math.min(100,qualityScore+10);
+          // V58 order-flow state on the execution TF
+          const flow=flowByTf[h.exec];
+          const flowAligned=flow&&((primary.direction==='BUY'&&flow.state==='BULLISH')||(primary.direction==='SELL'&&flow.state==='BEARISH'));
+          const poiFailedAfterMss=flow?.lastFailure&&flow.lastFailure.poiDirection===primary.direction&&flow.lastFailure.barsAgo<(primary.mssBarsAgo??99);
+          if(flowAligned) qualityScore=Math.min(100,qualityScore+5);
+          // V58 SMT divergence (reversal setups only)
+          const smt=primary.setupFamily==='LIQUIDITY_REVERSAL'?smtDivergence(h.a,silverTf[h.exec],primary.direction,primary.sweepTime):null;
+          if(smt?.divergence) qualityScore=Math.min(100,qualityScore+10);
+          const killzone=nyKillzone(), blackout=newsBlackout();
+          const blockers=[];
+          if(opposingHtf&&!ALLOW_COUNTERTREND) blockers.push('Counter-trend vs H4/H1 bias (ICT: trade with HTF draw on liquidity)');
+          if(pdOk===false) blockers.push(primary.direction==='BUY'?'BUY entry is in Premium (above EQ)':'SELL entry is in Discount (below EQ)');
+          if(REQUIRE_KILLZONE&&!killzone) blockers.push('Outside London/New York killzone');
+          if(blackout) blockers.push('High-impact news blackout');
+          if(poiFailedAfterMss) blockers.push(`Order flow not respected: a ${primary.direction==='BUY'?'bullish':'bearish'} FVG failed after the MSS (${flow.lastFailure.barsAgo} bars ago)`);
+          if(REQUIRE_SMT&&primary.setupFamily==='LIQUIDITY_REVERSAL'&&!smt?.divergence) blockers.push(smt?'No XAU/XAG SMT divergence at the sweep':'SMT unavailable (no XAG data)');
+          const record={...primary,dealingRange:range,premiumDiscount:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE',orderFlow:flow,smt:smt||null,killzone:killzone||'OUTSIDE',marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,qualityScoreType:'HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE',
             liquidityContext:{equalPools:equalPools.slice(0,3),recentSwingHigh:execLiquidity.recentHigh,recentSwingLow:execLiquidity.recentLow},
-            evidence:[...primary.evidence,`${h.exec} setup`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`,liquidityEvidence,'Quality score is heuristic, not win probability']};
-          if(confirmed) candidates.push({...record,scanStatus:'CONFIRMED_WATCH',evidence:[...record.evidence,`${h.confirm} directional confirmation`]});
-          else watchCandidates.push({...record,scanStatus:'WATCH_CONFIRMATION_PENDING',watchReason:opposingHtf?'Counter-trend: M15 and M30 confirmation still required':`${h.confirm} directional confirmation pending`,evidence:[...record.evidence,opposingHtf?'M15 + M30 confirmation pending':`${h.confirm} confirmation pending`]});
+            evidence:[...primary.evidence,`${h.exec} setup`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`,liquidityEvidence,
+            flow?`${h.exec} order flow ${flow.state} (bull FVG held ${flow.bullHeld}/failed ${flow.bullFailed}, bear held ${flow.bearHeld}/failed ${flow.bearFailed})`:'Order flow state unavailable',
+            primary.dispTickVolRatio?`Displacement tick volume ${primary.dispTickVolRatio.toFixed(2)}x average`:'Tick volume unavailable',
+            ...(smt?[smt.divergence?`SMT divergence: XAG held ${smt.silverLevel} while XAU swept`:'No SMT divergence (XAG also swept)']:[]),
+            'Quality score is heuristic, not win probability']};
+          if(confirmed&&!blockers.length) candidates.push({...record,scanStatus:'CONFIRMED_WATCH',evidence:[...record.evidence,`${h.confirm} directional confirmation`]});
+          else watchCandidates.push({...record,scanStatus:'WATCH_CONFIRMATION_PENDING',watchReason:blockers.length?blockers.join('; '):opposingHtf?'Counter-trend: M15 and M30 confirmation still required':`${h.confirm} directional confirmation pending`,evidence:[...record.evidence,opposingHtf?'M15 + M30 confirmation pending':`${h.confirm} confirmation pending`]});
         }
       }
     }
@@ -510,7 +630,7 @@ async function runBackgroundScan() {
     watchCandidates.sort((a,b)=>b.qualityScore-a.qualityScore || (b.rr-a.rr));
     const watchCandidate=watchCandidates[0]||null;
     const alertCandidate=candidate||watchCandidate;
-    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length};
+    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,orderFlow:flowByTf,smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length};
     if(alertCandidate) {
       const key=`${alertCandidate.scanStatus}:${alertCandidate.direction}:${alertCandidate.tradeHorizon}:${alertCandidate.candleTime}`;
       const persistedKey=await redisCommand(['GET', ALERT_KEY]).catch(()=>null);
@@ -925,7 +1045,8 @@ const server = http.createServer(async (req, res) => {
       const count=Math.max(120,Math.min(600,Number(url.searchParams.get('count'))||300));
       if(!CANDLE_GRANULARITIES.includes(granularity)) return sendJson(res,400,{error:'granularity must be M15, M30, H1, or H4.'});
       const history=await loadCandles(granularity,count);
-      return sendJson(res,200,runHistoricalBacktest(history.candles,granularity));
+      const spread=Number(url.searchParams.get('spread'));
+      return sendJson(res,200,runHistoricalBacktest(history.candles,granularity,Number.isFinite(spread)&&spread>=0&&spread<=5?spread:BACKTEST_SPREAD));
     } catch(e) { return sendJson(res,e.status||400,{error:e.message||'Backtest failed.'}); }
   }
 

@@ -47,12 +47,12 @@ Advanced V2 update (2026-12-01)
 - Floating P/L and SL/TP checks use executable quote side: Bid to close BUY, Ask to close SELL.
 - Pending BUY limit touch is checked against Ask; pending SELL limit touch against Bid.
 - Active trade monitor state and final result are saved in browser localStorage and restored after refresh (expires after 7 days).
-- R:R minimum 1:1.2 and chart/price/structure validation remain in place.
+- R:R minimum 1:1.5 and chart/price/structure validation remain in place.
 - This is a signal/monitor tool only; it does not place broker orders. P/L excludes commission, swap and slippage.
 
 V3 update (2026-12-01)
 - server.js now serves index.html, lessons.html, config.js and icon.png, so the Render URL also works as a website; price is cached 1.5 s and rate limited per IP.
-- index.html: 4 TF required, setup needs Sweep + Structure CONFIRMED, symbol/TF check, R:R >= 1.2 in prompt and code, BE alert at 1R, market-closed/stale feed handling, killzone badge uses New York time (DST-safe) and shows weekend closure, DOMPurify + pinned CDN versions, Gemini key sent in header (not URL).
+- index.html: 4 TF required, setup needs Sweep + Structure CONFIRMED, symbol/TF check, R:R >= 1.5 in prompt and code, BE alert at 1R, market-closed/stale feed handling, killzone badge uses New York time (DST-safe) and shows weekend closure, DOMPurify + pinned CDN versions, Gemini key sent in header (not URL).
 - lessons.html: DST note, Sweep vs Breakout, CHoCH vs MSS, BE, R:R, status keywords, extended checklist; Thai typo fixed.
 - index_oanda_active.html (duplicate) and check.js (old) are removed. Version history: CHANGELOG-KM.md
 
@@ -62,3 +62,22 @@ PATCH V3.4 — PERSISTENT SIGNAL / TRADE STATE
 - Analysis result ត្រូវបានរក្សាទុកក្នុង IndexedDB ដើម្បីប្រើឡើងវិញពេល Upload រូបភាពដដែល។
 - ពេលបង្ហាញ Cache ដែលមាន Signal ដូចគ្នា Trade State (WAITING/ACTIVE/STOPPED/TARGET) និង Alert Flags មិនត្រូវ Reset។
 - ការធ្វើ Clear Browser Site Data / Clear Storage ដោយដៃ អាចលុប IndexedDB ទាំងអស់បាន។ កំណែនេះការពារការចុច Reset Picture និង Refresh ប៉ុណ្ណោះ មិនអាចរក្សាទុកក្រោយអ្នកលុប Browser Storage ទាំងស្រុងបានទេ។
+
+
+PATCH V57 — ICT/SMC FIXES (2026-12-10)
+- server.js: ជួសជុល bug `const qualityScore` ដែលធ្វើឱ្យ Background Scan crash រាល់ពេលរកឃើញ setup (Push Alert មិនដែលចេញ)។
+- Scanner: បន្ថែម Premium/Discount (H1 dealing range, BUY ≤ EQ / SELL ≥ EQ), Killzone NY time (London 02-05, NY 07-10), News blackout (−30/+15 នាទី), និង HTF filter (countertrend = WATCH ប៉ុណ្ណោះ)។ Setup ដែលមិនឆ្លងតម្រង នៅតែជា WATCH ជាមួយមូលហេតុ។
+- Order Block ត្រូវមាន FVG ក្នុង displacement leg ទើបរាប់ថាត្រឹមត្រូវ។
+- TP1 = liquidity ជិតបំផុត (internal), TP2 = external range liquidity (ថ្មី)។
+- Backtest គិត spread (default $0.30; ប្តូរបានដោយ ?spread=0.4)។
+- R:R អប្បបរមា 1:1.5 ដូចគ្នាគ្រប់កន្លែង (config.js MIN_RR + Render MIN_RR)។
+- config.js: STRICT_ICT = true, HTF_FILTER = true (AI ចូលតែតាមទិស 4H/1H)។ ចង់ត្រឡប់ទៅរបៀបចាស់ ដាក់ false។
+- Render Environment ថ្មី (ស្រេចចិត្ត): MIN_RR, MAX_RISK_PRICE, BACKTEST_SPREAD, ALLOW_COUNTERTREND, REQUIRE_KILLZONE, NEWS_EVENTS (ISO UTC ញែកដោយក្បៀស ឧ. 2026-12-11T13:30:00Z)។
+
+PATCH V58 — ORDER FLOW (ICT) + SMT + TICK VOLUME (2026-12-10)
+- Order Flow State (M15/M30/H1/H4): រាប់ FVG bullish/bearish ថ្មីៗ ដែលទប់បាន (held) ឬត្រូវ candle បិទទម្លុះ (failed)។ BULLISH / BEARISH / MIXED។
+  • Order flow ស្របទិស Setup = +5 ពិន្ទុ។
+  • បើ FVG ទិសដូច Setup ត្រូវបំបែកក្រោយ MSS = Order flow មិនត្រូវបានគោរព → WATCH ប៉ុណ្ណោះ។
+- SMT Divergence (XAU vs XAG): ពេលមាស Sweep low តែប្រាក់មិនធ្វើ lower low (ឬច្រាសមកវិញសម្រាប់ SELL) = +10 ពិន្ទុ។ REQUIRE_SMT=true ធ្វើឱ្យវាជាលក្ខខណ្ឌចាំបាច់សម្រាប់ Reversal។ បើទាញទិន្នន័យ XAG មិនបាន Scan នៅតែដំណើរការ។
+- Tick Volume: Candle Displacement/Impulse ត្រូវមាន tick volume ≥ 1.2× មធ្យម 20 candle (MIN_DISP_TICKVOL, 0 = បិទ)។ ប្រើក្នុង Backtest ដែរ។ ចំណាំ៖ tick volume = ចំនួនដងតម្លៃប្រែប្រួល មិនមែន volume ពិតទេ។
+- /health → backgroundState.orderFlow បង្ហាញស្ថានភាព order flow គ្រប់ TF។

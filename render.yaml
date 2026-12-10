@@ -24,5 +24,21 @@ services:
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN
         sync: false
+      - key: MIN_RR
+        value: "1.5"
+      - key: MAX_RISK_PRICE
+        value: "15"
+      - key: BACKTEST_SPREAD
+        value: "0.30"
+      - key: ALLOW_COUNTERTREND
+        value: "false"
+      - key: REQUIRE_KILLZONE
+        value: "true"
+      - key: MIN_DISP_TICKVOL
+        value: "1.2"
+      - key: REQUIRE_SMT
+        value: "false"
+      - key: NEWS_EVENTS
+        sync: false
       - key: FRONTEND_URL
         value: https://domog168.github.io/xauusd-trading-monitor/
