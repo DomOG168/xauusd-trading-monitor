@@ -200,6 +200,54 @@ function pivotLevels(candles, side, left=2, right=2) {
   }
   return out;
 }
+
+function classifyMarketRegime(candles) {
+  const a=confirmedCandles(candles);
+  if(a.length<60) return {regime:'INSUFFICIENT_DATA',bias:'UNKNOWN',atr:null,rangeAtr:null,trendStrength:0};
+  const bias=trendBias(a), atr=calcAtr(a,14);
+  const recent=a.slice(-30), hi=Math.max(...recent.map(c=>c.high)), lo=Math.min(...recent.map(c=>c.low));
+  const rangeAtr=atr?(hi-lo)/atr:null;
+  const pivH=pivotLevels(recent,'high',2,2), pivL=pivotLevels(recent,'low',2,2);
+  const structureCount=Math.min(pivH.length,pivL.length);
+  let trendStrength=0;
+  if(pivH.length>=2&&pivL.length>=2) {
+    const hh=pivH.at(-1).price>pivH.at(-2).price, hl=pivL.at(-1).price>pivL.at(-2).price;
+    const lh=pivH.at(-1).price<pivH.at(-2).price, ll=pivL.at(-1).price<pivL.at(-2).price;
+    trendStrength=(hh&&hl)||(lh&&ll)?2:1;
+  }
+  const regime=rangeAtr!==null&&rangeAtr<4.5?'RANGE':trendStrength===2&&bias==='BUY'?'TRENDING_UP':trendStrength===2&&bias==='SELL'?'TRENDING_DOWN':bias==='UNKNOWN'?'INSUFFICIENT_DATA':'TRANSITION';
+  return {regime,bias,atr:Number((atr||0).toFixed(3))||null,rangeAtr:Number((rangeAtr||0).toFixed(2))||null,trendStrength,structureCount};
+}
+function detectLiquidityPools(candles) {
+  const a=confirmedCandles(candles);
+  if(a.length<30) return {equalHighs:[],equalLows:[],recentHigh:null,recentLow:null};
+  const tail=a.slice(-80), atr=calcAtr(tail,14)||0.5, tolerance=Math.max(0.08,atr*0.12);
+  const highs=pivotLevels(tail,'high',2,2), lows=pivotLevels(tail,'low',2,2);
+  const cluster=(pivots)=> {
+    const out=[];
+    for(let i=0;i<pivots.length;i++) {
+      const matches=pivots.filter(p=>Math.abs(p.price-pivots[i].price)<=tolerance);
+      if(matches.length>=2) {
+        const level=matches.reduce((v,p)=>v+p.price,0)/matches.length;
+        if(!out.some(x=>Math.abs(x.level-level)<=tolerance/2))
+          out.push({level:Number(level.toFixed(3)),touches:matches.length,barsAgo:tail.length-1-Math.max(...matches.map(x=>x.index))});
+      }
+    }
+    return out.sort((x,y)=>y.touches-x.touches||x.barsAgo-y.barsAgo).slice(0,5);
+  };
+  return {equalHighs:cluster(highs),equalLows:cluster(lows),
+    recentHigh:highs.length?Number(highs.at(-1).price.toFixed(3)):null,
+    recentLow:lows.length?Number(lows.at(-1).price.toFixed(3)):null,
+    tolerance:Number(tolerance.toFixed(3))};
+}
+function isCandidateFresh(candidate, lastPrice, atr) {
+  if(!candidate||!Number.isFinite(lastPrice)||!Number.isFinite(atr)||atr<=0) return false;
+  const age=Number(candidate.poiBarsAgo);
+  if(!Number.isFinite(age)||age>18) return false;
+  const gap=Math.abs(lastPrice-candidate.entry);
+  return gap<=1.25*atr && (candidate.direction==='BUY'?candidate.entry<lastPrice:candidate.entry>lastPrice);
+}
+
 function findFreshPoi(candles, direction, startIndex=2, endIndex=candles.length-1, impulseIndex=endIndex) {
   const a=candles, n=a.length, bull=direction==='BUY';
   const candidates=[];
@@ -250,7 +298,9 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
   const atr=calcAtr(a,14); if(!Number.isFinite(atr)||atr<=0) return null;
   const entryGap=Math.abs(last.close-entry);
   const correctlyPositioned=direction==='BUY'?entry<last.close:entry>last.close;
-  if(!correctlyPositioned || entryGap>1.5*atr) return null;
+  const poiAge=n-1-poi.index;
+  // Never chase a stale POI; a valid level must remain fresh and reasonably reachable.
+  if(!correctlyPositioned || entryGap>1.25*atr || poiAge>18) return null;
   const low=Number(Math.min(poi.low,poi.high).toFixed(3)), high=Number(Math.max(poi.low,poi.high).toFixed(3));
   return {direction,setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),tp1:Number(target.toFixed(3)),risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', 'External liquidity TP']};
 }
@@ -351,7 +401,12 @@ async function runBackgroundScan() {
     // from the AI's uploaded TradingView screenshot interpretation.
     const [m15,m30,h1,h4]=await Promise.all(['M15','M30','H1','H4'].map(tf=>loadCandles(tf,250)));
     const b4=trendBias(h4.candles), b1=trendBias(h1.candles);
-    const regime=(b4===b1 && b4==='BUY')?'TRENDING_UP':(b4===b1 && b4==='SELL')?'TRENDING_DOWN':(b4==='NEUTRAL'&&b1==='NEUTRAL')?'RANGE_OR_TRANSITION':(b4==='UNKNOWN'||b1==='UNKNOWN')?'INSUFFICIENT_HTF_DATA':'HTF_TRANSITION_OR_CONFLICT';
+    const regime4=classifyMarketRegime(h4.candles), regime1=classifyMarketRegime(h1.candles);
+    const regime=(regime4.regime==='TRENDING_UP'&&regime1.regime==='TRENDING_UP')?'TRENDING_UP':
+      (regime4.regime==='TRENDING_DOWN'&&regime1.regime==='TRENDING_DOWN')?'TRENDING_DOWN':
+      (regime4.regime==='RANGE'&&regime1.regime==='RANGE')?'RANGE':
+      (regime4.regime==='INSUFFICIENT_DATA'||regime1.regime==='INSUFFICIENT_DATA')?'INSUFFICIENT_HTF_DATA':'TRANSITION';
+    const liquidityMap={M15:detectLiquidityPools(m15.candles),M30:detectLiquidityPools(m30.candles),H1:detectLiquidityPools(h1.candles),H4:detectLiquidityPools(h4.candles)};
     const context=[h1.candles,h4.candles];
     const horizons=[
       {name:'SHORT_TERM',exec:'M15',confirm:'M30',a:m15.candles,b:m30.candles},
@@ -383,8 +438,12 @@ async function runBackgroundScan() {
           const htfPoints=aligned?5:opposingHtf?0:3;
           const orderFlowPoints=(primary.sweepBarsAgo!==undefined?5:0)+(primary.mssBarsAgo!==undefined?5:0);
           const qualityScore=Math.min(100,recency+rrPoints+poiPoints+familyPoints+htfPoints+orderFlowPoints+15);
-          const record={...primary,marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,
-            evidence:[...primary.evidence,`${h.exec} setup`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`]};
+          const execLiquidity=liquidityMap[h.exec]||{};
+          const equalPools=primary.direction==='BUY'?(execLiquidity.equalLows||[]):(execLiquidity.equalHighs||[]);
+          const liquidityEvidence=equalPools.length?`Equal ${primary.direction==='BUY'?'Lows / SSL':'Highs / BSL'} detected nearby`:'No clustered equal-high/low pool detected';
+          const record={...primary,marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,qualityScoreType:'HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE',
+            liquidityContext:{equalPools:equalPools.slice(0,3),recentSwingHigh:execLiquidity.recentHigh,recentSwingLow:execLiquidity.recentLow},
+            evidence:[...primary.evidence,`${h.exec} setup`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`,liquidityEvidence,'Quality score is heuristic, not win probability']};
           if(confirmed) candidates.push({...record,scanStatus:'CONFIRMED_WATCH',evidence:[...record.evidence,`${h.confirm} directional confirmation`]});
           else watchCandidates.push({...record,scanStatus:'WATCH_CONFIRMATION_PENDING',watchReason:opposingHtf?'Counter-trend: M15 and M30 confirmation still required':`${h.confirm} directional confirmation pending`,evidence:[...record.evidence,opposingHtf?'M15 + M30 confirmation pending':`${h.confirm} confirmation pending`]});
         }
@@ -395,7 +454,7 @@ async function runBackgroundScan() {
     watchCandidates.sort((a,b)=>b.qualityScore-a.qualityScore || (b.rr-a.rr));
     const watchCandidate=watchCandidates[0]||null;
     const alertCandidate=candidate||watchCandidate;
-    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length};
+    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length};
     if(alertCandidate) {
       const key=`${alertCandidate.scanStatus}:${alertCandidate.direction}:${alertCandidate.tradeHorizon}:${alertCandidate.candleTime}`;
       const persistedKey=await redisCommand(['GET', ALERT_KEY]).catch(()=>null);
@@ -404,7 +463,7 @@ async function runBackgroundScan() {
         if(subs.length) { await sendBackgroundPush(alertCandidate); await redisCommand(['SET', ALERT_KEY, key]); lastBackgroundAlertKey=key; }
       }
     }
-  } catch(e) { backgroundState={...backgroundState,enabled:true,lastScan:new Date().toISOString(),lastError:e.message}; console.error('V56.2 adaptive background scan failed:',e.message); }
+  } catch(e) { backgroundState={...backgroundState,enabled:true,lastScan:new Date().toISOString(),lastError:e.message}; console.error('V56.5 institutional order-flow scan failed:',e.message); }
   finally { backgroundScanBusy=false; }
 }
 
