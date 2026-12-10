@@ -364,8 +364,10 @@ async function runBackgroundScan() {
           const rrPoints=Math.min(20,Math.max(0,Math.round(primary.rr*8)));
           const poiPoints=primary.poiStatus==='FRESH'?20:0;
           const familyPoints=primary.setupFamily==='TREND_CONTINUATION'?15:20;
-          const htfPoints=aligned?15:opposingHtf?5:10;
-          const qualityScore=Math.min(100,recency+rrPoints+poiPoints+familyPoints+htfPoints+15);
+          // HTF alignment is context only: do not let it bury a better countertrend order-flow candidate.
+          const htfPoints=aligned?5:opposingHtf?0:3;
+          const orderFlowPoints=(primary.sweepBarsAgo!==undefined?5:0)+(primary.mssBarsAgo!==undefined?5:0);
+          const qualityScore=Math.min(100,recency+rrPoints+poiPoints+familyPoints+htfPoints+orderFlowPoints+15);
           const record={...primary,marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,
             evidence:[...primary.evidence,`${h.exec} setup`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`]};
           if(confirmed) candidates.push({...record,scanStatus:'CONFIRMED_WATCH',evidence:[...record.evidence,`${h.confirm} directional confirmation`]});
