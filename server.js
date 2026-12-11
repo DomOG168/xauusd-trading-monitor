@@ -44,6 +44,10 @@ const ALLOW_COUNTERTREND = process.env.ALLOW_COUNTERTREND === 'true'; // false =
 const REQUIRE_KILLZONE = process.env.REQUIRE_KILLZONE !== 'false';   // push CONFIRMED only in London/NY killzone
 const MIN_DISP_TICKVOL = Number(process.env.MIN_DISP_TICKVOL || 1.2); // displacement tick volume vs 20-candle average (0 = off)
 const REQUIRE_SMT = process.env.REQUIRE_SMT === 'true';               // true = reversal needs XAU/XAG SMT divergence
+// V59: ADAPTIVE = weighted confluence (A/B/C grades, trades every regime). STRICT = V58 hard filters.
+const TRADE_MODE = (process.env.TRADE_MODE || 'ADAPTIVE').toUpperCase() === 'STRICT' ? 'STRICT' : 'ADAPTIVE';
+const GRADE_A = Number(process.env.GRADE_A || 70);
+const GRADE_B = Number(process.env.GRADE_B || 55);
 const CANDLE_INSTRUMENTS = ['XAU_USD', 'XAG_USD'];
 const SERVER_NEWS_EVENTS = (process.env.NEWS_EVENTS || '').split(',').map(x => Date.parse(x.trim())).filter(Number.isFinite); // Dedicated OANDA candle endpoint limit per IP / minute.
 const hits = new Map();
@@ -194,7 +198,33 @@ function calcAtr(candles, period = 14) {
   const value=trs.reduce((sum,x)=>sum+x,0)/trs.length;
   return Number.isFinite(value)&&value>0?value:null;
 }
+// V59 SMC structure. Swing pivots (5/5) are VALID only after a pullback that trades through the pivot
+// candle's opposite extreme. BOS = break with the trend, CHoCH = first break against it (candle CLOSE).
+function marketStructure(candles, swing=5) {
+  const a=confirmedCandles(candles).slice(-200); if(a.length<40) return {trend:'UNKNOWN',lastEvent:null,swingHigh:null,swingLow:null};
+  const n=a.length, pivots=[];
+  for(let i=swing;i<n-swing;i++) {
+    let isH=true,isL=true;
+    for(let j=i-swing;j<=i+swing;j++){ if(j===i) continue; const left=j<i; if(left?a[j].high>=a[i].high:a[j].high>a[i].high) isH=false; if(left?a[j].low<=a[i].low:a[j].low<a[i].low) isL=false; }
+    if(isH){ for(let k=i+1;k<Math.min(n,i+20);k++) if(a[k].low<a[i].low){pivots.push({side:'high',price:a[i].high,index:i,validAt:Math.max(k,i+swing)});break;} }
+    if(isL){ for(let k=i+1;k<Math.min(n,i+20);k++) if(a[k].high>a[i].high){pivots.push({side:'low',price:a[i].low,index:i,validAt:Math.max(k,i+swing)});break;} }
+  }
+  let trend='NEUTRAL', hi=null, lo=null, lastEvent=null;
+  for(let t=0;t<n;t++) {
+    for(const p of pivots) if(p.validAt===t){ if(p.side==='high') hi={...p,broken:false}; else lo={...p,broken:false}; }
+    const c=a[t];
+    if(hi&&!hi.broken&&c.close>hi.price){ lastEvent={type:trend==='SELL'?'CHOCH_BULL':'BOS_BULL',level:Number(hi.price.toFixed(3)),index:t}; trend='BUY'; hi.broken=true; }
+    if(lo&&!lo.broken&&c.close<lo.price){ lastEvent={type:trend==='BUY'?'CHOCH_BEAR':'BOS_BEAR',level:Number(lo.price.toFixed(3)),index:t}; trend='SELL'; lo.broken=true; }
+  }
+  if(lastEvent) lastEvent.barsAgo=n-1-lastEvent.index;
+  return {trend,lastEvent,swingHigh:hi?Number(hi.price.toFixed(3)):null,swingLow:lo?Number(lo.price.toFixed(3)):null};
+}
 function trendBias(candles) {
+  const ms=marketStructure(candles);
+  if(ms.trend==='BUY'||ms.trend==='SELL') return ms.trend;
+  return internalTrendBias(candles);
+}
+function internalTrendBias(candles) {
   const a=confirmedCandles(candles); if(a.length<40) return 'UNKNOWN';
   const x=a.slice(-30), highs=[], lows=[];
   for(let i=2;i<x.length-2;i++) { if(x[i].high>x[i-1].high&&x[i].high>x[i-2].high&&x[i].high>=x[i+1].high&&x[i].high>=x[i+2].high) highs.push(x[i].high); if(x[i].low<x[i-1].low&&x[i].low<x[i-2].low&&x[i].low<=x[i+1].low&&x[i].low<=x[i+2].low) lows.push(x[i].low); }
@@ -206,7 +236,7 @@ function pivotLevels(candles, side, left=2, right=2) {
   const out=[];
   for(let i=left;i<candles.length-right;i++){
     const x=candles[i]; let ok=true;
-    for(let j=i-left;j<=i+right;j++){ if(j===i) continue; if(side==='high' ? candles[j].high>=x.high : candles[j].low<=x.low){ok=false;break;} }
+    for(let j=i-left;j<=i+right;j++){ if(j===i) continue; const lt=j<i; if(side==='high' ? (lt?candles[j].high>=x.high:candles[j].high>x.high) : (lt?candles[j].low<=x.low:candles[j].low<x.low)){ok=false;break;} } // V59: equal values on the right side do not cancel a pivot
     if(ok) out.push({price:side==='high'?x.high:x.low,index:i,time:x.time});
   }
   return out;
@@ -260,13 +290,50 @@ function isCandidateFresh(candidate, lastPrice, atr) {
 }
 
 // V57: ICT killzone in New York local time (DST-safe): London 02-05, New York 07-10.
+function parseCandleTime(t) {
+  if(typeof t==='number') return t;
+  const v=Date.parse(String(t||'').replace(/\.(\d{3})\d*Z$/,'.$1Z'));
+  return Number.isFinite(v)?v:null;
+}
+function nyParts(date=new Date()) {
+  const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'numeric',minute:'numeric',weekday:'short',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value]));
+  return {weekday:p.weekday,hour:Number(p.hour)+Number(p.minute)/60,dateKey:`${p.year}-${p.month}-${p.day}`};
+}
+// V60 killzones (New York time, DST-safe). Asian KZ 20:00-24:00 NY (Sunday evening = Monday Asia).
 function nyKillzone(date=new Date()) {
-  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'numeric',weekday:'short',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value]));
-  const h=Number(parts.hour)+Number(parts.minute)/60;
-  if(parts.weekday==='Sat'||parts.weekday==='Sun') return null;
+  const {weekday,hour:h}=nyParts(date);
+  if(weekday==='Sat') return null;
+  if(weekday==='Sun') return h>=20?'ASIAN_KILLZONE':null;
+  if(weekday==='Fri'&&h>=17) return null;
+  if(h>=20) return 'ASIAN_KILLZONE';
   if(h>=2&&h<5) return 'LONDON_KILLZONE';
   if(h>=7&&h<10) return 'NEW_YORK_KILLZONE';
   return null;
+}
+// V60: daily rollover / metals break (17:00-18:00 NY). Spreads widen sharply around it.
+function rolloverWindow(date=new Date()) {
+  const {weekday,hour:h}=nyParts(date);
+  if(weekday==='Sat'||weekday==='Sun') return false;
+  return h>=16.75&&h<18.25;
+}
+// V60 ICT Asian range (20:00-24:00 NY) and whether London/NY has swept it (Judas swing).
+function asianRange(candles, now=Date.now()) {
+  const a=confirmedCandles(candles); if(a.length<40) return null;
+  const tagged=a.map((c,i)=>{const t=parseCandleTime(c.time); return t===null?null:{i,t,...nyParts(new Date(t))};}).filter(Boolean);
+  if(!tagged.length) return null;
+  const asian=tagged.filter(x=>x.hour>=20&&x.hour<24);
+  if(!asian.length) return null;
+  const key=asian[asian.length-1].dateKey, session=asian.filter(x=>x.dateKey===key);
+  const lastIdx=session[session.length-1].i;
+  if(session.length<8||lastIdx>=a.length-1) return null;          // window must be complete
+  const endT=session[session.length-1].t;
+  if(now-endT>16*3600000) return null;                            // only valid for the next London + NY day
+  const bars=session.map(x=>a[x.i]), after=a.slice(lastIdx+1), last=a[a.length-1];
+  const high=Math.max(...bars.map(c=>c.high)), low=Math.min(...bars.map(c=>c.low));
+  const f=x=>Number(x.toFixed(3));
+  return {high:f(high),low:f(low),
+    sweptHigh:after.some(c=>c.high>high)&&last.close<high,            // raided BSL and back below = bearish Judas
+    sweptLow:after.some(c=>c.low<low)&&last.close>low};               // raided SSL and back above = bullish Judas
 }
 function newsBlackout(now=Date.now()) { return SERVER_NEWS_EVENTS.some(t => now>=t-30*60000 && now<=t+15*60000); }
 // V57: Premium/Discount from the latest confirmed swing high/low dealing range.
@@ -290,7 +357,7 @@ function tickVolumeRatio(a, i, lookback=20) {
   return v/(prior.reduce((x,y)=>x+y,0)/prior.length);
 }
 function tickVolumeOk(a, i) {
-  if(!(MIN_DISP_TICKVOL>0)) return true;
+  if(!(MIN_DISP_TICKVOL>0) || TRADE_MODE!=='STRICT') return true; // ADAPTIVE: scored, not filtered
   const r=tickVolumeRatio(a,i); return r===null || r>=MIN_DISP_TICKVOL;
 }
 // V58: ICT order-flow state. Bullish order flow = bullish FVGs hold (no candle CLOSES below them);
@@ -320,8 +387,13 @@ function orderFlowState(candles, lookback=60) {
   const last=failures[0]||null;
   const lastFailure=last?{poiDirection:last.dir,barsAgo:a.length-1-last.failedAt,level:Number((last.dir==='BUY'?last.low:last.high).toFixed(3))}:null;
   const bullScore=bullHeld+bearFailed, bearScore=bearHeld+bullFailed;
-  const state=bullScore>=bearScore+2?'BULLISH':bearScore>=bullScore+2?'BEARISH':'MIXED';
-  return {state,bullHeld,bullFailed,bearHeld,bearFailed,lastFailure};
+  let state=bullScore>=bearScore+2?'BULLISH':bearScore>=bullScore+2?'BEARISH':'MIXED';
+  // V60 order-flow SHIFT: the most recent failure is against the prevailing flow and fresh (<= 10 bars).
+  const lastOf=d=>{const z=failures.find(x=>x.dir===d); return z?{barsAgo:a.length-1-z.failedAt,low:Number(z.low.toFixed(3)),high:Number(z.high.toFixed(3)),failedAt:z.failedAt}:null;};
+  const lastBullFailure=lastOf('BUY'), lastBearFailure=lastOf('SELL');
+  if(state!=='BEARISH'&&last?.dir==='BUY'&&lastBullFailure.barsAgo<=10) state='SHIFTING_BEARISH';
+  else if(state!=='BULLISH'&&last?.dir==='SELL'&&lastBearFailure.barsAgo<=10) state='SHIFTING_BULLISH';
+  return {state,bullHeld,bullFailed,bearHeld,bearFailed,lastFailure,lastBullFailure,lastBearFailure};
 }
 // V58: SMT divergence (XAU vs XAG). BUY: gold sweeps a low but silver does NOT make a lower low at the same time.
 function smtDivergence(gold, silver, direction, sweepTime, lookback=20) {
@@ -330,6 +402,125 @@ function smtDivergence(gold, silver, direction, sweepTime, lookback=20) {
   const prior=s.slice(idx-lookback,idx), win=s.slice(idx,Math.min(s.length,idx+2)); // same candle +1 for feed timing
   if(direction==='BUY') { const priorLow=Math.min(...prior.map(c=>c.low)); return {divergence:Math.min(...win.map(c=>c.low))>=priorLow,silverLevel:Number(priorLow.toFixed(3))}; }
   const priorHigh=Math.max(...prior.map(c=>c.high)); return {divergence:Math.max(...win.map(c=>c.high))<=priorHigh,silverLevel:Number(priorHigh.toFixed(3))};
+}
+// V59 SMC Inducement: the first internal pullback (2/2 pivot) formed after the POI, between POI and price.
+// Taken (swept) IDM = retail stops collected, POI is "unlocked". Untaken IDM = price may run it first.
+function inducement(candles, direction, poiIndex, poiLow, poiHigh) {
+  const a=confirmedCandles(candles), n=a.length; if(!(poiIndex>=0)||poiIndex>=n-4) return null;
+  const after=a.slice(poiIndex+1), piv=pivotLevels(after,direction==='BUY'?'low':'high',2,2)
+    .filter(p=>direction==='BUY'?p.price>poiHigh:p.price<poiLow);
+  if(!piv.length) return null;
+  const p=piv[0], absIndex=poiIndex+1+p.index;
+  const swept=a.slice(absIndex+1).some(c=>direction==='BUY'?c.low<p.price:c.high>p.price);
+  return {level:Number(p.price.toFixed(3)),swept,barsAgo:n-1-absIndex};
+}
+// V59 RANGE family: sweep of a range edge that closes back inside -> wick CE limit, TP EQ / opposite edge.
+function detectRangeSetup(candles, direction) {
+  const a=confirmedCandles(candles); if(a.length<80) return null;
+  const n=a.length, atr=calcAtr(a,14); if(!Number.isFinite(atr)||atr<=0) return null;
+  const box=a.slice(n-60,n-8), hi=Math.max(...box.map(c=>c.high)), lo=Math.min(...box.map(c=>c.low));
+  if(!(hi>lo) || (hi-lo)<atr*3 || (hi-lo)>atr*14) return null; // not a tradable range
+  let si=-1;
+  for(let i=n-8;i<n;i++){ const c=a[i]; if(direction==='BUY'?c.low<lo&&c.close>lo:c.high>hi&&c.close<hi) si=i; }
+  if(si<0) return null;
+  const c=a[si], later=a.slice(si+1), last=a[n-1];
+  if(later.some(x=>direction==='BUY'?x.close<lo:x.close>hi)) return null; // acceptance outside = breakout, not range
+  const bodyEdge=direction==='BUY'?Math.min(c.open,c.close):Math.max(c.open,c.close);
+  const extreme=direction==='BUY'?c.low:c.high, entry=(bodyEdge+extreme)/2;
+  if(later.some(x=>direction==='BUY'?x.low<=entry:x.high>=entry)) return null; // CE already mitigated
+  if(direction==='BUY'?!(entry<last.close):!(entry>last.close)) return null;
+  if(Math.abs(last.close-entry)>1.25*atr) return null;
+  // SL beyond the sweep extreme, but never tighter than 0.5 ATR (gold spread + noise).
+  const buf=Math.max(0.3,atr*0.15); let sl=direction==='BUY'?extreme-buf:extreme+buf;
+  if(Math.abs(entry-sl)<atr*0.5) sl=direction==='BUY'?entry-atr*0.5:entry+atr*0.5;
+  const risk=Math.abs(entry-sl);
+  if(!(risk>0)||risk>=MAX_RISK_PRICE) return null;
+  const eq=(hi+lo)/2, edge=direction==='BUY'?hi-atr*0.1:lo+atr*0.1;
+  const rrOf=t=>Math.abs(t-entry)/risk;
+  const tp1=rrOf(eq)>=MIN_RR?eq:rrOf(edge)>=MIN_RR?edge:null; if(tp1===null) return null;
+  const tp2=tp1===eq?edge:null, f=x=>Number(x.toFixed(3));
+  return {direction,setupFamily:'RANGE_SWEEP',poiType:'WICK_CE',poiStatus:'FRESH',poiTags:[],poiIndex:si,entryLow:f(Math.min(entry,bodyEdge)),entryHigh:f(Math.max(entry,bodyEdge)),entry:f(entry),sl:f(sl),tp1:f(tp1),tp2:tp2===null?null:f(tp2),rr2:tp2===null?null:Number(rrOf(tp2).toFixed(2)),risk:f(risk),rr:Number(rrOf(tp1).toFixed(2)),atr:f(atr),entryGap:f(Math.abs(last.close-entry)),poiBarsAgo:n-1-si,fvgStatus:'NOT_APPLICABLE',
+    rangeHigh:f(hi),rangeLow:f(lo),sweepBarsAgo:n-1-si,sweepTime:c.time,mssBarsAgo:n-1-si,candleTime:c.time,dispTickVolRatio:tickVolumeRatio(a,si),
+    evidence:['RANGE_SWEEP',`Range ${f(lo)}–${f(hi)} edge swept and closed back inside`,'Entry at sweep wick CE (50%)','SL beyond sweep extreme',tp2===null?'TP opposite range edge':'TP1 range EQ, TP2 opposite edge']};
+}
+// V60 COUNTER_TREND_REVERSAL (ICT order-flow shift). SELL in HTF uptrend (mirror for BUY):
+// 1) liquidity raid of the recent high in H1 Premium  2) a BULLISH FVG is closed through after the raid
+//    (order-flow shift; it becomes an IFVG)  3) candle-close CHoCH below the leg's last internal low
+// 4) entry at the fresh IFVG (or a fresh bearish FVG/OB)  5) SL above the raid  6) TP stops BEFORE the
+//    nearest fresh HTF (H1) bullish FVG — counter-trend trades only target the retracement.
+function detectCounterTrendSetup(candles, direction, h1Candles, h4Candles) {
+  const a=confirmedCandles(candles); if(a.length<80) return null;
+  const sell=direction==='SELL', n=a.length, last=a[n-1], atr=calcAtr(a,14); if(!(atr>0)) return null;
+  const b1=trendBias(h1Candles), b4=trendBias(h4Candles);
+  if(!(sell?(b1==='BUY'||b4==='BUY'):(b1==='SELL'||b4==='SELL'))) return null; // only against the HTF
+  // 1. raid: the most extreme candle of the last 30 bars that took the prior 20-bar extreme
+  let si=-1;
+  for(let i=n-30;i<n-3;i++) {
+    const prior=a.slice(Math.max(0,i-20),i); if(prior.length<20) continue;
+    const took=sell?a[i].high>Math.max(...prior.map(c=>c.high)):a[i].low<Math.min(...prior.map(c=>c.low));
+    if(took&&(si<0||(sell?a[i].high>a[si].high:a[i].low<a[si].low))) si=i;
+  }
+  if(si<0) return null;
+  const extreme=sell?a[si].high:a[si].low;
+  if(a.slice(si+1).some(c=>sell?c.high>extreme:c.low<extreme)) return null; // raid extreme must still hold
+  const range=dealingRange(h1Candles); if(!range) return null;
+  if(sell?extreme<range.eq:extreme>range.eq) return null;                     // must raid from HTF Premium/Discount
+  // 2. order-flow shift: a with-trend FVG closed through AFTER the raid
+  let shift=null;
+  for(let k=Math.max(2,si-25);k<n;k++) {
+    const L=a[k-2], R=a[k];
+    const zone=sell?(L.high<R.low?{low:L.high,high:R.low}:null):(L.low>R.high?{low:R.high,high:L.low}:null);
+    if(!zone) continue;
+    for(let j=Math.max(k+1,si+1);j<n;j++){ if(sell?a[j].close<zone.low:a[j].close>zone.high){ if(!shift||j>shift.failedAt) shift={...zone,index:k,failedAt:j}; break; } }
+  }
+  if(!shift) return null;
+  // 3. CHoCH: close beyond the last internal swing that launched the raid leg
+  const legPiv=pivotLevels(a.slice(Math.max(0,si-20),si+1),sell?'low':'high',2,2);
+  if(!legPiv.length) return null;
+  const chochLevel=legPiv[legPiv.length-1].price;
+  let ci=-1; for(let j=si+1;j<n;j++) if(sell?a[j].close<chochLevel:a[j].close>chochLevel){ci=j;break;}
+  if(ci<0) return null;
+  // 4. POI: fresh IFVG (failed with-trend FVG), else a fresh FVG/OB from the shift displacement
+  let poi=null;
+  const afterFail=a.slice(shift.failedAt+1);
+  const ifvgTouched=afterFail.some(c=>sell?c.high>=shift.low:c.low<=shift.high);
+  const ifvgBroken=afterFail.some(c=>sell?c.close>shift.high:c.close<shift.low);
+  if(!ifvgTouched&&!ifvgBroken) poi={type:'IFVG',low:shift.low,high:shift.high,index:shift.failedAt,status:'FRESH',tags:['INVERSION_FVG']};
+  if(!poi) poi=findFreshPoi(a,direction,Math.max(2,shift.failedAt-2),n-1,shift.failedAt);
+  if(!poi) return null;
+  const entry=(poi.low+poi.high)/2;
+  if(sell?!(entry>last.close):!(entry<last.close)) return null;
+  if(Math.abs(last.close-entry)>1.25*atr||n-1-poi.index>18) return null;
+  // 5. SL beyond the raid extreme (min 0.5 ATR from entry)
+  const buf=Math.max(0.3,atr*0.15); let sl=sell?extreme+buf:extreme-buf;
+  if(Math.abs(sl-entry)<atr*0.5) sl=sell?entry+atr*0.5:entry-atr*0.5;
+  const risk=Math.abs(sl-entry); if(!(risk>0)||risk>=MAX_RISK_PRICE) return null;
+  // 6. targets: internal liquidity / H1 EQ, capped before the nearest fresh H1 with-trend FVG (HTF barrier)
+  const h=confirmedCandles(h1Candles).slice(-80); let barrier=null;
+  for(let k=2;k<h.length;k++) {
+    const L=h[k-2], R=h[k];
+    const z=sell?(L.high<R.low?{low:L.high,high:R.low}:null):(L.low>R.high?{low:R.high,high:L.low}:null);
+    if(!z) continue;
+    const filled=h.slice(k+1).some(c=>sell?c.low<=z.low:c.high>=z.high);
+    const ahead=sell?z.high<last.close:z.low>last.close;
+    if(!filled&&ahead){ const edge=sell?z.high:z.low; if(barrier===null||(sell?edge>barrier:edge<barrier)) barrier=edge; }
+  }
+  const pools=pivotLevels(a.slice(-80),sell?'low':'high',2,2).map(x=>x.price).concat([range.eq])
+    .filter(x=>sell?(x<entry&&x<last.close):(x>entry&&x>last.close))
+    .filter(x=>barrier===null||(sell?x>=barrier:x<=barrier))
+    .sort((x,y)=>Math.abs(x-entry)-Math.abs(y-entry));
+  const rrOf=t=>Math.abs(t-entry)/risk;
+  let tp1=pools.find(x=>rrOf(x)>=MIN_RR);
+  const barrierTp=barrier===null?null:(sell?barrier+atr*0.1:barrier-atr*0.1);
+  if(tp1===undefined&&barrierTp!==null&&rrOf(barrierTp)>=MIN_RR) tp1=barrierTp;
+  if(tp1===undefined) return null;
+  const tp2=barrierTp!==null&&(sell?barrierTp<tp1:barrierTp>tp1)?barrierTp:null, f=x=>Number(x.toFixed(3));
+  return {direction,setupFamily:'COUNTER_TREND_REVERSAL',counterTrend:true,riskAdvice:'HALF_RISK',poiType:poi.type,poiStatus:'FRESH',poiTags:poi.tags||[],poiIndex:poi.index,
+    entryLow:f(Math.min(poi.low,poi.high)),entryHigh:f(Math.max(poi.low,poi.high)),entry:f(entry),sl:f(sl),tp1:f(tp1),tp2:tp2===null?null:f(tp2),rr2:tp2===null?null:Number(rrOf(tp2).toFixed(2)),
+    risk:f(risk),rr:Number(rrOf(tp1).toFixed(2)),atr:f(atr),entryGap:f(Math.abs(last.close-entry)),poiBarsAgo:n-1-poi.index,fvgStatus:'NOT_APPLICABLE',htfBarrier:barrier===null?null:f(barrier),
+    sweepBarsAgo:n-1-si,sweepTime:a[si].time,mssBarsAgo:n-1-ci,chochLevel:f(chochLevel),shiftZone:{low:f(shift.low),high:f(shift.high),barsAgo:n-1-shift.failedAt},candleTime:a[ci].time,dispTickVolRatio:tickVolumeRatio(a,shift.failedAt),
+    evidence:['COUNTER_TREND_REVERSAL',`${sell?'BSL':'SSL'} raided at ${f(extreme)} in H1 ${sell?'Premium':'Discount'}`,`Order-flow shift: ${sell?'bullish':'bearish'} FVG ${f(shift.low)}–${f(shift.high)} closed through`,`CHoCH by close beyond ${f(chochLevel)}`,
+      poi.type==='IFVG'?'Entry at fresh Inversion FVG (CE)':`Entry at fresh ${poi.type}`,'SL beyond raid extreme',barrier===null?'No fresh H1 barrier ahead':`TP capped before H1 ${sell?'bullish':'bearish'} FVG ${f(barrier)}`,'Counter-trend: use HALF normal risk']};
 }
 function findFreshPoi(candles, direction, startIndex=2, endIndex=candles.length-1, impulseIndex=endIndex) {
   const a=candles, n=a.length, bull=direction==='BUY';
@@ -357,7 +548,10 @@ function findFreshPoi(candles, direction, startIndex=2, endIndex=candles.length-
     let legFvg=false;
     for(let k=i+2;k<=Math.min(n-1,impulseIndex+2);k++) { if(bull?a[k-2].high<a[k].low:a[k-2].low>a[k].high){legFvg=true;break;} }
     if(!legFvg) continue;
-    const zone={type:'OB',low:c.low,high:c.high,index:i};
+    const zone={type:'OB',low:c.low,high:c.high,index:i,tags:[]};
+    const prior10=a.slice(Math.max(0,i-10),i), leg=a.slice(i,Math.min(n,impulseIndex+1));
+    if(prior10.length&&(bull?c.low<Math.min(...prior10.map(x=>x.low)):c.high>Math.max(...prior10.map(x=>x.high)))) zone.tags.push('OB_SWEPT_LIQUIDITY');
+    if(leg.length&&(bull?c.low<=Math.min(...leg.map(x=>x.low)):c.high>=Math.max(...leg.map(x=>x.high)))) zone.tags.push('EXTREME_OB');
     // The impulse itself may originate inside the OB; only subsequent candles count as mitigation.
     const later=[...a.slice(i+1,impulseIndex),...a.slice(impulseIndex+1)];
     const touched=bull?later.some(x=>x.low<=zone.high && x.high>=zone.low):later.some(x=>x.high>=zone.low && x.low<=zone.high);
@@ -365,7 +559,9 @@ function findFreshPoi(candles, direction, startIndex=2, endIndex=candles.length-
     zone.status=filled?'FILLED':touched?'PARTIALLY_MITIGATED':'FRESH';
     if(zone.status==='FRESH') candidates.push(zone);
   }
-  candidates.sort((x,y)=>y.index-x.index || (x.type==='FVG'?-1:1));
+  // V59: rank by SMC quality first (extreme / liquidity-sweeping OB), then recency.
+  const rank=z=>(z.tags||[]).length*2;
+  candidates.sort((x,y)=>rank(y)-rank(x) || y.index-x.index || (x.type==='FVG'?-1:1));
   return candidates[0]||null;
 }
 function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) {
@@ -391,7 +587,7 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
   // Never chase a stale POI; a valid level must remain fresh and reasonably reachable.
   if(!correctlyPositioned || entryGap>1.25*atr || poiAge>18) return null;
   const low=Number(Math.min(poi.low,poi.high).toFixed(3)), high=Number(Math.max(poi.low,poi.high).toFixed(3));
-  return {direction,setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),tp1:Number(target.toFixed(3)),tp2:Number.isFinite(external)&&external!==target?Number(external.toFixed(3)):null,rr2:Number.isFinite(external)&&external!==target?Number((Math.abs(external-entry)/risk).toFixed(2)):null,risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', 'TP1 nearest (internal) liquidity', 'TP2 external range liquidity']};
+  return {direction,setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),poiTags:poi.tags||[],poiIndex:poi.index,tp1:Number(target.toFixed(3)),tp2:Number.isFinite(external)&&external!==target?Number(external.toFixed(3)):null,rr2:Number.isFinite(external)&&external!==target?Number((Math.abs(external-entry)/risk).toFixed(2)):null,risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', 'TP1 nearest (internal) liquidity', 'TP2 external range liquidity']};
 }
 function detectSetup(candles, direction, opposingCandles=[]) {
   const a=confirmedCandles(candles); if(a.length<80) return null;
@@ -488,7 +684,7 @@ function runHistoricalBacktest(rawCandles, granularity='M15', spread=BACKTEST_SP
     const prefix=candles.slice(0,i+1);
     const choices=[];
     for(const direction of ['BUY','SELL']) {
-      const c=[detectSetup(prefix,direction),detectContinuationSetup(prefix,direction)].filter(Boolean);
+      const c=[detectSetup(prefix,direction),detectContinuationSetup(prefix,direction),detectRangeSetup(prefix,direction)].filter(Boolean);
       for(const candidate of c) choices.push(candidate);
     }
     choices.sort((a,b)=>b.rr-a.rr);
@@ -532,7 +728,7 @@ function runHistoricalBacktest(rawCandles, granularity='M15', spread=BACKTEST_SP
 async function sendBackgroundPush(candidate) {
   if (!VAPID_PUBLIC || !VAPID_PRIVATE) throw new Error('VAPID keys are not configured');
   const subscriptions=await readSubscriptions(); if(!subscriptions.length) return;
-  const payload=JSON.stringify({ title:`XAUUSD ${candidate.direction} WATCH`, body:`${candidate.scanStatus==='WATCH_CONFIRMATION_PENDING'?`PENDING (${candidate.watchReason||'confirmation'}) — `:''}Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}${candidate.tp2?` | TP2 ${candidate.tp2}`:''}. Candidate only — verify before trading.`, data:{ url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' }, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
+  const payload=JSON.stringify({ title:`XAUUSD ${candidate.direction} ${candidate.grade&&candidate.scanStatus!=='WATCH_CONFIRMATION_PENDING'?`GRADE ${candidate.grade} (${candidate.qualityScore})`:'WATCH'} • ${candidate.counterTrend?'COUNTER-TREND (½ risk) • ':''}${candidate.setupFamily||''}`, body:`${candidate.scanStatus==='WATCH_CONFIRMATION_PENDING'?`PENDING (${candidate.watchReason||'confirmation'}) — `:''}Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}${candidate.tp2?` | TP2 ${candidate.tp2}`:''}. Candidate only — verify before trading.`, data:{ url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' }, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
   const keep=[];
   for(const sub of subscriptions) { try { await webpush.sendNotification(sub, payload); keep.push(sub); } catch(e) { if(e.statusCode!==404&&e.statusCode!==410) keep.push(sub); } }
   await writeSubscriptions(keep);
@@ -549,6 +745,8 @@ async function runBackgroundScan() {
     await Promise.all(['M15','M30','H1'].map(tf=>loadCandles(tf,250,'XAG_USD').then(r=>{silverTf[tf]=r.candles;}).catch(()=>{})));
     const flowByTf={M15:orderFlowState(m15.candles),M30:orderFlowState(m30.candles),H1:orderFlowState(h1.candles),H4:orderFlowState(h4.candles)};
     const b4=trendBias(h4.candles), b1=trendBias(h1.candles);
+    const asian=asianRange(m15.candles);
+    const structureByTf={M15:marketStructure(m15.candles),M30:marketStructure(m30.candles),H1:marketStructure(h1.candles),H4:marketStructure(h4.candles)};
     const regime4=classifyMarketRegime(h4.candles), regime1=classifyMarketRegime(h1.candles);
     const regime=(regime4.regime==='TRENDING_UP'&&regime1.regime==='TRENDING_UP')?'TRENDING_UP':
       (regime4.regime==='TRENDING_DOWN'&&regime1.regime==='TRENDING_DOWN')?'TRENDING_DOWN':
@@ -565,7 +763,7 @@ async function runBackgroundScan() {
     const watchCandidates=[];
     for(const h of horizons) {
       for(const direction of ['BUY','SELL']) {
-        const primaryCandidates=[detectSetup(h.a,direction,context),detectContinuationSetup(h.a,direction,context)].filter(Boolean);
+        const primaryCandidates=[detectSetup(h.a,direction,context),detectContinuationSetup(h.a,direction,context),detectRangeSetup(h.a,direction),detectCounterTrendSetup(h.a,direction,h1.candles,h4.candles)].filter(Boolean);
         if(!primaryCandidates.length) continue;
         const aligned=(direction==='BUY'&&b4==='BUY'&&b1==='BUY')||(direction==='SELL'&&b4==='SELL'&&b1==='SELL');
         const opposingHtf=(direction==='BUY'&&(b4==='SELL'||b1==='SELL'))||(direction==='SELL'&&(b4==='BUY'||b1==='BUY'));
@@ -578,50 +776,81 @@ async function runBackgroundScan() {
         }
         const relation=aligned?'WITH_TREND':opposingHtf?'COUNTERTREND':mixedHtf?'MIXED_HTF':'RANGE_OR_TRANSITION';
         for(const primary of primaryCandidates) {
-          const recency=Math.max(0,20-(primary.mssBarsAgo??primary.sweepBarsAgo??20));
-          const rrPoints=Math.min(20,Math.max(0,Math.round(primary.rr*8)));
-          const poiPoints=primary.poiStatus==='FRESH'?20:0;
-          const familyPoints=primary.setupFamily==='TREND_CONTINUATION'?15:20;
-          // HTF alignment is context only: do not let it bury a better countertrend order-flow candidate.
-          const htfPoints=aligned?5:opposingHtf?0:3;
-          const orderFlowPoints=(primary.sweepBarsAgo!==undefined?5:0)+(primary.mssBarsAgo!==undefined?5:0);
-          // V57 ICT location filter: BUY in Discount, SELL in Premium of the H1 dealing range.
+          // ===== V59 weighted confluence. Hard rules (always): structural SL, fresh POI, R:R >= MIN_RR,
+          // risk cap (all enforced in detection) + news blackout. Everything else adds or removes points.
+          const fam=primary.setupFamily;
           const range=dealingRange(h1.candles);
           const pdOk=premiumDiscountOk(primary.direction,primary.entry,range);
-          let qualityScore=Math.min(100,recency+rrPoints+poiPoints+familyPoints+htfPoints+orderFlowPoints+15);
           const execLiquidity=liquidityMap[h.exec]||{};
           const equalPools=primary.direction==='BUY'?(execLiquidity.equalLows||[]):(execLiquidity.equalHighs||[]);
-          const nearestPool=equalPools.sort((x,y)=>Math.abs(x.level-primary.entry)-Math.abs(y.level-primary.entry))[0]||null;
+          const nearestPool=[...equalPools].sort((x,y)=>Math.abs(x.level-primary.entry)-Math.abs(y.level-primary.entry))[0]||null;
           const poolNear=Boolean(nearestPool&&Math.abs(nearestPool.level-primary.entry)<=primary.atr*1.5);
-          const liquidityPoints=poolNear?5:0;
-          qualityScore=Math.min(100,qualityScore+liquidityPoints);
-          const liquidityEvidence=poolNear?`Nearby equal ${primary.direction==='BUY'?'Lows / SSL':'Highs / BSL'} pool (${nearestPool.level}, ${nearestPool.touches} touches)`:equalPools.length?'Equal liquidity exists but is not close to entry':'No clustered equal-high/low pool detected';
-          if(pdOk) qualityScore=Math.min(100,qualityScore+10);
-          // V58 order-flow state on the execution TF
           const flow=flowByTf[h.exec];
           const flowAligned=flow&&((primary.direction==='BUY'&&flow.state==='BULLISH')||(primary.direction==='SELL'&&flow.state==='BEARISH'));
-          const poiFailedAfterMss=flow?.lastFailure&&flow.lastFailure.poiDirection===primary.direction&&flow.lastFailure.barsAgo<(primary.mssBarsAgo??99);
-          if(flowAligned) qualityScore=Math.min(100,qualityScore+5);
-          // V58 SMT divergence (reversal setups only)
-          const smt=primary.setupFamily==='LIQUIDITY_REVERSAL'?smtDivergence(h.a,silverTf[h.exec],primary.direction,primary.sweepTime):null;
-          if(smt?.divergence) qualityScore=Math.min(100,qualityScore+10);
-          const killzone=nyKillzone(), blackout=newsBlackout();
+          const poiFailedAfterMss=Boolean(flow?.lastFailure&&flow.lastFailure.poiDirection===primary.direction&&flow.lastFailure.barsAgo<(primary.mssBarsAgo??99));
+          const smt=fam!=='TREND_CONTINUATION'?smtDivergence(h.a,silverTf[h.exec],primary.direction,primary.sweepTime):null;
+          const idm=fam==='RANGE_SWEEP'?null:inducement(h.a,primary.direction,primary.poiIndex,primary.entryLow,primary.entryHigh);
+          const ms=structureByTf[h.exec];
+          const choch=ms?.lastEvent&&ms.lastEvent.type===(primary.direction==='BUY'?'CHOCH_BULL':'CHOCH_BEAR')&&ms.lastEvent.barsAgo<=30;
+          const killzone=nyKillzone(), blackout=newsBlackout(), rollover=rolloverWindow();
+          // V60 order-flow shift toward the trade: an opposite (with-HTF) FVG failed recently.
+          const shiftOn=(fl,maxBars)=>{const z=primary.direction==='SELL'?fl?.lastBullFailure:fl?.lastBearFailure; return z&&z.barsAgo<=maxBars?z:null;};
+          const shiftH1=shiftOn(flowByTf.H1,10), shiftExec=shiftOn(flowByTf[h.exec],20)||shiftOn(flowByTf[h.confirm],15);
+          const shiftPts=shiftH1?12:shiftExec?8:0;
+          const asianJudas=asian&&(primary.direction==='SELL'?asian.sweptHigh:asian.sweptLow);
+          const isCounter=Boolean(primary.counterTrend||opposingHtf);
+          const tv=primary.dispTickVolRatio;
+          // Regime fit: the right model for the current market condition gets the most weight.
+          const regimeFit=
+            (regime==='TRENDING_UP'||regime==='TRENDING_DOWN')?(fam==='TREND_CONTINUATION'&&aligned?15:fam==='LIQUIDITY_REVERSAL'&&aligned?12:fam==='COUNTER_TREND_REVERSAL'?10:fam==='RANGE_SWEEP'?3:5):
+            regime==='RANGE'?(fam==='RANGE_SWEEP'?15:fam==='LIQUIDITY_REVERSAL'?10:3):
+            regime==='TRANSITION'?(fam==='LIQUIDITY_REVERSAL'||fam==='COUNTER_TREND_REVERSAL'?(choch?15:10):fam==='RANGE_SWEEP'?8:6):6;
+          const parts=[
+            ['Regime fit ('+regime+')',regimeFit],
+            ['HTF bias '+(aligned?'aligned':opposingHtf?'against':'mixed'),aligned?15:opposingHtf?(regime==='RANGE'&&fam!=='TREND_CONTINUATION'?5:0):7],
+            ['Structure recency',Math.max(0,Math.round((15-Math.min(15,primary.mssBarsAgo??15))*0.67))],
+            ['R:R '+primary.rr.toFixed(2),Math.min(10,Math.round(primary.rr*4))],
+            ['POI '+primary.poiType+((primary.poiTags||[]).length?' ('+primary.poiTags.join(', ')+')':''),5+Math.min(5,(primary.poiTags||[]).length*3)],
+            ['Inducement '+(idm?(idm.swept?'taken':'still ahead'):'none'),idm?(idm.swept?10:2):0],
+            ['Premium/Discount '+(pdOk===null?'unknown':pdOk?'favorable':'unfavorable'),pdOk?10:pdOk===false?-5:0],
+            ['Killzone '+(killzone||'outside'),killzone==='ASIAN_KILLZONE'?4:killzone?8:0],
+            ['Order-flow shift '+(shiftH1?'H1':shiftExec?h.exec+'/'+h.confirm:'none'),shiftPts],
+            ['Asian range '+(asian?(asianJudas?(primary.direction==='SELL'?'high':'low')+' swept (Judas)':'not swept'):'n/a'),asianJudas?8:0],
+            ['Order flow '+(flow?.state||'n/a'),flowAligned?7:0],
+            ['SMT '+(smt?(smt.divergence?'divergence':'none'):'n/a'),smt?.divergence?8:0],
+            ['Tick volume '+(tv?tv.toFixed(2)+'x':'n/a'),tv&&tv>=MIN_DISP_TICKVOL?5:0],
+            ['Liquidity pool near entry',poolNear?5:0],
+            [`${h.confirm} confirmation`,0],
+            ['POI failed after MSS',poiFailedAfterMss?-15:0]
+          ];
+          parts.find(p=>p[0]===`${h.confirm} confirmation`)[1]=confirmed?8:0; // countertrend: needs M15 + M30 (set above)
+          let qualityScore=Math.max(0,Math.min(100,parts.reduce((x,p)=>x+p[1],0)));
+          const grade=qualityScore>=GRADE_A?'A':qualityScore>=GRADE_B?'B':'C';
           const blockers=[];
-          if(opposingHtf&&!ALLOW_COUNTERTREND) blockers.push('Counter-trend vs H4/H1 bias (ICT: trade with HTF draw on liquidity)');
-          if(pdOk===false) blockers.push(primary.direction==='BUY'?'BUY entry is in Premium (above EQ)':'SELL entry is in Discount (below EQ)');
-          if(REQUIRE_KILLZONE&&!killzone) blockers.push('Outside London/New York killzone');
           if(blackout) blockers.push('High-impact news blackout');
-          if(poiFailedAfterMss) blockers.push(`Order flow not respected: a ${primary.direction==='BUY'?'bullish':'bearish'} FVG failed after the MSS (${flow.lastFailure.barsAgo} bars ago)`);
-          if(REQUIRE_SMT&&primary.setupFamily==='LIQUIDITY_REVERSAL'&&!smt?.divergence) blockers.push(smt?'No XAU/XAG SMT divergence at the sweep':'SMT unavailable (no XAG data)');
-          const record={...primary,dealingRange:range,premiumDiscount:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE',orderFlow:flow,smt:smt||null,killzone:killzone||'OUTSIDE',marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,qualityScoreType:'HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE',
+          if(rollover) blockers.push('Daily rollover window (16:45–18:15 NY) — spread too wide');
+          // V60: counter-trend needs an order-flow shift; continuation against the HTF is never traded.
+          if(isCounter&&fam==='TREND_CONTINUATION') blockers.push('Continuation against H4/H1 bias — internal pullback only');
+          else if(isCounter&&!shiftPts) blockers.push('Counter-trend without order-flow shift (with-trend FVG not yet failed)');
+          if(TRADE_MODE==='STRICT') {
+            if(opposingHtf&&!ALLOW_COUNTERTREND) blockers.push('Counter-trend vs H4/H1 bias');
+            if(pdOk===false) blockers.push(primary.direction==='BUY'?'BUY entry is in Premium':'SELL entry is in Discount');
+            if(REQUIRE_KILLZONE&&!(killzone==='LONDON_KILLZONE'||killzone==='NEW_YORK_KILLZONE')) blockers.push('Outside London/New York killzone');
+            if(poiFailedAfterMss) blockers.push('Order flow not respected after MSS');
+            if(REQUIRE_SMT&&fam==='LIQUIDITY_REVERSAL'&&!smt?.divergence) blockers.push('No XAU/XAG SMT divergence');
+            if(!confirmed) blockers.push(`${h.confirm} directional confirmation pending`);
+          } else if(grade==='C') blockers.push(`Grade C (${qualityScore}/100 < ${GRADE_B}) — watch only`);
+          const positives=parts.filter(p=>p[1]>0).map(p=>`+${p[1]} ${p[0]}`), negatives=parts.filter(p=>p[1]<0).map(p=>`${p[1]} ${p[0]}`), missing=parts.filter(p=>p[1]===0).map(p=>p[0]);
+          const record={...primary,counterTrend:isCounter,riskAdvice:isCounter?'HALF_RISK':'NORMAL',asianRange:asian,tradeMode:TRADE_MODE,grade,scoreBreakdown:parts.map(([label,points])=>({label,points})),missingConfluence:missing,
+            dealingRange:range,premiumDiscount:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE',orderFlow:flow,smt:smt||null,inducement:idm,structure:ms,killzone:killzone||'OUTSIDE',
+            marketRegime:regime,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,qualityScoreType:'HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE',
             liquidityContext:{equalPools:equalPools.slice(0,3),recentSwingHigh:execLiquidity.recentHigh,recentSwingLow:execLiquidity.recentLow},
-            evidence:[...primary.evidence,`${h.exec} setup`,`${relation} context`,`RR ${primary.rr.toFixed(2)}`,liquidityEvidence,
-            flow?`${h.exec} order flow ${flow.state} (bull FVG held ${flow.bullHeld}/failed ${flow.bullFailed}, bear held ${flow.bearHeld}/failed ${flow.bearFailed})`:'Order flow state unavailable',
-            primary.dispTickVolRatio?`Displacement tick volume ${primary.dispTickVolRatio.toFixed(2)}x average`:'Tick volume unavailable',
-            ...(smt?[smt.divergence?`SMT divergence: XAG held ${smt.silverLevel} while XAU swept`:'No SMT divergence (XAG also swept)']:[]),
-            'Quality score is heuristic, not win probability']};
-          if(confirmed&&!blockers.length) candidates.push({...record,scanStatus:'CONFIRMED_WATCH',evidence:[...record.evidence,`${h.confirm} directional confirmation`]});
-          else watchCandidates.push({...record,scanStatus:'WATCH_CONFIRMATION_PENDING',watchReason:blockers.length?blockers.join('; '):opposingHtf?'Counter-trend: M15 and M30 confirmation still required':`${h.confirm} directional confirmation pending`,evidence:[...record.evidence,opposingHtf?'M15 + M30 confirmation pending':`${h.confirm} confirmation pending`]});
+            evidence:[...primary.evidence,`${h.exec} ${fam} • Grade ${grade} ${qualityScore}/100`,...positives,...negatives,
+              ...(isCounter?['COUNTER-TREND: target the retracement only, use HALF risk']:[]),
+              ...(idm&&!idm.swept?[`IDM ${idm.level} not yet taken — price may sweep it before reaching the POI`]:[]),
+              'Quality score is heuristic, not win probability']};
+          if(!blockers.length) candidates.push({...record,scanStatus:grade==='A'?'A_SETUP':'B_SETUP'});
+          else watchCandidates.push({...record,scanStatus:'WATCH_CONFIRMATION_PENDING',watchReason:blockers.join('; ')});
         }
       }
     }
@@ -630,7 +859,7 @@ async function runBackgroundScan() {
     watchCandidates.sort((a,b)=>b.qualityScore-a.qualityScore || (b.rr-a.rr));
     const watchCandidate=watchCandidates[0]||null;
     const alertCandidate=candidate||watchCandidate;
-    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,orderFlow:flowByTf,smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length};
+    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length};
     if(alertCandidate) {
       const key=`${alertCandidate.scanStatus}:${alertCandidate.direction}:${alertCandidate.tradeHorizon}:${alertCandidate.candleTime}`;
       const persistedKey=await redisCommand(['GET', ALERT_KEY]).catch(()=>null);

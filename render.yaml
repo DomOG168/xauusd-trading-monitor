@@ -24,6 +24,12 @@ services:
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN
         sync: false
+      - key: TRADE_MODE
+        value: "ADAPTIVE"
+      - key: GRADE_A
+        value: "70"
+      - key: GRADE_B
+        value: "55"
       - key: MIN_RR
         value: "1.5"
       - key: MAX_RISK_PRICE

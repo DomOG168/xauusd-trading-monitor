@@ -81,3 +81,35 @@ PATCH V58 — ORDER FLOW (ICT) + SMT + TICK VOLUME (2026-12-10)
 - SMT Divergence (XAU vs XAG): ពេលមាស Sweep low តែប្រាក់មិនធ្វើ lower low (ឬច្រាសមកវិញសម្រាប់ SELL) = +10 ពិន្ទុ។ REQUIRE_SMT=true ធ្វើឱ្យវាជាលក្ខខណ្ឌចាំបាច់សម្រាប់ Reversal។ បើទាញទិន្នន័យ XAG មិនបាន Scan នៅតែដំណើរការ។
 - Tick Volume: Candle Displacement/Impulse ត្រូវមាន tick volume ≥ 1.2× មធ្យម 20 candle (MIN_DISP_TICKVOL, 0 = បិទ)។ ប្រើក្នុង Backtest ដែរ។ ចំណាំ៖ tick volume = ចំនួនដងតម្លៃប្រែប្រួល មិនមែន volume ពិតទេ។
 - /health → backgroundState.orderFlow បង្ហាញស្ថានភាព order flow គ្រប់ TF។
+
+PATCH V59 — SMC + ADAPTIVE MODE (2026-12-11)
+SMC ថ្មី៖
+- Swing Structure (pivot 5/5) ដែលមាន Valid Pullback; BOS និង CHoCH ដោយ candle បិទ។ trendBias ប្រើ Swing Structure (internal = fallback)។
+- Inducement (IDM)៖ pullback internal ដំបូងនៅពីមុខ POI។ IDM ត្រូវបាន sweep = +10; នៅមិនទាន់ sweep = +2 និងព្រមានថាតម្លៃអាចទៅយក IDM មុន។
+- POI Ranking៖ Extreme OB និង OB ដែល Sweep Liquidity ត្រូវបានជ្រើសមុន OB ធម្មតា។
+- Strategy ថ្មី RANGE_SWEEP៖ Sweep គែម Range ហើយបិទត្រឡប់ចូលវិញ → Entry wick 50%, TP1 = EQ, TP2 = គែមម្ខាងទៀត។ SL មិនតូចជាង 0.5 ATR។
+ADAPTIVE MODE (default)៖
+- លក្ខខណ្ឌចាំបាច់តែប៉ុណ្ណោះ៖ POI fresh, SL តាមរចនាសម្ព័ន្ធ, R:R ≥ MIN_RR, SL < MAX_RISK_PRICE, មិនដេញតម្លៃ, គ្មាន News។
+- អ្វីផ្សេងទៀតជាពិន្ទុ៖ Regime fit 15, HTF 15, Structure 10, R:R 10, POI 10, IDM 10, Premium/Discount 10 (−5 បើខុស), Killzone 8, Confirmation 8, SMT 8, Order flow 7, Tick volume 5, Liquidity pool 5, POI failed ក្រោយ MSS −15។
+- Grade A ≥ 70 និង Grade B ≥ 55 = Push ជា Setup; Grade C = WATCH ប៉ុណ្ណោះ។ Push បង្ហាញ Grade និងចំណុចដែលខ្វះ (missingConfluence)។
+- Regime fit៖ TRENDING ផ្តល់អាទិភាព Continuation, RANGE ផ្តល់អាទិភាព RANGE_SWEEP, TRANSITION ផ្តល់អាទិភាព Reversal ដែលមាន CHoCH។
+- ចង់ត្រឡប់ទៅតឹងរ៉ឹងវិញ៖ Render TRADE_MODE=STRICT និង config.js TRADE_MODE = "STRICT"។
+
+PATCH V60 — COUNTER-TREND ORDER FLOW + ASIAN SESSION (2026-12-11)
+Strategy ថ្មី COUNTER_TREND_REVERSAL (SELL ក្នុង uptrend / BUY ក្នុង downtrend)៖
+ 1) Raid BSL/EQH នៅ H1 Premium (SELL) ឬ SSL/EQL នៅ Discount (BUY)
+ 2) Order-flow SHIFT: FVG ទិស trend ត្រូវ candle បិទទម្លុះ ក្រោយ raid (ក្លាយជា IFVG)
+ 3) CHoCH ដោយ candle បិទ
+ 4) Entry នៅ IFVG (CE) ឬ FVG/OB ថ្មី; SL លើ/ក្រោម raid (≥ 0.5 ATR)
+ 5) TP ឈប់មុន FVG របស់ H1 ទិស trend (HTF barrier) — counter-trend យកតែ retracement
+ 6) Push បង្ហាញ "COUNTER-TREND (½ risk)" — សូមប្រើ risk ពាក់កណ្តាល
+Order Flow៖
+ - State ថ្មី SHIFTING_BEARISH / SHIFTING_BULLISH
+ - Order-flow shift ទៅទិស trade = +8 (M15/M30) ឬ +12 (H1)
+ - Counter-trend ទាំងអស់ត្រូវមាន shift ទើប trade បាន; Continuation ផ្ទុយ HTF = WATCH ជានិច្ច (ស៊ីគ្នានឹង AI prompt)
+Asian session៖
+ - Asian Killzone 20:00–24:00 NY (≈ 08:00–12:00 កម្ពុជា ខែរដូវរងារ) = +4 (London/NY = +8); STRICT នៅតែទាមទារ London/NY
+ - Asian Range: London/NY sweep Asian high ហើយបិទក្រោមវិញ = +8 សម្រាប់ SELL (Judas swing); sweep low = +8 សម្រាប់ BUY
+ - Rollover 16:45–18:15 NY (≈ 04:45–06:15 កម្ពុជា) = បិទ signal ទាំងស្រុង (server + frontend)
+/health៖ backgroundState.asianRange, backgroundState.rollover
+ចំណាំ៖ Backtest មិនទាន់រួមបញ្ចូល COUNTER_TREND_REVERSAL ទេ ព្រោះវាត្រូវការទិន្នន័យ H1/H4 ព្រមគ្នា។

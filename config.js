@@ -11,6 +11,10 @@ window.API_SECRET = "";         // optional: same value as API_SECRET in Render 
 // V55: retained for backward compatibility; does not gate or rewrite AI signals.
 window.VERIFY_MODE = "informational";
 
-// V57 ICT options
+// V59 trading mode: "ADAPTIVE" = A/B/C grades, trades every regime, only core rules are mandatory.
+//                   "STRICT"   = every ICT filter must pass (V58 behaviour).
+window.TRADE_MODE = "ADAPTIVE";
+
+// V57 ICT options (HTF_FILTER applies in STRICT mode)
 window.HTF_FILTER = true;   // true = trade only with 4H/1H bias (ICT). false = old direction-neutral mode
 window.MIN_RR = 1.5;        // single R:R minimum used everywhere (server MIN_RR env should match)
