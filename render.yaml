@@ -30,6 +30,8 @@ services:
         value: "70"
       - key: GRADE_B
         value: "55"
+      - key: PUSH_WATCH
+        value: "true"
       - key: MIN_RR
         value: "1.5"
       - key: MAX_RISK_PRICE

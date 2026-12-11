@@ -48,6 +48,10 @@ const REQUIRE_SMT = process.env.REQUIRE_SMT === 'true';               // true = 
 const TRADE_MODE = (process.env.TRADE_MODE || 'ADAPTIVE').toUpperCase() === 'STRICT' ? 'STRICT' : 'ADAPTIVE';
 const GRADE_A = Number(process.env.GRADE_A || 70);
 const GRADE_B = Number(process.env.GRADE_B || 55);
+const PUSH_WATCH = process.env.PUSH_WATCH !== 'false'; // V62: WATCH is pushed only when its score reaches Grade B
+const ALERT_HISTORY_KEY = 'xauusd:alert-history';
+const FRONTEND_URL_PUSH = process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/';
+let alertHistory = [];
 const CANDLE_INSTRUMENTS = ['XAU_USD', 'XAG_USD'];
 const SERVER_NEWS_EVENTS = (process.env.NEWS_EVENTS || '').split(',').map(x => Date.parse(x.trim())).filter(Number.isFinite); // Dedicated OANDA candle endpoint limit per IP / minute.
 const hits = new Map();
@@ -437,11 +441,16 @@ function detectRangeSetup(candles, direction) {
   if(!(risk>0)||risk>=MAX_RISK_PRICE) return null;
   const eq=(hi+lo)/2, edge=direction==='BUY'?hi-atr*0.1:lo+atr*0.1;
   const rrOf=t=>Math.abs(t-entry)/risk;
-  const tp1=rrOf(eq)>=MIN_RR?eq:rrOf(edge)>=MIN_RR?edge:null; if(tp1===null) return null;
-  const tp2=tp1===eq?edge:null, f=x=>Number(x.toFixed(3));
+  // V62: TP1 = nearest internal liquidity inside the range (realistic), TP2 = EQ, TP3 idea = opposite edge.
+  const internal=pivotLevels(a.slice(-60),direction==='BUY'?'high':'low',2,2).map(x=>x.price)
+    .filter(x=>direction==='BUY'?(x>last.close&&x<eq):(x<last.close&&x>eq))
+    .sort((x,y)=>Math.abs(x-entry)-Math.abs(y-entry));
+  const ladder=[...internal,eq,edge];
+  const tp1=ladder.find(x=>rrOf(x)>=MIN_RR); if(tp1===undefined) return null;
+  const tp2=tp1===edge?null:(ladder.find(x=>x!==tp1&&rrOf(x)>rrOf(tp1)&&(x===eq||x===edge))??null), f=x=>Number(x.toFixed(3));
   return {direction,setupFamily:'RANGE_SWEEP',poiType:'WICK_CE',poiStatus:'FRESH',poiTags:[],poiIndex:si,entryLow:f(Math.min(entry,bodyEdge)),entryHigh:f(Math.max(entry,bodyEdge)),entry:f(entry),sl:f(sl),tp1:f(tp1),tp2:tp2===null?null:f(tp2),rr2:tp2===null?null:Number(rrOf(tp2).toFixed(2)),risk:f(risk),rr:Number(rrOf(tp1).toFixed(2)),atr:f(atr),entryGap:f(Math.abs(last.close-entry)),poiBarsAgo:n-1-si,fvgStatus:'NOT_APPLICABLE',
     rangeHigh:f(hi),rangeLow:f(lo),sweepBarsAgo:n-1-si,sweepTime:c.time,mssBarsAgo:n-1-si,candleTime:c.time,dispTickVolRatio:tickVolumeRatio(a,si),
-    evidence:['RANGE_SWEEP',`Range ${f(lo)}–${f(hi)} edge swept and closed back inside`,'Entry at sweep wick CE (50%)','SL beyond sweep extreme',tp2===null?'TP opposite range edge':'TP1 range EQ, TP2 opposite edge']};
+    evidence:['RANGE_SWEEP',`Range ${f(lo)}–${f(hi)} edge swept and closed back inside`,'Entry at sweep wick CE (50%)','SL beyond sweep extreme',`TP1 ${tp1===eq?'range EQ':tp1===edge?'opposite edge':'internal liquidity'}${tp2!==null?`, TP2 ${tp2===eq?'range EQ':'opposite edge'}`:''}`]};
 }
 // V60 COUNTER_TREND_REVERSAL (ICT order-flow shift). SELL in HTF uptrend (mirror for BUY):
 // 1) liquidity raid of the recent high in H1 Premium  2) a BULLISH FVG is closed through after the raid
@@ -725,10 +734,26 @@ function runHistoricalBacktest(rawCandles, granularity='M15', spread=BACKTEST_SP
     trades:results.slice(-100)};
 }
 
+// V62: keep the last 20 alerts (Redis + memory) so the app can show what the notification said.
+async function loadAlertHistory() {
+  if(alertHistory.length) return alertHistory;
+  try { const raw=await redisCommand(['GET',ALERT_HISTORY_KEY]); if(raw) alertHistory=JSON.parse(raw); } catch(_) {}
+  return alertHistory;
+}
+async function recordAlert(c) {
+  await loadAlertHistory();
+  const keep=['direction','setupFamily','tradeHorizon','grade','qualityScore','scanStatus','watchReason','counterTrend','riskAdvice','entry','entryLow','entryHigh','sl','tp1','tp2','rr','rr2','marketRegime','missingConfluence','scoreBreakdown','evidence','candleTime'];
+  const item={id:`${Date.now()}`,alertedAt:new Date().toISOString(),...Object.fromEntries(keep.map(k=>[k,c[k]]))};
+  alertHistory=[item,...alertHistory.filter(x=>!(x.candleTime===item.candleTime&&x.direction===item.direction&&x.setupFamily===item.setupFamily))].slice(0,20);
+  try { await redisCommand(['SET',ALERT_HISTORY_KEY,JSON.stringify(alertHistory),'EX',7*86400]); } catch(_) {}
+  return item;
+}
 async function sendBackgroundPush(candidate) {
   if (!VAPID_PUBLIC || !VAPID_PRIVATE) throw new Error('VAPID keys are not configured');
   const subscriptions=await readSubscriptions(); if(!subscriptions.length) return;
-  const payload=JSON.stringify({ title:`XAUUSD ${candidate.direction} ${candidate.grade&&candidate.scanStatus!=='WATCH_CONFIRMATION_PENDING'?`GRADE ${candidate.grade} (${candidate.qualityScore})`:'WATCH'} • ${candidate.counterTrend?'COUNTER-TREND (½ risk) • ':''}${candidate.setupFamily||''}`, body:`${candidate.scanStatus==='WATCH_CONFIRMATION_PENDING'?`PENDING (${candidate.watchReason||'confirmation'}) — `:''}Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}${candidate.tp2?` | TP2 ${candidate.tp2}`:''}. Candidate only — verify before trading.`, data:{ url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' }, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
+  const alertId=alertHistory[0]?.id||'';
+  const pushData={url:`${FRONTEND_URL_PUSH.replace(/#.*$/,'')}#scanner-${alertId}`};
+  const payload=JSON.stringify({ data:pushData, title:`XAUUSD ${candidate.direction} ${candidate.grade&&candidate.scanStatus!=='WATCH_CONFIRMATION_PENDING'?`GRADE ${candidate.grade} (${candidate.qualityScore})`:'WATCH'} • ${candidate.counterTrend?'COUNTER-TREND (½ risk) • ':''}${candidate.setupFamily||''}`, body:`${candidate.scanStatus==='WATCH_CONFIRMATION_PENDING'?`PENDING (${candidate.watchReason||'confirmation'}) — `:''}Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}${candidate.tp2?` | TP2 ${candidate.tp2}`:''}. Candidate only — verify before trading.`, data:{ url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' }, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
   const keep=[];
   for(const sub of subscriptions) { try { await webpush.sendNotification(sub, payload); keep.push(sub); } catch(e) { if(e.statusCode!==404&&e.statusCode!==410) keep.push(sub); } }
   await writeSubscriptions(keep);
@@ -798,7 +823,7 @@ async function runBackgroundScan() {
           const shiftH1=shiftOn(flowByTf.H1,10), shiftExec=shiftOn(flowByTf[h.exec],20)||shiftOn(flowByTf[h.confirm],15);
           const shiftPts=shiftH1?12:shiftExec?8:0;
           const asianJudas=asian&&(primary.direction==='SELL'?asian.sweptHigh:asian.sweptLow);
-          const isCounter=Boolean(primary.counterTrend||opposingHtf);
+          const isCounter=Boolean(primary.counterTrend||(opposingHtf&&!(fam==='RANGE_SWEEP'&&regime==='RANGE')));
           const tv=primary.dispTickVolRatio;
           // Regime fit: the right model for the current market condition gets the most weight.
           const regimeFit=
@@ -858,13 +883,16 @@ async function runBackgroundScan() {
     const candidate=candidates[0]||null;
     watchCandidates.sort((a,b)=>b.qualityScore-a.qualityScore || (b.rr-a.rr));
     const watchCandidate=watchCandidates[0]||null;
-    const alertCandidate=candidate||watchCandidate;
+    // V62: push tradable A/B setups; push a WATCH only if its score already reaches Grade B. Grade C never pushes.
+    const pushableWatch=PUSH_WATCH&&watchCandidate&&watchCandidate.qualityScore>=GRADE_B?watchCandidate:null;
+    const alertCandidate=candidate||pushableWatch;
     backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length};
     if(alertCandidate) {
       const key=`${alertCandidate.scanStatus}:${alertCandidate.direction}:${alertCandidate.tradeHorizon}:${alertCandidate.candleTime}`;
       const persistedKey=await redisCommand(['GET', ALERT_KEY]).catch(()=>null);
       if(key!==lastBackgroundAlertKey && key!==persistedKey) {
         const subs=await readSubscriptions();
+        await recordAlert(alertCandidate);
         if(subs.length) { await sendBackgroundPush(alertCandidate); await redisCommand(['SET', ALERT_KEY, key]); lastBackgroundAlertKey=key; }
       }
     }
@@ -1261,7 +1289,8 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { watch: serverWatch });
   }
   if (pathname === '/api/background-scanner-status' && req.method === 'GET') {
-    return sendJson(res,200,{...backgroundState,tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
+    await loadAlertHistory();
+    return sendJson(res,200,{...backgroundState,recentAlerts:alertHistory,tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
   }
 
   if (pathname === '/api/oanda-backtest' && req.method === 'GET') {

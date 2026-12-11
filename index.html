@@ -648,7 +648,7 @@
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div class="text-xs font-extrabold text-white">AUTO MARKET SCANNER</div>
-                  <div class="text-[10px] text-gray-400">OANDA candles • M15 / M30 / H1 / H4 • SMC/ICT watch conditions</div>
+                  <div class="text-[10px] text-gray-400">Backend scan • Structure + Order Flow • M15 / M30 / H1 / H4</div>
                 </div>
                 <span id="scannerStatusBadge" class="px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-bold">STARTING</span>
               </div>
@@ -660,7 +660,7 @@
               </div>
               <div id="scannerGuidance" class="text-[11px] text-gray-300">កំពុងទាញយក Candles ពី OANDA...</div>
               <div id="scannerLastUpdate" class="text-[10px] text-gray-500">Last scan: --</div>
-              <div class="text-[10px] text-gray-500">Scanner នេះរកតែសញ្ញាបច្ចេកទេសសម្រាប់ WATCH ប៉ុណ្ណោះ។ វាមិនមែនជា BUY/SELL signal ឬការបញ្ជាក់ Trade ទេ។ ពេលមាន WATCH សូមថត Chart 4 TF ផ្ញើឱ្យ AI ពិនិត្យមុនចូល Order។</div>
+              <div class="text-[10px] text-gray-500">បង្ហាញលទ្ធផលពី Backend Scanner (រៀងរាល់ 60 វិនាទី នៅលើ Render) ដែលផ្ញើ Push Alert។ Grade ជាពិន្ទុភស្តុតាង មិនមែនអត្រាឈ្នះទេ — សូមពិនិត្យ Chart មុនចូល Order។</div>
             </div>
 
             <div id="v45EvidencePanel" class="hidden rounded-xl p-3.5 bg-void/95 border border-neoncyan/25 space-y-3">
@@ -1394,6 +1394,13 @@
           badgeEl.className = "px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-instred/20 text-instred border border-instred/40";
           return;
         }
+        const nyMin = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", minute: "2-digit" }).format(new Date()));
+        const nyT = nyH + nyMin / 60;
+        if (nyT >= 16.75 && nyT < 18.25) {
+          badgeEl.textContent = "ROLLOVER — NO TRADE";
+          badgeEl.className = "px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-instred/20 text-instred border border-instred/40";
+          return;
+        }
         if (londonHour >= 7 && londonHour < 10) {
           badgeEl.textContent = "LONDON KILLZONE (LOCAL)";
           badgeEl.className =
@@ -1402,8 +1409,8 @@
           badgeEl.textContent = "NY KILLZONE (LOCAL)";
           badgeEl.className =
             "px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-instgreen/20 text-instgreen border border-instgreen/40";
-        } else if (newYorkHour >= 19) {
-          badgeEl.textContent = "ASIA RANGE (19:00-00:00 NY)";
+        } else if (newYorkHour >= 20) {
+          badgeEl.textContent = "ASIAN KILLZONE (20:00-00:00 NY)";
           badgeEl.className =
             "px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-instamber/20 text-instamber border border-instamber/40";
         } else {
@@ -3849,13 +3856,133 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
         }
       }
 
+      // V61: show the backend (Render) scan — the same engine that sends Push alerts — every 30 s.
+      const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      const fmtP = (v) => (Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "--");
+      function scannerDetailEl() {
+        let el = document.getElementById("scannerDetail");
+        if (!el) {
+          const g = document.getElementById("scannerGuidance");
+          if (!g) return null;
+          el = document.createElement("div");
+          el.id = "scannerDetail";
+          el.className = "text-[11px] text-gray-300 space-y-1";
+          g.insertAdjacentElement("afterend", el);
+        }
+        return el;
+      }
+      function setScanBadge(text, tone) {
+        const badge = document.getElementById("scannerStatusBadge");
+        if (!badge) return;
+        const tones = {
+          green: "bg-instgreen/15 text-instgreen", red: "bg-instred/15 text-instred",
+          amber: "bg-instamber/15 text-instamber", cyan: "bg-neoncyan/15 text-neoncyan", gray: "bg-white/10 text-gray-300",
+        };
+        badge.textContent = text;
+        badge.className = "px-2 py-1 rounded-lg text-[10px] font-bold " + (tones[tone] || tones.gray);
+      }
+      function renderCandidate(c, title) {
+        if (!c) return "";
+        const dirCls = c.direction === "BUY" ? "text-instgreen" : "text-instred";
+        const missing = (c.missingConfluence || []).slice(0, 6).join(", ");
+        const top = (c.scoreBreakdown || []).filter((p) => p.points !== 0).map((p) => `${p.points > 0 ? "+" : ""}${p.points} ${esc(p.label)}`).join(" • ");
+        return `<div class="rounded-lg bg-obsidian p-2 space-y-1">
+          <div class="text-[10px] text-gray-400">${esc(title)}</div>
+          <div class="font-bold"><span class="${dirCls}">${esc(c.direction)}</span> • ${esc(c.setupFamily || "")} • ${esc(c.tradeHorizon || "")}
+            ${c.grade ? ` • <span class="text-neoncyan">Grade ${esc(c.grade)} (${esc(c.qualityScore)})</span>` : ""}
+            ${c.counterTrend ? ' • <span class="text-instamber">COUNTER-TREND ½ risk</span>' : ""}</div>
+          <div class="font-mono">Entry ${fmtP(c.entryLow)}–${fmtP(c.entryHigh)} • SL ${fmtP(c.sl)} • TP1 ${fmtP(c.tp1)}${c.tp2 ? " • TP2 " + fmtP(c.tp2) : ""} • R:R ${esc(c.rr)}</div>
+          ${c.watchReason ? `<div class="text-instamber">រង់ចាំ៖ ${esc(c.watchReason)}</div>` : ""}
+          ${top ? `<div class="text-[10px] text-gray-400">${top}</div>` : ""}
+          ${missing ? `<div class="text-[10px] text-gray-500">ខ្វះ៖ ${esc(missing)}</div>` : ""}
+        </div>`;
+      }
+      // V62: alerts the backend already pushed (last 20), so a notification can always be found in the app.
+      function renderAlertHistory(list) {
+        if (!Array.isArray(list) || !list.length) return `<div class="text-[10px] text-gray-500">មិនទាន់មាន Alert ទេ។</div>`;
+        const want = (location.hash.match(/^#scanner-(\d+)/) || [])[1];
+        return list.slice(0, 10).map((a) => {
+          const t = new Date(a.alertedAt).toLocaleString("en-GB", { timeZone: "Asia/Phnom_Penh", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+          const tradable = a.scanStatus !== "WATCH_CONFIRMATION_PENDING";
+          const status = tradable ? `<span class="text-instgreen">GRADE ${esc(a.grade)} — អាចពិចារណា Trade</span>` : `<span class="text-instamber">WATCH — មិនទាន់ Trade</span>`;
+          const hl = want && want === String(a.id) ? " ring-2 ring-neoncyan" : "";
+          return `<details id="alert-${esc(a.id)}" class="rounded-lg bg-obsidian p-2${hl}"${hl ? " open" : ""}>
+            <summary class="cursor-pointer text-[11px]"><span class="text-gray-400">${esc(t)}</span> • <b class="${a.direction === "BUY" ? "text-instgreen" : "text-instred"}">${esc(a.direction)}</b> • ${esc(a.setupFamily || "")} • ${status}</summary>
+            ${renderCandidate(a, "Alert detail")}
+          </details>`;
+        }).join("");
+      }
+      function focusAlertFromHash() {
+        const m = location.hash.match(/^#scanner-(\d+)/);
+        if (!m) return;
+        const panel = document.getElementById("autoScannerPanel");
+        const fold = panel && panel.closest("details");
+        if (fold) fold.open = true;
+        const target = document.getElementById("alert-" + m[1]) || panel;
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      window.addEventListener("hashchange", () => pollBackendScanner().then(focusAlertFromHash));
+      async function pollBackendScanner() {
+        const guidance = document.getElementById("scannerGuidance");
+        const lastEl = document.getElementById("scannerLastUpdate");
+        const detail = scannerDetailEl();
+        try {
+          const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
+          if (!apiBase) throw new Error("Backend URL មិនទាន់កំណត់ក្នុង config.js។");
+          const r = await fetchWithTimeout(`${apiBase}/api/background-scanner-status`, 15000);
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const st = await r.json();
+          ["M15", "M30", "H1", "H4"].forEach((tf) => {
+            const el = document.getElementById("scan" + tf);
+            if (!el) return;
+            const ms = st.structure?.[tf], fl = st.orderFlow?.[tf];
+            const trend = ms?.trend === "BUY" ? "BULL" : ms?.trend === "SELL" ? "BEAR" : ms?.trend || "--";
+            const ev = ms?.lastEvent?.type ? ms.lastEvent.type.replace("_BULL", "↑").replace("_BEAR", "↓") : "";
+            el.innerHTML = `${esc(trend)}${ev ? " • " + esc(ev) : ""}<div class="text-[9px] font-normal text-gray-400">${esc(fl?.state || "")}</div>`;
+            el.className = "text-xs font-bold " + (ms?.trend === "BUY" ? "text-instgreen" : ms?.trend === "SELL" ? "text-instred" : "text-gray-300");
+          });
+          const ageSec = st.lastScan ? Math.round((Date.now() - Date.parse(st.lastScan)) / 1000) : null;
+          const stale = ageSec === null || ageSec > 180;
+          if (!st.enabled && !st.lastScan) {
+            setScanBadge("NOT RUNNING", "red");
+            if (guidance) guidance.textContent = "Backend scanner មិនទាន់ដំណើរការ។ ពិនិត្យ OANDA_API_KEY / OANDA_ACCOUNT_ID ក្នុង Render ឬ Render កំពុងគេង (Free plan)។";
+          } else if (st.lastError) {
+            setScanBadge("SCAN ERROR", "red");
+            if (guidance) guidance.textContent = "Scan error៖ " + st.lastError;
+          } else if (st.rollover) {
+            setScanBadge("ROLLOVER", "red");
+            if (guidance) guidance.textContent = "ម៉ោង Rollover (16:45–18:15 NY) — Signal ត្រូវបានបិទ ព្រោះ Spread ធំ។";
+          } else if (st.lastCandidate) {
+            setScanBadge(`GRADE ${st.lastCandidate.grade || "?"} SETUP`, "green");
+            if (guidance) guidance.textContent = "Backend រកឃើញ Setup ដែលអាច Trade បាន។ សូមពិនិត្យ Chart មុនចូល Order។";
+          } else if (st.lastWatchCandidate) {
+            setScanBadge("WATCH", "amber");
+            if (guidance) guidance.textContent = "មាន Setup កំពុងរង់ចាំ (WATCH) — មិនទាន់គ្រប់លក្ខខណ្ឌ។";
+          } else {
+            setScanBadge(stale ? "STALE" : "SCANNING • NO SETUP", stale ? "amber" : "cyan");
+            if (guidance) guidance.textContent = stale
+              ? "Scan ចុងក្រោយយូរជាង 3 នាទី — Render អាចកំពុងគេង ឬទើបចាប់ផ្តើម។"
+              : `Scanner ដំណើរការ (${esc(st.tradeMode || "")}) — មិនទាន់មាន Setup ទេ។ Regime៖ ${esc(st.marketRegime || "--")}។`;
+          }
+          if (detail) {
+            const a = st.asianRange;
+            detail.innerHTML =
+              renderCandidate(st.lastCandidate, "TRADABLE SETUP") +
+              renderCandidate(st.lastWatchCandidate, `WATCH (មិនទាន់ Trade)${st.lastWatchCandidate?.grade ? " • Grade " + st.lastWatchCandidate.grade : ""}`) +
+              `<div class="text-[10px] font-bold text-white pt-1">ALERT ចុងក្រោយ (Push)</div>` + renderAlertHistory(st.recentAlerts) +
+              `<div class="text-[10px] text-gray-400">Mode ${esc(st.tradeMode || "--")} • Regime ${esc(st.marketRegime || "--")} • SMT ${st.smtAvailable?.length ? "ON" : "OFF"}${a ? ` • Asian ${fmtP(a.low)}–${fmtP(a.high)}${a.sweptHigh ? " (high swept)" : ""}${a.sweptLow ? " (low swept)" : ""}` : ""} • Push ${st.pushConfigured ? "ON" : "OFF"}</div>`;
+          }
+          if (lastEl) lastEl.textContent = "Last backend scan: " + (st.lastScan ? new Date(st.lastScan).toLocaleTimeString("en-GB", { timeZone: "Asia/Phnom_Penh" }) + ` ICT (${ageSec}s ago)` : "--");
+        } catch (err) {
+          setScanBadge("BACKEND OFFLINE", "red");
+          if (guidance) guidance.textContent = "មិនអាចភ្ជាប់ Backend បាន៖ " + err.message + " (Render Free plan ត្រូវការ ~1 នាទីដើម្បីភ្ញាក់)";
+        }
+      }
       function startAutoMarketScanner() {
-        // V48: continuous scanning runs on the backend, even when this page is closed.
         if (scannerTimer) clearInterval(scannerTimer);
-        const badge=document.getElementById('scannerStatusBadge');
-        const guidance=document.getElementById('scannerGuidance');
-        if(badge) badge.textContent='BACKEND ACTIVE';
-        if(guidance) guidance.textContent='Background scanner ដំណើរការនៅ Backend រៀងរាល់ 60 វិនាទី។ ចុច Enable Background Alerts ដើម្បីទទួល Push Notification។';
+        setScanBadge("CONNECTING", "gray");
+        pollBackendScanner().then(focusAlertFromHash);
+        scannerTimer = setInterval(() => { if (document.visibilityState === "visible") pollBackendScanner(); }, 30000);
       }
 
       function startEngineApp() {
@@ -3886,7 +4013,9 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
   
 
 <style id="conditionalAutoScannerVisibility">
-  #autoScannerPanel, #autoScannerPanel.is-visible-for-no-setup { display: none !important; }
+  /* V61: the old rule hid the panel in every state (both selectors were display:none), so the
+     Auto Market Scanner always looked empty. The panel is now always visible and shows the backend scan. */
+  #autoScannerPanel { display: block; }
 </style>
 <script id="conditionalAutoScannerVisibilityScript">
 (function () {

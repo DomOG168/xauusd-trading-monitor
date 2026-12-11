@@ -113,3 +113,10 @@ Asian session៖
  - Rollover 16:45–18:15 NY (≈ 04:45–06:15 កម្ពុជា) = បិទ signal ទាំងស្រុង (server + frontend)
 /health៖ backgroundState.asianRange, backgroundState.rollover
 ចំណាំ៖ Backtest មិនទាន់រួមបញ្ចូល COUNTER_TREND_REVERSAL ទេ ព្រោះវាត្រូវការទិន្នន័យ H1/H4 ព្រមគ្នា។
+
+PATCH V61–V62 — SCANNER PANEL + ALERTS (2026-12-11)
+- V61: ផ្ទាំង Auto Market Scanner ធ្លាប់ត្រូវ CSS លាក់ជានិច្ច → ឥឡូវបង្ហាញលទ្ធផល Backend រៀងរាល់ 30 វិនាទី។ Badge Asian = 20:00 NY ដូច Server; Badge ROLLOVER។
+- V62: Push តែ Setup Grade A/B; WATCH ត្រូវ Push លុះត្រាតែពិន្ទុ ≥ GRADE_B (PUSH_WATCH=false បិទ WATCH ទាំងស្រុង)។ Grade C មិន Push ទៀតទេ។
+- V62: Alert 20 ចុងក្រោយ ត្រូវបានរក្សាទុក (Redis 7 ថ្ងៃ) ហើយបង្ហាញក្នុងផ្ទាំង Scanner "ALERT ចុងក្រោយ"។ ចុច Notification → បើក App ទៅកាន់ Alert នោះផ្ទាល់។
+- V62: RANGE_SWEEP ក្នុង Regime RANGE មិនត្រូវចាត់ទុកជា COUNTER-TREND ទៀតទេ។
+- V62: RANGE_SWEEP TP1 = liquidity internal ជិតបំផុត (R:R ≥ MIN_RR), TP2 = EQ ឬគែម range — មិនមែន TP1 នៅឆ្ងាយ 10R+ ទៀតទេ។
