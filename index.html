@@ -1239,7 +1239,7 @@
           // No signal on screen -> monitor must be empty too.
           activeTradeMonitorState = "NONE";
           resetActiveTradeMonitorUI();
-          if (parsed && !parsed.has_setup) setText("tradeStateBadge", "NO SETUP");
+          if (parsed && !parsed.has_setup) setText("tradeStateBadge", parsed.final_signal_status === "WATCH_PENDING" ? `WATCH ${parsed.watch_direction || ""}`.trim() : "NO SETUP");
           return;
         }
         if (!price) {
@@ -1741,7 +1741,7 @@
 
       function analysisDecisionSummary(parsed) {
         if (!parsed) return "មិនមានលទ្ធផលមុន";
-        if (!parsed.has_setup) return "NO SETUP";
+        if (!parsed.has_setup) return parsed.final_signal_status === "WATCH_PENDING" ? `WATCH ${parsed.watch_direction || ""}`.trim() : "NO SETUP";
         return `${parsed.direction || "?"} ${parsed.setup_type || ""} | Entry ${parsed.entry_price || "—"} | SL ${parsed.sl_price || "—"} | TP ${parsed.tp_price || "—"}`;
       }
 
@@ -1908,14 +1908,17 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         const lastClose = m15[m15.length - 1].close;
         const atrH1 = calcAtr(h1), atrM15 = calcAtr(m15);
         if (atrH1 && Math.abs(entry - lastClose) > 3 * atrH1) {
-          warn.push(`Entry ខុសពី OANDA candle reference ចម្ងាយ $${Math.abs(entry - lastClose).toFixed(2)} (>3×ATR H1) — ពិនិត្យ feed/timeframe និង Chart ដោយភ្នែក។ OANDA មិនបដិសេធ Signal ទេ។`);
+          return { fail: `Entry ខុសពី OANDA M15 candle reference ចម្ងាយ $${Math.abs(entry - lastClose).toFixed(2)} (>3×ATR H1)។ តម្លៃ Chart/AI អាចចាស់ ឬអានខុស — រក្សា Direction ជា Reference ប៉ុន្តែមិនអនុញ្ញាត Executable Signal រហូតដល់ Price ត្រូវគ្នា (WATCH/NO SETUP)។`, warn };
         }
         // V42: ATR checks are advisory only. SL/TP come from ICT+SMC structure, not from a self-set volatility rule.
         if (atrM15 && riskDistance < 0.8 * atrM15) {
           warn.push(`SL ($${riskDistance.toFixed(2)}) តូចជាង 0.8×ATR M15 ($${(0.8 * atrM15).toFixed(2)}) — ពិនិត្យថា SL នៅក្រោម/លើ Swing និង Liquidity ពិតមែន (ការព្រមាន)។`);
         }
+        if (atrH1 && rewardDistance > 4 * atrH1) {
+          return { fail: `TP1 ឆ្ងាយពេក ($${rewardDistance.toFixed(2)} > 4×ATR H1)។ មិនអនុញ្ញាត Target ឆ្ងាយដែលអាចធ្វើឱ្យ R:R ក្លែងក្លាយទេ — រក្សាទិសដៅជា Reference ហើយរង់ចាំ Liquidity Target ជិត និងមានភស្តុតាង។`, warn };
+        }
         if (atrH1 && rewardDistance > 3 * atrH1) {
-          warn.push(`TP1 ឆ្ងាយ ($${rewardDistance.toFixed(2)} > 3×ATR H1) — ត្រូវប្រាកដថា Liquidity Target នៅមានផ្លូវច្បាស់ (ការព្រមាន)។`);
+          warn.push(`TP1 ជិតដែនកំណត់ ($${rewardDistance.toFixed(2)} > 3×ATR H1) — ត្រូវផ្ទៀងផ្ទាត់ថា Liquidity Target នៅមានផ្លូវច្បាស់។`);
         }
         if (hasRange) {
           const near = (p, side) => ["M15", "M30", "H1", "H4"].some(k => (tf[k] || []).some(c => Math.abs(c[side] - p) <= 3));
@@ -2214,6 +2217,23 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           !parsed.direction ||
           parsed.direction === "NONE"
         ) {
+          const watchDirection = String(parsed.watch_direction || "").toUpperCase();
+          if (parsed.watch_pending === true && ["BUY", "SELL"].includes(watchDirection)) {
+            parsed.has_setup = false;
+            parsed.direction = "NONE"; // watch bias is deliberately separate from executable direction
+            parsed.setup_type = "NONE";
+            parsed.setup_quality = "WATCH";
+            parsed.final_signal_status = "WATCH_PENDING";
+            parsed.no_setup_reason_km = parsed.watch_reason_km || parsed.no_setup_reason_km || "មានទិសដៅកំពុងតាមដាន ប៉ុន្តែមិនទាន់មាន Entry ដែលអាចអនុវត្តបាន។";
+            parsed.wait_plan_km = `WATCH ${watchDirection} • ${parsed.no_setup_reason_km} • រង់ចាំ POI/Trigger ដែលបានបញ្ជាក់។ មិនមែនជា Trade Signal ទេ។`;
+            parsed.entry_price = ""; parsed.sl_price = ""; parsed.tp_price = ""; parsed.tp2_price = "";
+            parsed.sltp_markdown = "";
+            parsed.entry_y_ratio = 0.5; parsed.sl_y_ratio = 0.5; parsed.tp_y_ratio = 0.5;
+            parsed.setup_assessment_km = `WATCH ${watchDirection} — មាន Candidate ត្រូវតាមដាន ប៉ុន្តែមិនទាន់អាចចូល Trade។ ${parsed.no_setup_reason_km}`;
+            parsed.conditional_plan_km = `**WATCH ${watchDirection} — មិនមែនជា Entry Signal**\n\n${parsed.no_setup_reason_km}\n\nរង់ចាំការបញ្ជាក់ថ្មី មុនកំណត់ Entry/SL/TP។`;
+            parsed.khmer_summary_markdown = `### WATCH ${watchDirection} — WAIT FOR CONFIRMATION\n\n${parsed.no_setup_reason_km}\n\nមិនមានបញ្ជាទិញ/លក់ដែលអាចអនុវត្តបាននៅពេលនេះ។`;
+            return parsed;
+          }
           if (!parsed.no_setup_reason_km) {
             parsed.no_setup_reason_km =
               "មិនទាន់មាន liquidity sweep, displacement/MSS ឬ POI confluence គ្រប់គ្រាន់តាម ICT + SMC នៅលើ 4-TF នេះទេ។";
@@ -2606,24 +2626,27 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         const risk = getRiskSettings();
 
         if (!hasSignal) {
-          card.className =
-            "rounded-xl p-3.5 bg-instred/10 border border-instred/40 space-y-1.5";
+          const isWatch = parsed?.final_signal_status === "WATCH_PENDING" && ["BUY", "SELL"].includes(String(parsed?.watch_direction || "").toUpperCase());
+          const watchDir = String(parsed?.watch_direction || "").toUpperCase();
+          card.className = isWatch
+            ? "rounded-xl p-3.5 bg-instamber/10 border border-instamber/40 space-y-1.5"
+            : "rounded-xl p-3.5 bg-instred/10 border border-instred/40 space-y-1.5";
           card.innerHTML = `
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 flex-wrap">
-                <span class="px-2.5 py-1 rounded-lg bg-instred text-white font-mono font-extrabold text-xs">NO SETUP</span>
+                <span class="px-2.5 py-1 rounded-lg ${isWatch ? "bg-instamber text-black" : "bg-instred text-white"} font-mono font-extrabold text-xs">${isWatch ? `WATCH ${watchDir}` : "NO SETUP"}</span>
                 ${
                   parsed?.mtf_alignment
                     ? `<span class="px-2 py-0.5 rounded bg-black/40 border border-white/15 text-[10px] font-mono text-instamber">${parsed.mtf_alignment}</span>`
                     : ""
                 }
-                <span class="text-xs text-red-200 font-bold">លក្ខខណ្ឌ ICT/SMC មិនទាន់គ្រប់ — រង់ចាំ Setup ច្បាស់សិន</span>
+                <span class="text-xs ${isWatch ? "text-amber-200" : "text-red-200"} font-bold">${isWatch ? "មាន Candidate — រង់ចាំ Confirmation មិនមែន Entry Signal" : "លក្ខខណ្ឌ ICT/SMC មិនទាន់គ្រប់ — រង់ចាំ Setup ច្បាស់សិន"}</span>
               </div>
               <span class="font-mono text-[11px] text-gray-300">Fixed Lot ${risk.lot} • Structure-based SL/TP</span>
             </div>
             ${
               parsed?.no_setup_reason_km
-                ? `<p class="text-[11px] text-red-200/85 leading-relaxed">${parsed.no_setup_reason_km}</p>`
+                ? `<p class="text-[11px] ${isWatch ? "text-amber-100/90" : "text-red-200/85"} leading-relaxed">${parsed.no_setup_reason_km}</p>`
                 : ""
             }
             ${
@@ -3423,7 +3446,7 @@ Evaluate these models as optional playbooks, not a checklist. Never require all 
 Also evaluate Judas Swing as a session manipulation context when chart time and range evidence support it. Per-model execution rules: (i) Silver Bullet: only within the code-provided active NY-local window; identify raid, displacement and FVG; LIMIT only at a fresh FVG/CE retest, MARKET only after 15m/30m rejection + MSS/trigger; SL beyond sweep extreme/structural invalidation; TP at next unswept opposing liquidity. (ii) Turtle Soup: entry only after false break returns inside prior range and confirms with displacement/structure; SL beyond sweep extreme; TP toward opposing range liquidity. (iii) Unicorn: require overlapping valid breaker + FVG; entry on overlap retest; SL beyond breaker invalidation; TP at next opposing liquidity. (iv) CE: midpoint of a valid FVG is refinement only; never standalone. (v) DOL: choose nearest credible unswept liquidity pool as target, not as entry by itself. (vi) Opening Range: define range from verified session candles, wait for sweep/reclaim or breakout-retest; SL beyond range/trigger swing; TP to next liquidity. (vii) OTE: use 62%-79% retracement of a verified impulse, entry only with POI/structure confluence; SL beyond structural invalidation. (viii) Breaker/Mitigation: entry on retest only while zone remains valid; SL beyond block invalidation. (ix) Displacement+FVG continuation: in aligned trend, buy/sell pullback into fresh same-direction FVG/OB; SL behind protected swing/POI; TP to DOL. For every selected model state exact model, timeframe, zone, trigger, entry type, SL invalidation and TP liquidity objective; numeric prices only when visible and defensible. Optional concepts IFVG, BPR, Propulsion/Rejection Block and Liquidity Void may be supporting confluence only when clearly visible; never mandatory. All strategy models are OPTIONAL and context-dependent; do not increase signal count by fabricating evidence. If none applies, use the existing core SMC/ICT reasoning rather than forcing a named model.
 
 TREND-FIRST SETUP SEQUENCE:
-Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; ${STRICT_ICT ? "a liquidity sweep (internal or external), displacement and MSS/BOS are mandatory for continuation too; perfect OTE is supporting evidence only." : "a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates."} Inducement and AMD are supporting context, not mandatory labels. Select exactly one of five outcomes: BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
+Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; ${STRICT_ICT ? "a liquidity sweep (internal or external), displacement and MSS/BOS are mandatory for continuation too; perfect OTE is supporting evidence only." : "a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates."} Inducement and AMD are supporting context, not mandatory labels. Select one executable outcome (BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP). Also support a separate non-executable WATCH state: when direction is reasonably supported by confirmed structure and a specific fresh POI/candidate exists but the POI retest, entry trigger, price reachability, or risk validation is still pending, set has_setup=false, direction="NONE", watch_pending=true, watch_direction="BUY" or "SELL", and explain the exact missing condition in watch_reason_km. Do not invent Entry/SL/TP for WATCH. A LIMIT is allowed to be pending before its retest only when the fresh POI bounds and a valid pending limit price are directly verifiable and all hard risk/RR/price-side checks pass. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
 TOP-DOWN & REACTION GUARD: If price on 15m/30m/1H is pushing into a major 4H/1H supply/resistance zone, prior swing high/low liquidity pool, or extended impulse leg without a clear pullback to a valid structure POI, flag "NEAR HTF REACTION / DO NOT CHASE" clearly and avoid forcing a weak setup.
 IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a concept exists on the current chart. For every concept explicitly state CONFIRMED / NOT_CONFIRMED / NOT_VISIBLE / NOT_APPLICABLE and cite the timeframe plus the visible swing/zone evidence.
 STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
@@ -3435,14 +3458,14 @@ STRICT COMPACT STRUCTURAL SL PREFERENCE:
 - HARD FILTER: if the true structural Entry-to-SL loss exceeds $15 at fixed lot 0.01 (15 points), the app will show NO SETUP but still display the Trade Execution plan, so always output the full structural levels. Do not tighten the SL to pass this filter. There is NO percentage cap. TP and SL are derived only from ICT/SMC lesson rules (swing, sweep, OB/FVG, liquidity), never from a self-invented distance.
 - Never output an apparently precise SL if chart resolution cannot identify the swing wick and POI boundary reliably; return NO_SETUP.
 SWING TRADING PROFILE (USER'S PRIMARY STYLE):
-Prioritize selective ICT/SMC swing setups with a compact, but genuinely structural, invalidation distance and a realistic moderate-to-large liquidity target. Do not scalp and do not force a setup merely to create frequent signals.
+Prioritize ICT/SMC swing setups with a compact, but genuinely structural, invalidation distance and a realistic moderate-to-large liquidity target. Seek a balanced number of valid opportunities; do not scalp, but also do not reject a sound trend pullback simply because an optional confluence is absent.
 - Prefer entry at/near a refined 15m/30m FVG or OB after a confirmed sweep + displacement + MSS, aligned with 1H/4H context. Prefer the retest that allows the entry to sit close to the protected post-sweep swing.
 - For BUY, use the nearest valid protected 15m/30m swing low / SSL sweep extreme / POI invalidation edge that truly invalidates the setup. For SELL, mirror this at the nearest valid protected swing high / BSL sweep extreme / POI invalidation edge.
 - Compare the nearest valid structural anchors first. Use a farther anchor only when the nearer one does NOT invalidate the setup on a candle close. Never choose a distant external swing by default.
 - "Tight SL" means nearest defensible structural invalidation plus a volatility/spread-aware buffer; it NEVER means a fixed number of points, arbitrary percentage, or placing SL inside a wick/POI/obvious liquidity.
 - Prefer TP1 around 1.5R–2.5R when a visible unswept opposing liquidity pool supports it; TP2 may extend toward the next external liquidity pool around 2R–3R+ only when chart structure leaves clear room. These are preferences, not price targets to invent. Actual TP must remain at/before the nearest meaningful opposing HTF barrier.
 - If the closest valid SL is still wide, do not squeeze it. Look for a better refined entry / later retest; if none exists, return NO_SETUP.
-- If the nearest realistic liquidity target cannot provide at least 1:1.5 to TP1 without projecting through an opposing HTF POI, return NO_SETUP. Prefer fewer high-quality swing signals over frequent low-quality signals.
+- If the nearest realistic liquidity target cannot provide at least 1:1.5 to TP1 without projecting through an opposing HTF POI, do not create an executable trade. However, keep a directional WATCH candidate when structure and a valid POI are present. Aim for a balanced frequency of valid swing setups: do not demand every optional confluence or a major external sweep for a trend pullback/continuation.
 
 STRUCTURE-LED STOP LOSS & TAKE PROFIT (HIGHEST PRIORITY):
 Do NOT use fixed dollar distances, fixed point counts, arbitrary price percentages, lot size, or forced R:R to choose SL/TP. Derive both from visible ICT + SMC structure and current market context.
@@ -3477,7 +3500,7 @@ OUTPUT FORMAT:
 - Do NOT create a long standalone section titled "Risk Management" or repeat generic fixed-lot instructions. Replace it with a concise "Trade Quality & Execution Monitor" containing: setup status (WAIT / PENDING / CONFIRMED), exact missing condition, nearest valid structural invalidation level, SL width classification (NORMAL / WIDE REVIEW), and the next action. Keep fixed lot 0.01 and estimated gross risk as a small informational line only; do not use it to choose or move SL.
 
 OUTPUT:
-- Return has_setup=false and direction=NONE if there is no complete, defensible ICT/SMC setup, chart mismatch, unclear key prices, invalid structure, R:R below 1.5, invalid structural SL, or unclear market structure. If estimated gross SL risk is $15.00 or more at fixed lot 0.01, return WATCH_PENDING / NO_SETUP with NO executable Entry/SL/TP levels. The $15 cap is a user execution constraint, not an ICT/SMC rule. Never alter structural SL/TP to fit a cash-risk amount.
+- For a directional but incomplete candidate, use the separate WATCH fields described above (has_setup=false, direction=NONE, watch_pending=true, watch_direction=BUY/SELL) instead of a generic NO_SETUP. Use hard NO_SETUP only when neither side has a defensible candidate, the chart is invalid/mismatched, structure is unclear, or the required evidence/price levels cannot be established. If estimated gross SL risk is $15.00 or more at fixed lot 0.01, return WATCH_PENDING / NO_SETUP with NO executable Entry/SL/TP levels. The $15 cap is a user execution constraint, not an ICT/SMC rule. Never alter structural SL/TP to fit a cash-risk amount.
 - BUY_LIMIT must be below current executable Ask; SELL_LIMIT must be above current executable Bid. The app validates BUY_LIMIT against live Ask and SELL_LIMIT against live Bid. BUY_MARKET entry must match current Ask and SELL_MARKET entry must match current Bid within $0.50, with entry_trigger CONFIRMED. If any condition fails, return NO SETUP.
 - Do not call a pullback zone a confirmed entry trigger. Separate a pending limit idea from a confirmed trigger; do not issue an actionable setup if the required sweep/displacement/structure shift is not evidenced.
 - In Khmer markdown include: chart validation; HTF/MTF bias; BOS/CHoCH/MSS; liquidity pools and sweep; dealing range + Premium/Discount; FVG/OB; OTE; AMD/Power of 3; IDM; session/Killzone confidence; MTF confluence matrix; primary entry/SL/TP and invalidation; R:R and fixed-lot estimated loss; alternative scenario and NO-TRADE conditions.
@@ -3536,6 +3559,9 @@ ${picCheckInstruction}`;
               htf_bias: { type: "STRING" },
               mtf_alignment: { type: "STRING" },
               has_setup: { type: "BOOLEAN" },
+              watch_pending: { type: "BOOLEAN" },
+              watch_direction: { type: "STRING" },
+              watch_reason_km: { type: "STRING" },
               direction: { type: "STRING" },
               setup_type: { type: "STRING" },
               setup_quality: { type: "STRING" },

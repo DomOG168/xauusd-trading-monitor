@@ -1168,3 +1168,34 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - ជំនួស index.html នៅ Root GitHub ដោយ v35_work/index.html ក្នុង ZIP នេះ រួច Commit Changes។
 - មិនបានកែ server.js, config.js ឬ Render backend។
 - បានពិនិត្យ syntax JavaScript; មិនទាន់បាន Live test ជាមួយ OANDA/Render ឬ deployed GitHub Pages។
+
+
+## V64 — Adaptive Multi-Strategy Engine
+- កែភាពមិនស៊ីគ្នា Candidate Discovery និង WATCH/Execution filter៖ POI age <= 24 candles និង Entry gap <= 1.75 ATR ប្រើដូចគ្នាគ្រប់ដំណាក់កាល។
+- បន្ថែម Breakout-Retest / Level-Flip detector ដោយតម្រូវឱ្យមាន candle-close breakout, retest rejection និង zone មិនទាន់ត្រូវ mitigate។
+- បន្ថែម AMD context តែបង្កើត candidate ពេល Asian range ត្រូវបាន sweep ហើយមាន Sweep → Displacement → MSS → Fresh POI បញ្ជាក់។
+- បន្ថែម Silver Bullet windows តាមម៉ោង New York 03:00–04:00, 10:00–11:00 និង 14:00–15:00; ម៉ោងតែមួយមិនអាចបង្កើត signal បានទេ។
+- បន្ថែម OTE 62%–79% ជា confluence score ប៉ុណ្ណោះ មិនមែន hard gate។
+- រក្សា IFVG countertrend, trend continuation, range sweep, liquidity reversal និង BUY/SELL independent scan។
+- រក្សា risk cap < $15 និង TP1 RR >= 1:1.5។
+- មិនទាន់មាន Live OANDA/Render test ឬ walk-forward backtest។
+
+
+## V65 — Quality & Risk Patch
+- Breakout-Retest SL មានចម្ងាយយ៉ាងហោចណាស់ 0.50 ATR ពី Entry និងនៅក្រៅ Structural Invalidation។ បើ Risk លើសកម្រិត វាបដិសេធ candidate មិនមែនបង្រួម SL ទេ។
+- Candidate Discovery នៅតែទូលាយ (POI <= 24 bars / Entry gap <= 1.75 ATR) ដើម្បីរក្សា setup កំពុងអភិវឌ្ឍជា WATCH។ សម្រាប់ការឡើងជា executable setup ប្រើ POI <= 18 bars / Entry gap <= 1.25 ATR។
+- Grade B default ត្រឡប់ទៅ 55 ទាំង server និង Render config។
+- AMD/Silver Bullet ដែលជាការកំណត់លើ core setup ដូចគ្នា ត្រូវ merge ជា candidate តែមួយ ហើយរក្សា label ជា confluence ដើម្បីកុំឱ្យរាប់ស្ទួន។
+- បន្ថែម Regime Fit weight សម្រាប់ Breakout-Retest តាមស្ថានភាពទីផ្សារ។
+- រក្សា OANDA directional evidence ជា advisory ប៉ុន្តែរក្សា live quote, LIMIT/Market, POI, RR និង anti-flip validation ចាស់។
+- រក្សា UI និង Lessons ដោយមិន rewrite។
+- មិនបានធ្វើ live test ឬ backtest; មិនអះអាងថា Win Rate បានកើនឡើយ។
+
+
+## V67 — Breakout Liquidity & IFVG Score Fix
+- Breakout-Retest មិនប្រើ High/Low នៃ 30 candle ជា trigger ទៀតទេ។ ត្រូវបំបែក valid swing high/low ដែលបានបញ្ជាក់ដោយ pullback ឬ liquidity pool EQH/EQL ដែលមាន pivot យ៉ាងតិច 2។
+- Breakout candle ត្រូវមាន displacement (body >= 0.65 ATR និង body/range >= 0.50) ហើយបង្កើត FVG តាម three-candle imbalance នៅលើ candle បំបែកកម្រិត។ បើគ្មាន FVG មិនបង្កើត Breakout-Retest candidate។
+- Retest ត្រូវត្រឡប់មកកម្រិត liquidity ដែលបានបំបែក និងរក្សា rejection/zone freshness ដូច logic ចាស់។ Structural SL និង risk cap ចាស់នៅដដែល។
+- បន្ថែម INVERSION_FVG ក្នុងបញ្ជី POI quality tags ដូច្នេះ IFVG ទទួលបាន 8 ពិន្ទុ (base 5 + 3)។
+- Breakout ដែលមាន displacement FVG ពិតប្រាកដទទួល tag FVG_WITH_DISPLACEMENT; tags សម្រាប់ឈ្មោះ strategy និង SL មិនបានពិន្ទុ។
+- បានពិនិត្យ JavaScript syntax និង ZIP integrity; មិនទាន់ធ្វើ historical backtest ឬ live OANDA/Render test ហើយមិនអះអាងថា win rate បានកើនឡើយ។

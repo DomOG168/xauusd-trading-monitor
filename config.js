@@ -3,8 +3,8 @@ window.OANDA_API_BASE = "https://oanda-xauusd-api.onrender.com";
 // V41 optional settings
 window.MAX_SL_USD = 15;              // V45: user's final max gross SL risk in USD at fixed lot 0.01. Structural SL is never moved to fit it.
 window.NEWS_EVENTS = [];              // e.g. ["2026-12-04T13:30:00Z"] high-impact news (UTC). Blackout: -30/+15 min
-// V55: AI is the sole signal decision-maker. OANDA evidence is informational only.
-window.STRICT_ICT = true;   // V57: OANDA must confirm Sweep→Displacement→MSS→FVG/OB; Premium/Discount + News become hard rules
+// Directional OANDA evidence remains advisory (not a blanket trend veto). Independent hard checks validate executable quote, entry-price alignment, and newer contradictory candle structure.
+window.STRICT_ICT = false;
 // V52 options
 window.STRICT_KILLZONE = false; // true = LIMIT outside London/New York killzone is also NO SETUP (MARKET is always blocked outside killzone)
 window.API_SECRET = "";         // optional: same value as API_SECRET in Render env. NOTE: this file is public, so it only blocks casual abuse.

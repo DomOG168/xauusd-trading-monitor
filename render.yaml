@@ -39,7 +39,7 @@ services:
       - key: BACKTEST_SPREAD
         value: "0.30"
       - key: ALLOW_COUNTERTREND
-        value: "false"
+        value: "true"
       - key: REQUIRE_KILLZONE
         value: "true"
       - key: MIN_DISP_TICKVOL
