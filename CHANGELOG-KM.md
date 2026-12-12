@@ -1199,3 +1199,21 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - បន្ថែម INVERSION_FVG ក្នុងបញ្ជី POI quality tags ដូច្នេះ IFVG ទទួលបាន 8 ពិន្ទុ (base 5 + 3)។
 - Breakout ដែលមាន displacement FVG ពិតប្រាកដទទួល tag FVG_WITH_DISPLACEMENT; tags សម្រាប់ឈ្មោះ strategy និង SL មិនបានពិន្ទុ។
 - បានពិនិត្យ JavaScript syntax និង ZIP integrity; មិនទាន់ធ្វើ historical backtest ឬ live OANDA/Render test ហើយមិនអះអាងថា win rate បានកើនឡើយ។
+
+## V68 — WATCH POI Price Zone
+- បន្ថែម `watch_poi_low` / `watch_poi_high` សម្រាប់តម្លៃ POI ពិតប្រាកដ និង `watch_entry_trigger_km` សម្រាប់ Confirmation ដែលត្រូវរង់ចាំ។
+- WATCH BUY/SELL បង្ហាញតំបន់តម្លៃ POI ច្បាស់នៅលើ Signal Summary Card ដោយសម្គាល់ថាជាតម្លៃរង់ចាំ មិនមែន Order Entry ទេ។
+- បើ Chart មិនអាចផ្ទៀងផ្ទាត់តម្លៃ POI បាន វាបង្ហាញថាមិនអាចកំណត់តម្លៃបាន ជំនួសការបង្កើតលេខស្មាន។
+- មិនកែ SL/TP ឬអនុញ្ញាតឱ្យ WATCH ក្លាយជា Trade Signal ដោយស្វ័យប្រវត្តិទេ។
+
+
+## V69 — Pending LIMIT readiness + Grade B discovery adjustment (2026-12-12)
+
+- Added an explicit `watch_limit_candidate` path for both BUY LIMIT and SELL LIMIT.
+- A WATCH candidate is promoted to BUY_LIMIT / SELL_LIMIT only when it supplies exact chart-grounded Entry, structural SL, TP, fresh POI bounds and passes the existing independent quote-side, $15 risk, minimum 1:1.5 R:R, TP feasibility, OANDA candle/data and freshness validations.
+- If any validation fails, the candidate falls back to WATCH with its direction and POI zone retained; rejected Entry/SL/TP values are cleared. No automatic broker order placement is added.
+- MARKET entries still require confirmed POI retest + entry trigger and a close match to the live executable quote.
+- Lowered the background scanner Grade B threshold from 55 to 52 in both the server fallback and `render.yaml`. This changes the quality-score threshold only; structural, POI freshness, distance, TP, news, countertrend, RR and risk blockers remain.
+- Kept `STRICT_ICT=false`; OANDA independent price/entry/structure validation remains enabled as before. Directional OANDA evidence remains advisory.
+- README-KM.txt was not added, per user preference.
+- Validation: `node --check server.js` PASS; all 5 inline frontend scripts PASS; static assertions for BUY/SELL LIMIT readiness, WATCH fallback, Grade B values and unchanged OANDA validation hooks PASS; ZIP integrity checked after packaging. No historical backtest, demo forward test, or live execution test is claimed.

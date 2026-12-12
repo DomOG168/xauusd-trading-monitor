@@ -41,3 +41,10 @@ V67 ADDITIONAL PATCH
 3. Retest, structural stop, 0.50 ATR minimum stop buffer, and existing risk cap are preserved.
 4. INVERSION_FVG is included in POI quality scoring; an IFVG receives 8 points (5 base + 3 tag).
 5. Syntax and archive integrity checks passed. No backtest or live broker test was run; no win-rate improvement is claimed.
+
+V68 WATCH POI PRICE DISPLAY PATCH
+1. WATCH BUY/SELL now has dedicated watch_poi_low/watch_poi_high fields for the exact verified POI bounds and watch_entry_trigger_km for the required confirmation.
+2. The result card displays the numeric WATCH POI zone prominently, clearly labeled as a reference/wait zone and NOT an executable order entry.
+3. If exact POI bounds cannot be verified from the chart, the card explicitly says so instead of fabricating a price. No SL/TP or order levels are created for WATCH.
+4. Existing signal engine, execution validation, risk cap, and unrelated UI are retained.
+5. Syntax/archive checks only; no live broker test or backtest is claimed.

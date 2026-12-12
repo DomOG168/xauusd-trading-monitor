@@ -2184,7 +2184,39 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           return parsed;
         }
 
+        // V69: a WATCH may carry a separately flagged pending-LIMIT candidate.
+        // It is promoted only when exact Entry/SL/TP and fresh POI bounds exist;
+        // every existing independent validator still has to pass.
+        let limitWatchFallback = null;
         const fail = (reasonKm) => {
+          if (limitWatchFallback) {
+            const f = limitWatchFallback;
+            parsed.has_setup = false;
+            parsed.direction = "NONE";
+            parsed.setup_type = "NONE";
+            parsed.setup_quality = "WATCH";
+            parsed.final_signal_status = "WATCH_PENDING";
+            parsed.watch_pending = true;
+            parsed.watch_direction = f.direction;
+            parsed.watch_poi_low = f.low;
+            parsed.watch_poi_high = f.high;
+            parsed.watch_entry_trigger_km = f.trigger || "";
+            parsed.watch_reason_km = reasonKm;
+            parsed.no_setup_reason_km = reasonKm;
+            parsed.final_signal_reason_km = reasonKm;
+            parsed.wait_plan_km = `WATCH ${f.direction} • ${reasonKm} • រក្សា POI ជាតំបន់រង់ចាំ មិនមែន Order Entry ទេ។`;
+            parsed.setup_assessment_km = `WATCH ${f.direction} — មាន Candidate ប៉ុន្តែមិនទាន់ឆ្លងកាត់ការផ្ទៀងផ្ទាត់ LIMIT ទាំងអស់។ ${reasonKm}`;
+            parsed.conditional_plan_km = `**WATCH ${f.direction} — មិនមែនជា Entry Signal**\n\n${reasonKm}\n\nរង់ចាំការផ្ទៀងផ្ទាត់ថ្មី មុនកំណត់បញ្ជា។`;
+            parsed.khmer_summary_markdown = `### WATCH ${f.direction} — WAIT FOR VALID LIMIT\n\n${reasonKm}\n\nមិនមានបញ្ជាដែលបានអនុម័តនៅពេលនេះទេ។`;
+            parsed.entry_price = ""; parsed.sl_price = ""; parsed.tp_price = ""; parsed.tp2_price = "";
+            parsed.sltp_markdown = "";
+            parsed.entry_y_ratio = 0.5; parsed.sl_y_ratio = 0.5; parsed.tp_y_ratio = 0.5;
+            parsed.estimated_gross_risk_usd = null;
+            parsed.risk_distance_price = null;
+            parsed.reward_distance_price = null;
+            parsed.risk_reward_ratio = null;
+            return parsed;
+          }
           parsed.has_setup = false;
           parsed.direction = "NONE";
           parsed.setup_quality = "NONE";
@@ -2212,6 +2244,37 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
             "Pic Check រកឃើញ Chart មិនត្រឹមត្រូវ ឬតម្លៃ/Timeframe មិនត្រូវគ្នា។ សូម Upload Chart ថ្មី ហើយវិភាគម្ដងទៀត។",
           );
         }
+        // V69: WATCH can become a pending LIMIT candidate only when the AI explicitly
+        // flags it and supplies exact, chart-grounded Entry/SL/TP plus POI bounds.
+        // The frontend then runs the normal side, freshness, OANDA, RR, TP and risk gates.
+        if (!parsed.has_setup && parsed.watch_pending === true && parsed.watch_limit_candidate === true) {
+          const wd = String(parsed.watch_direction || "").toUpperCase();
+          const n = (v) => Number(String(v ?? "").replace(/,/g, ""));
+          const wEntry = n(parsed.entry_price), wSl = n(parsed.sl_price), wTp = n(parsed.tp_price);
+          const wLow = n(parsed.poi_low || parsed.watch_poi_low);
+          const wHigh = n(parsed.poi_high || parsed.watch_poi_high);
+          const complete = ["BUY", "SELL"].includes(wd) &&
+            [wEntry, wSl, wTp, wLow, wHigh].every(Number.isFinite) &&
+            wEntry > 0 && wSl > 0 && wTp > 0 && wLow > 0 && wHigh > wLow &&
+            wEntry >= wLow && wEntry <= wHigh &&
+            (wd === "BUY" ? wSl < wEntry && wTp > wEntry : wSl > wEntry && wTp < wEntry);
+          if (complete) {
+            limitWatchFallback = {
+              direction: wd,
+              low: wLow,
+              high: wHigh,
+              trigger: String(parsed.watch_entry_trigger_km || "").trim()
+            };
+            parsed.has_setup = true;
+            parsed.direction = wd;
+            parsed.setup_type = `${wd}_LIMIT`;
+            parsed.poi_low = String(wLow);
+            parsed.poi_high = String(wHigh);
+            parsed.watch_poi_low = String(wLow);
+            parsed.watch_poi_high = String(wHigh);
+          }
+        }
+
         if (
           !parsed.has_setup ||
           !parsed.direction ||
@@ -2225,6 +2288,12 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
             parsed.setup_quality = "WATCH";
             parsed.final_signal_status = "WATCH_PENDING";
             parsed.no_setup_reason_km = parsed.watch_reason_km || parsed.no_setup_reason_km || "មានទិសដៅកំពុងតាមដាន ប៉ុន្តែមិនទាន់មាន Entry ដែលអាចអនុវត្តបាន។";
+            // WATCH price levels are reference-only POI bounds, never executable order prices.
+            const watchLow = Number(String(parsed.watch_poi_low || parsed.poi_low || "").replace(/,/g, ""));
+            const watchHigh = Number(String(parsed.watch_poi_high || parsed.poi_high || "").replace(/,/g, ""));
+            parsed.watch_poi_low = Number.isFinite(watchLow) && watchLow > 0 ? watchLow : "";
+            parsed.watch_poi_high = Number.isFinite(watchHigh) && watchHigh > 0 ? watchHigh : "";
+            parsed.watch_entry_trigger_km = String(parsed.watch_entry_trigger_km || "").trim();
             parsed.wait_plan_km = `WATCH ${watchDirection} • ${parsed.no_setup_reason_km} • រង់ចាំ POI/Trigger ដែលបានបញ្ជាក់។ មិនមែនជា Trade Signal ទេ។`;
             parsed.entry_price = ""; parsed.sl_price = ""; parsed.tp_price = ""; parsed.tp2_price = "";
             parsed.sltp_markdown = "";
@@ -2650,6 +2719,11 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
                 : ""
             }
             ${
+              isWatch && Number.isFinite(Number(parsed?.watch_poi_low)) && Number.isFinite(Number(parsed?.watch_poi_high)) && Number(parsed.watch_poi_low) > 0 && Number(parsed.watch_poi_high) > 0
+                ? `<div class="mt-2 rounded-lg border border-instgreen/30 bg-instgreen/5 p-3"><div class="text-[10px] font-mono font-bold text-instgreen">WATCH POI PRICE ZONE — តម្លៃរង់ចាំ (មិនមែន Order Entry)</div><div class="mt-1 text-xl font-mono font-extrabold text-white">${Math.min(Number(parsed.watch_poi_low), Number(parsed.watch_poi_high)).toFixed(2)} – ${Math.max(Number(parsed.watch_poi_low), Number(parsed.watch_poi_high)).toFixed(2)}</div><p class="mt-1 text-[10px] text-gray-300">តំបន់ POI ដែលត្រូវរង់ចាំតម្លៃចូលមកដល់ មិនមែនជាតម្លៃបញ្ជាទិញ/លក់ភ្លាមៗទេ។</p>${parsed.watch_entry_trigger_km ? `<p class="mt-2 text-[11px] text-amber-100"><strong>Entry Trigger:</strong> ${esc(parsed.watch_entry_trigger_km)}</p>` : ""}</div>`
+                : isWatch ? `<div class="mt-2 rounded-lg border border-instamber/30 bg-instamber/5 p-2"><div class="text-[10px] font-mono font-bold text-instamber">WATCH PRICE ZONE</div><p class="text-[11px] text-amber-100">មិនអាចផ្ទៀងផ្ទាត់តម្លៃ POI ជាក់លាក់ពី Chart បានទេ។ មិនបង្ហាញតម្លៃស្មានឡើយ។</p>${parsed.watch_entry_trigger_km ? `<p class="mt-1 text-[11px] text-gray-200"><strong>Entry Trigger:</strong> ${esc(parsed.watch_entry_trigger_km)}</p>` : ""}</div>` : ""
+            }
+            ${
               parsed?.wait_plan_km
                 ? `<div class="mt-1 rounded-lg bg-black/30 border border-white/10 p-2"><div class="text-[10px] font-mono text-instamber font-bold">TRADE EXECUTION (ចាំពិចារណា)</div><p class="text-[11px] font-mono text-gray-200 leading-relaxed">${parsed.wait_plan_km}</p></div>`
                 : ""
@@ -2687,7 +2761,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         card.innerHTML = `
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="px-2.5 py-1 rounded-lg font-mono font-extrabold text-xs ${dirBadgeClass}">${parsed.direction}</span>
+              <span class="px-2.5 py-1 rounded-lg font-mono font-extrabold text-xs ${dirBadgeClass}">${parsed.setup_type === "BUY_LIMIT" ? "BUY LIMIT READY" : parsed.setup_type === "SELL_LIMIT" ? "SELL LIMIT READY" : `${parsed.direction} MARKET`}</span>
               <span class="text-xs font-bold text-white">HTF Bias: <span class="text-neoncyan">${parsed.htf_bias || "LOCKED"}</span></span>
               ${
                 parsed.mtf_alignment
@@ -2702,7 +2776,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
             </div>
             <span class="text-[11px] font-mono text-neoncyan">${risk.lot} Lot • Est. Risk $${estCashRisk.toFixed(2)} (${slDist.toFixed(2)}pt) • R:R 1:${rrVal.toFixed(2)} • BE @ ${parsed.be_target || "1R+"}</span>
           </div>
-          ${String(parsed.setup_type || "").endsWith("_MARKET") ? `<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-instgreen/30 bg-instgreen/10 p-2"><span class="text-xs font-bold text-instgreen">MARKET ENTRY — CONFIRMED TRIGGER</span><button type="button" onclick="confirmManualMarketEntry()" class="rounded-lg bg-instgreen px-3 py-2 text-xs font-extrabold text-void">I ENTERED</button></div>` : `<div class="rounded-lg border border-instamber/25 bg-instamber/10 p-2 text-xs font-bold text-instamber">PENDING LIMIT — រង់ចាំតម្លៃប៉ះ Entry Zone</div>`}
+          ${String(parsed.setup_type || "").endsWith("_MARKET") ? `<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-instgreen/30 bg-instgreen/10 p-2"><span class="text-xs font-bold text-instgreen">MARKET ENTRY — CONFIRMED TRIGGER</span><button type="button" onclick="confirmManualMarketEntry()" class="rounded-lg bg-instgreen px-3 py-2 text-xs font-extrabold text-void">I ENTERED</button></div>` : `<div class="rounded-lg border border-instamber/25 bg-instamber/10 p-2 text-xs font-bold text-instamber">${parsed.setup_type} READY — រង់ចាំតម្លៃប៉ះ Entry • មិនបានដាក់ Order ដោយស្វ័យប្រវត្តិ</div>`}
           <div class="grid grid-cols-3 gap-2 font-mono text-center">
             <div class="p-2 rounded-lg bg-obsidian border border-neoncyan/25">
               <div class="text-[10px] text-gray-400">ENTRY PRICE</div>
@@ -3446,7 +3520,7 @@ Evaluate these models as optional playbooks, not a checklist. Never require all 
 Also evaluate Judas Swing as a session manipulation context when chart time and range evidence support it. Per-model execution rules: (i) Silver Bullet: only within the code-provided active NY-local window; identify raid, displacement and FVG; LIMIT only at a fresh FVG/CE retest, MARKET only after 15m/30m rejection + MSS/trigger; SL beyond sweep extreme/structural invalidation; TP at next unswept opposing liquidity. (ii) Turtle Soup: entry only after false break returns inside prior range and confirms with displacement/structure; SL beyond sweep extreme; TP toward opposing range liquidity. (iii) Unicorn: require overlapping valid breaker + FVG; entry on overlap retest; SL beyond breaker invalidation; TP at next opposing liquidity. (iv) CE: midpoint of a valid FVG is refinement only; never standalone. (v) DOL: choose nearest credible unswept liquidity pool as target, not as entry by itself. (vi) Opening Range: define range from verified session candles, wait for sweep/reclaim or breakout-retest; SL beyond range/trigger swing; TP to next liquidity. (vii) OTE: use 62%-79% retracement of a verified impulse, entry only with POI/structure confluence; SL beyond structural invalidation. (viii) Breaker/Mitigation: entry on retest only while zone remains valid; SL beyond block invalidation. (ix) Displacement+FVG continuation: in aligned trend, buy/sell pullback into fresh same-direction FVG/OB; SL behind protected swing/POI; TP to DOL. For every selected model state exact model, timeframe, zone, trigger, entry type, SL invalidation and TP liquidity objective; numeric prices only when visible and defensible. Optional concepts IFVG, BPR, Propulsion/Rejection Block and Liquidity Void may be supporting confluence only when clearly visible; never mandatory. All strategy models are OPTIONAL and context-dependent; do not increase signal count by fabricating evidence. If none applies, use the existing core SMC/ICT reasoning rather than forcing a named model.
 
 TREND-FIRST SETUP SEQUENCE:
-Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; ${STRICT_ICT ? "a liquidity sweep (internal or external), displacement and MSS/BOS are mandatory for continuation too; perfect OTE is supporting evidence only." : "a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates."} Inducement and AMD are supporting context, not mandatory labels. Select one executable outcome (BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP). Also support a separate non-executable WATCH state: when direction is reasonably supported by confirmed structure and a specific fresh POI/candidate exists but the POI retest, entry trigger, price reachability, or risk validation is still pending, set has_setup=false, direction="NONE", watch_pending=true, watch_direction="BUY" or "SELL", and explain the exact missing condition in watch_reason_km. Do not invent Entry/SL/TP for WATCH. A LIMIT is allowed to be pending before its retest only when the fresh POI bounds and a valid pending limit price are directly verifiable and all hard risk/RR/price-side checks pass. LIMIT is a pending pullback order and must be on the correct side of current executable price. MARKET is allowed only when the 15m/30m entry trigger has already confirmed, the proposed entry matches the current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as confirmed entry. If neither entry model is valid, return NO_SETUP. Never chase price.
+Require a coherent narrative appropriate to the market regime. Reversal setups should normally show HTF context + liquidity sweep -> displacement + MSS/CHoCH -> FVG/OB/OTE confluence -> entry trigger. Trend-continuation setups may qualify with clear 4H/1H trend + meaningful pullback/retest into 15m/30m FVG/OB or reclaimed structure + continuation displacement/structure confirmation + defensible entry; ${STRICT_ICT ? "a liquidity sweep (internal or external), displacement and MSS/BOS are mandatory for continuation too; perfect OTE is supporting evidence only." : "a fresh liquidity sweep and perfect OTE are supporting evidence, not mandatory gates."} Inducement and AMD are supporting context, not mandatory labels. Select one executable outcome (BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET, or NO_SETUP). Also support a separate WATCH state. Default WATCH: when direction is supported but no complete executable plan exists, set has_setup=false, direction="NONE", watch_pending=true, watch_limit_candidate=false, watch_direction="BUY" or "SELL"; include exact watch_poi_low/high only for a verifiable fresh POI and explain the missing condition. Do not invent Entry/SL/TP. SPECIAL PENDING-LIMIT CANDIDATE: a LIMIT does NOT need the POI retest to have happened yet. If (and ONLY if) a fresh, unmitigated FVG/OB POI is directly verifiable AND an exact pending limit entry inside that POI can already be defined with a structural SL, realistic liquidity TP, R:R >= 1:1.5, gross risk strictly < $15 at 0.01 lot, and the entry is on the correct side of current executable OANDA Ask (BUY) / Bid (SELL), set watch_pending=true, watch_limit_candidate=true, watch_direction="BUY" or "SELL", and provide exact entry_price, sl_price, tp_price, poi_low, poi_high, tp1_feasibility_score, sl_reason and tp_reason. Set setup_type to the matching BUY_LIMIT/SELL_LIMIT. The app will independently validate all values; if any gate fails, it downgrades back to WATCH and clears the rejected levels. Never set watch_limit_candidate=true when any value is estimated, missing, stale, too far from price, invalidated, or fails risk/RR. If these conditions are not all met, set watch_limit_candidate=false and omit executable levels. LIMIT is a pending pullback order and must be on the correct side of current executable price; it does not require a completed retest. MARKET is allowed only when the 15m/30m POI retest and entry trigger have already confirmed, proposed entry matches current executable OANDA quote (within $0.50), and price is not extended/chased. Never describe a pending limit as a confirmed fill. If neither entry model is valid, return WATCH or NO_SETUP as appropriate. Never chase price.
 TOP-DOWN & REACTION GUARD: If price on 15m/30m/1H is pushing into a major 4H/1H supply/resistance zone, prior swing high/low liquidity pool, or extended impulse leg without a clear pullback to a valid structure POI, flag "NEAR HTF REACTION / DO NOT CHASE" clearly and avoid forcing a weak setup.
 IMPORTANT TEACHING RULE: The lesson cards describe definitions, not proof that a concept exists on the current chart. For every concept explicitly state CONFIRMED / NOT_CONFIRMED / NOT_VISIBLE / NOT_APPLICABLE and cite the timeframe plus the visible swing/zone evidence.
 STRICT EVIDENCE THRESHOLD: Mark a concept as CONFIRMED ONLY when there is direct, unambiguous visual candle/structure evidence in the uploaded chart(s) supporting it. If a retracement, swing, sweep, inducement, or structure shift is partial, unclear, unverified, or not clearly shown on the chart, use NOT_CONFIRMED or NOT_VISIBLE instead of CONFIRMED. Do not mark multiple concepts as CONFIRMED by default.
@@ -3455,7 +3529,7 @@ FIXED LOT RULE: The trading lot is permanently fixed at 0.01. Do not ask for, in
 STRICT COMPACT STRUCTURAL SL PREFERENCE:
 - User wants swing setups with a relatively compact SL and larger/moderate realistic TP. This is a preference filter, NOT permission to move SL inside structure.
 - Use the nearest valid 15m/30m protected swing or refined POI invalidation. Do not default to a distant 1H/4H external swing as the stop anchor when a closer 15m/30m protected structure genuinely invalidates the setup.
-- HARD FILTER: if the true structural Entry-to-SL loss exceeds $15 at fixed lot 0.01 (15 points), the app will show NO SETUP but still display the Trade Execution plan, so always output the full structural levels. Do not tighten the SL to pass this filter. There is NO percentage cap. TP and SL are derived only from ICT/SMC lesson rules (swing, sweep, OB/FVG, liquidity), never from a self-invented distance.
+- HARD FILTER: if true structural Entry-to-SL gross risk is >= $15 at fixed lot 0.01, the app must downgrade to WATCH_PENDING / NO_SETUP and clear executable Entry/SL/TP. Do not show rejected numeric levels as a Trade Execution plan and never tighten the SL to pass this filter. TP and SL are derived only from ICT/SMC structure (swing, sweep, OB/FVG, liquidity), never from a self-invented distance.
 - Never output an apparently precise SL if chart resolution cannot identify the swing wick and POI boundary reliably; return NO_SETUP.
 SWING TRADING PROFILE (USER'S PRIMARY STYLE):
 Prioritize ICT/SMC swing setups with a compact, but genuinely structural, invalidation distance and a realistic moderate-to-large liquidity target. Seek a balanced number of valid opportunities; do not scalp, but also do not reject a sound trend pullback simply because an optional confluence is absent.
@@ -3560,8 +3634,13 @@ ${picCheckInstruction}`;
               mtf_alignment: { type: "STRING" },
               has_setup: { type: "BOOLEAN" },
               watch_pending: { type: "BOOLEAN" },
+              // True only when WATCH also has a complete, exact pending LIMIT plan for independent validation.
+              watch_limit_candidate: { type: "BOOLEAN" },
               watch_direction: { type: "STRING" },
               watch_reason_km: { type: "STRING" },
+              watch_poi_low: { type: "STRING" },
+              watch_poi_high: { type: "STRING" },
+              watch_entry_trigger_km: { type: "STRING" },
               direction: { type: "STRING" },
               setup_type: { type: "STRING" },
               setup_quality: { type: "STRING" },
@@ -3637,6 +3716,7 @@ ${picCheckInstruction}`;
               "htf_bias",
               "mtf_alignment",
               "has_setup",
+              "watch_limit_candidate",
               "direction",
               "setup_type",
               "setup_quality",

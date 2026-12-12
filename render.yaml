@@ -29,7 +29,7 @@ services:
       - key: GRADE_A
         value: "70"
       - key: GRADE_B
-        value: "55"
+        value: "52"
       - key: PUSH_WATCH
         value: "true"
       - key: MIN_RR

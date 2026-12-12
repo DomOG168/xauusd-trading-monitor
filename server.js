@@ -47,7 +47,7 @@ const REQUIRE_SMT = process.env.REQUIRE_SMT === 'true';               // true = 
 // V59: ADAPTIVE = weighted confluence (A/B/C grades, trades every regime). STRICT = V58 hard filters.
 const TRADE_MODE = (process.env.TRADE_MODE || 'ADAPTIVE').toUpperCase() === 'STRICT' ? 'STRICT' : 'ADAPTIVE';
 const GRADE_A = Number(process.env.GRADE_A || 70);
-const GRADE_B = Number(process.env.GRADE_B || 55); // V65: restore conservative Grade B default
+const GRADE_B = Number(process.env.GRADE_B || 52); // V69: modestly widen Grade B discovery; hard structure/risk gates unchanged
 const PUSH_WATCH = process.env.PUSH_WATCH !== 'false'; // V62: WATCH is pushed only when its score reaches Grade B
 const ALERT_HISTORY_KEY = 'xauusd:alert-history';
 const FRONTEND_URL_PUSH = process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/';
