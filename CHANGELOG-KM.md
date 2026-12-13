@@ -1,3 +1,12 @@
+# V71.2 Separate NEWS Page Navigation Fix
+
+- ដក NEWSWIRE ចេញពី Home dashboard ដោយបំបែកជា `newsPage` និង `homePage` នៅក្នុង `index.html`។
+- ប៊ូតុង NEWS បង្ហាញតែ Newswire; ប៊ូតុង Home បង្ហាញតែ Trading Dashboard និង Intelligence panels។
+- បន្ថែម hash navigation (`#home` / `#news`) និង active navigation state; Lesson Page នៅតែជាតំណភ្ជាប់ដាច់ដោយឡែកដដែល។
+- កែ label Newswire ពី V70 ទៅ V71.2។
+- មិនកែ News API, Push, Calendar, Signal Engine, OANDA, Entry/SL/TP ឬ Risk rules ទេ។
+- Validation: server syntax PASS, inline JS syntax PASS (9 blocks), engine tests 13/13 PASS, ZIP integrity PASS។ Smoke tests មិនបានរត់ឡើងវិញក្នុង environment នេះ ព្រោះ npm install timeout។
+
 # V71.1 Calendar Freshness & Lifecycle Audit Patch
 
 - Economic Calendar refresh default កែពី 6 ម៉ោង មក 30 នាទី (កែបានតាម `CALENDAR_REFRESH_MINUTES`)។

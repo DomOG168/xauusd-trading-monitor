@@ -187,14 +187,17 @@
             class="flex items-center gap-1.5 bg-void p-1 rounded-xl border border-white/10"
           >
             <a
-              href="./index.html"
-              class="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-neoncyan text-void transition flex items-center gap-1"
+              href="#home"
+              data-app-page="home"
+              aria-current="page"
+              class="app-page-link px-3 py-1.5 rounded-lg text-xs font-extrabold bg-neoncyan text-void transition flex items-center gap-1"
             >
               <span>Home Page</span>
             </a>
             <a
-              href="#newswire"
-              class="px-3 py-1.5 rounded-lg text-xs font-extrabold text-instamber hover:text-white hover:bg-white/5 transition flex items-center gap-1"
+              href="#news"
+              data-app-page="news"
+              class="app-page-link px-3 py-1.5 rounded-lg text-xs font-extrabold text-instamber hover:text-white hover:bg-white/5 transition flex items-center gap-1"
             >
               <span>NEWS <span class="text-[9px] px-1 rounded bg-instamber/20 text-instamber">NEW</span></span>
             </a>
@@ -273,11 +276,12 @@
     </header>
 
     <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-4 space-y-3 sm:space-y-5">
-      <!-- V70 NEWSWIRE: independent news context; does not control signal decisions. -->
+      <!-- V71.2 NEWS PAGE: isolated from the Home dashboard. -->
+      <div id="newsPage" class="hidden space-y-3 sm:space-y-5">
       <section id="newswire" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-instamber/20">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="space-y-1">
-            <div class="flex items-center gap-2 text-[10px] font-bold tracking-widest text-instamber"><span>●</span> LIVE NEWSWIRE · V70</div>
+            <div class="flex items-center gap-2 text-[10px] font-bold tracking-widest text-instamber"><span>●</span> LIVE NEWSWIRE · V71.2</div>
             <h2 class="text-xl sm:text-2xl font-extrabold text-white">Market News / ព័ត៌មានទីផ្សារ</h2>
             <p class="text-xs sm:text-sm text-gray-400">ព័ត៌មានថ្មីៗដែលអាចប៉ះពាល់ដល់ Gold និង USD · ម៉ោងកម្ពុជា</p>
           </div>
@@ -299,6 +303,10 @@
         <div id="newsList" class="space-y-3"><div class="rounded-xl bg-black/20 border border-white/5 p-4 text-sm text-gray-400">កំពុងទាញព័ត៌មានពីប្រភពផ្លូវការ និង GDELT…</div></div>
         <div class="text-[10px] text-gray-500 border-t border-white/10 pt-3">News ជា Context ប៉ុណ្ណោះ មិនមែនជាសញ្ញាទិញ/លក់។ ទិសដៅ Gold/USD ជាការវាយតម្លៃបឋម មិនមែនការធានា។ ព័ត៌មាននីមួយៗមាន Source Link ដើម្បីផ្ទៀងផ្ទាត់។</div>
       </section>
+      </div>
+
+      <!-- Home dashboard: all trading and intelligence panels stay on Home only. -->
+      <div id="homePage" class="space-y-3 sm:space-y-5">
       <!-- V70.1 INSTITUTIONAL INTELLIGENCE: diagnostics, journal analytics and replay -->
       <section id="v70Intelligence" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-neoncyan/20">
         <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-[10px] font-bold tracking-widest text-neoncyan">V70.1 · INSTITUTIONAL INTELLIGENCE</div><h2 class="text-xl font-extrabold text-white">ប្រព័ន្ធត្រួតពិនិត្យ និងស្ថិតិ</h2><p class="text-xs text-gray-400">Signal stability · Lifecycle · Strategy results · Market regime · Data quality</p></div><button id="v70HealthRefresh" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 text-xs font-bold">Refresh Status</button></div>
@@ -794,7 +802,40 @@
           </div>
         </div>
       </section>
+      </div>
     </main>
+
+    <!-- V71.2 in-app page navigation: News and Home are separate views. -->
+    <script id="v712PageNavigation">
+    (() => {
+      const home = document.getElementById('homePage');
+      const news = document.getElementById('newsPage');
+      const links = Array.from(document.querySelectorAll('[data-app-page]'));
+      if (!home || !news || !links.length) return;
+      function showPage(page, updateHash = true) {
+        const target = page === 'news' ? 'news' : 'home';
+        home.classList.toggle('hidden', target !== 'home');
+        news.classList.toggle('hidden', target !== 'news');
+        links.forEach(link => {
+          const active = link.dataset.appPage === target;
+          link.classList.toggle('bg-neoncyan', active && target === 'home');
+          link.classList.toggle('text-void', active && target === 'home');
+          link.classList.toggle('bg-instamber/15', active && target === 'news');
+          link.classList.toggle('text-instamber', active && target === 'news');
+          link.classList.toggle('text-gray-300', !active);
+          link.setAttribute('aria-current', active ? 'page' : 'false');
+        });
+        if (updateHash && location.hash !== '#' + target) history.replaceState(null, '', '#' + target);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+      links.forEach(link => link.addEventListener('click', event => {
+        event.preventDefault();
+        showPage(link.dataset.appPage);
+      }));
+      window.addEventListener('hashchange', () => showPage(location.hash === '#news' ? 'news' : 'home', false));
+      showPage(location.hash === '#news' ? 'news' : 'home', false);
+    })();
+    </script>
 
     <!-- Toast -->
     <div
