@@ -87,6 +87,16 @@
         color: #080b10;
       }
     </style>
+  
+  <style id="v713-shared-header-alignment">
+    /* Keep lesson navigation in the same mobile position as the main app. */
+    @media (max-width: 639px) {
+      header.sticky { padding-top: calc(env(safe-area-inset-top, 0px) + .4rem); padding-bottom: .4rem; }
+      header .v46-brand { display: none; }
+      header nav a { padding: .3rem .6rem; }
+      header > div { justify-content: flex-start; }
+    }
+  </style>
   </head>
   <body
     class="min-h-screen flex flex-col selection:bg-neoncyan selection:text-void"
@@ -98,7 +108,7 @@
       <div
         class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3"
       >
-        <div class="flex items-center gap-3">
+        <div class="v46-brand flex items-center gap-3">
           <div
             class="w-10 h-10 rounded-xl bg-gradient-to-br from-neoncyan/20 to-amber-400/15 border border-neoncyan/40 flex items-center justify-center shrink-0 font-mono font-extrabold text-neoncyan text-sm"
           >
@@ -121,32 +131,32 @@
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 text-xs">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
           <nav
-            aria-label="Main Navigation"
+            aria-label="Page Navigation"
             class="flex items-center gap-1.5 bg-void p-1 rounded-xl border border-white/10"
           >
             <a
               href="./index.html#home"
-              class="px-3 py-1.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white hover:bg-white/5 transition flex items-center gap-1.5"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white hover:bg-white/5 transition flex items-center gap-1"
             >
               <span>Home Page</span>
             </a>
             <a
               href="./index.html#news"
-              class="px-3 py-1.5 rounded-lg text-xs font-bold text-instamber hover:text-white hover:bg-white/5 transition flex items-center gap-1.5"
+              class="px-3 py-1.5 rounded-lg text-xs font-extrabold text-instamber hover:text-white hover:bg-white/5 transition flex items-center gap-1"
             >
               <span>NEWS</span>
             </a>
             <a
               href="./index.html#tools"
-              class="px-3 py-1.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white hover:bg-white/5 transition flex items-center gap-1.5"
+              class="px-3 py-1.5 rounded-lg text-xs font-extrabold text-gray-300 hover:text-white hover:bg-white/5 transition flex items-center gap-1"
             >
               <span>TOOLS</span>
             </a>
             <a
               href="./lessons.html"
-              class="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-neoncyan text-void transition flex items-center gap-1.5"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold bg-neoncyan text-void transition flex items-center gap-1"
             >
               <span>Lesson Page</span>
             </a>
