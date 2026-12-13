@@ -133,6 +133,9 @@
     </style>
   <link rel="manifest" href="./manifest.webmanifest">
   <meta name="theme-color" content="#080b12">
+<style id="v713PageIsolation">
+      #homePage[hidden], #newsPage[hidden], #toolsPage[hidden] { display: none !important; }
+    </style>
 </head>
   <body
     class="min-h-screen flex flex-col selection:bg-neoncyan selection:text-void"
@@ -200,6 +203,13 @@
               class="app-page-link px-3 py-1.5 rounded-lg text-xs font-extrabold text-instamber hover:text-white hover:bg-white/5 transition flex items-center gap-1"
             >
               <span>NEWS <span class="text-[9px] px-1 rounded bg-instamber/20 text-instamber">NEW</span></span>
+            </a>
+            <a
+              href="#tools"
+              data-app-page="tools"
+              class="app-page-link px-3 py-1.5 rounded-lg text-xs font-extrabold text-gray-300 hover:text-white hover:bg-white/5 transition flex items-center gap-1"
+            >
+              <span>TOOLS</span>
             </a>
             <a
               href="./lessons.html"
@@ -277,7 +287,7 @@
 
     <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-4 space-y-3 sm:space-y-5">
       <!-- V71.2 NEWS PAGE: isolated from the Home dashboard. -->
-      <div id="newsPage" class="hidden space-y-3 sm:space-y-5">
+      <div id="newsPage" class="hidden space-y-3 sm:space-y-5" hidden>
       <section id="newswire" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-instamber/20">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="space-y-1">
@@ -305,11 +315,15 @@
       </section>
       </div>
 
-      <!-- Home dashboard: all trading and intelligence panels stay on Home only. -->
-      <div id="homePage" class="space-y-3 sm:space-y-5">
-      <!-- V70.1 INSTITUTIONAL INTELLIGENCE: diagnostics, journal analytics and replay -->
-      <section id="v70Intelligence" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-neoncyan/20">
-        <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-[10px] font-bold tracking-widest text-neoncyan">V70.1 · INSTITUTIONAL INTELLIGENCE</div><h2 class="text-xl font-extrabold text-white">ប្រព័ន្ធត្រួតពិនិត្យ និងស្ថិតិ</h2><p class="text-xs text-gray-400">Signal stability · Lifecycle · Strategy results · Market regime · Data quality</p></div><button id="v70HealthRefresh" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 text-xs font-bold">Refresh Status</button></div>
+       <!-- V71.3 TOOLS PAGE: diagnostics and forward-test panels are isolated from Home. -->
+       <div id="toolsPage" class="hidden space-y-3 sm:space-y-5" hidden>
+         <section class="glass-panel rounded-2xl p-4 sm:p-5 space-y-2 border border-neoncyan/20">
+           <div class="text-[10px] font-bold tracking-widest text-neoncyan">TOOLS · SYSTEM INTELLIGENCE</div>
+           <h2 class="text-xl font-extrabold text-white">ឧបករណ៍ និងប្រព័ន្ធត្រួតពិនិត្យ</h2>
+           <p class="text-xs text-gray-400">Data Quality · Signal Lifecycle · Strategy Performance · Forward Test · Risk Manager</p>
+         </section>
+<section id="v70Intelligence" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-neoncyan/20">
+        <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-[10px] font-bold tracking-widest text-neoncyan">TOOLS · INSTITUTIONAL INTELLIGENCE</div><h2 class="text-xl font-extrabold text-white">ប្រព័ន្ធត្រួតពិនិត្យ និងស្ថិតិ</h2><p class="text-xs text-gray-400">Signal stability · Lifecycle · Strategy results · Market regime · Data quality</p></div><button id="v70HealthRefresh" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 text-xs font-bold">Refresh Status</button></div>
         <div id="v70HealthGrid" class="grid grid-cols-2 md:grid-cols-4 gap-2"><div class="rounded-xl bg-black/20 p-3 text-xs text-gray-400">កំពុងពិនិត្យ Data Quality…</div></div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2"><div class="font-bold text-sm text-white">Strategy Performance · Trade Journal</div><div id="v70StrategyStats" class="text-xs text-gray-400">ស្ថិតិនឹងគណនាពី Journal ដែលអ្នកបានកត់ត្រា។</div><div class="text-[10px] text-gray-500">លទ្ធផលមិនមែន Win Rate ពី AI Score ទេ។ ត្រូវកត់ WIN/LOSS/BE ក្នុង Journal ជាមុន។</div></div>
@@ -317,11 +331,9 @@
         </div>
         <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2"><div class="flex flex-wrap items-center justify-between gap-2"><div class="font-bold text-sm text-white">Historical Replay / Walk-forward Backtest</div><div class="flex gap-2"><select id="v70BacktestTf" class="rounded-lg bg-black border border-white/10 text-xs p-2"><option value="M15">M15</option><option value="M30">M30</option><option value="H1">H1</option><option value="H4">H4</option></select><select id="v70BacktestCount" class="rounded-lg bg-black border border-white/10 text-xs p-2"><option value="300">300 candles</option><option value="600">600 candles</option></select><button id="v70RunBacktest" class="px-3 py-2 rounded-lg bg-neoncyan/15 border border-neoncyan/30 text-neoncyan text-xs font-bold">Run Replay</button></div></div><div id="v70BacktestResult" class="text-xs text-gray-400">ប្រើ OANDA completed candles និង Spread model។ លទ្ធផល historical មិនធានាអនាគតទេ។</div></div>
         <div class="text-[10px] text-gray-500">ចំណាំ៖ Market Regime មកពី H1/H4 Background Scanner។ News ជា Context ប៉ុណ្ណោះ។ News Blackout ប្រើ Auto Economic Calendar នៅ Backend ពេល Feed នៅ Fresh; NEWS_EVENTS ក្នុង Render Environment ជា Manual Fallback។ បើ Calendar Stale/Error វាមិនយក Event ចាស់មក Block ទេ។</div>
-      </section>
-      <!-- V71: FORWARD TEST · RISK MANAGER · SETUP CHART · CALENDAR (additive; the signal engine is unchanged) -->
-      <section id="v71Panel" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-instgreen/20">
+      </section><section id="v71Panel" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-instgreen/20">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div><div class="text-[10px] font-bold tracking-widest text-instgreen">V71 · FORWARD TEST · RISK · CHART</div>
+          <div><div class="text-[10px] font-bold tracking-widest text-instgreen">TOOLS · FORWARD TEST · RISK · CHART</div>
           <h2 class="text-xl font-extrabold text-white">Paper Trading ស្វ័យប្រវត្តិ + Risk Manager</h2>
           <p class="text-[11px] text-gray-400">រាល់ Alert ត្រូវបានតាមដានលើតម្លៃពិត (M5) ដើម្បីវាស់ Win Rate / R ពិតប្រាកដតាម Strategy និង Grade។</p></div>
           <button id="v71Refresh" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 text-xs font-bold">Refresh</button>
@@ -370,7 +382,14 @@
           <div id="v71ChNote" class="text-[10px] text-gray-500">Chart ទាញ Candle ពី OANDA តាម Backend ហើយគូរបន្ទាត់ Entry/SL/TP ពី Alert ដែលបានជ្រើស។</div>
         </div>
         <div class="text-[10px] text-gray-500">ចំណាំ៖ លទ្ធផល Forward Test តិចជាង 30 Trade = ទិន្នន័យតិច កុំជឿ %។ Risk Manager ជាការព្រមាន មិនមែនការទប់ស្កាត់ Order ទេ។</div>
-      </section>
+      </section>       </div>
+
+      <!-- Home dashboard: core XAUUSD chart, analysis and signal workflow only. -->
+      <div id="homePage" class="space-y-3 sm:space-y-5">
+      <!-- V70.1 INSTITUTIONAL INTELLIGENCE: diagnostics, journal analytics and replay -->
+      <!-- v70Intelligence moved to Tools page; functionality preserved. -->
+      <!-- V71: FORWARD TEST · RISK MANAGER · SETUP CHART · CALENDAR (additive; the signal engine is unchanged) -->
+      <!-- v71Panel moved to Tools page; functionality preserved. -->
       <!-- LIVE TRADINGVIEW XAUUSD CHART -->
       <section class="glass-panel rounded-2xl p-4 sm:p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -806,34 +825,45 @@
     </main>
 
     <!-- V71.2 in-app page navigation: News and Home are separate views. -->
-    <script id="v712PageNavigation">
+    <script id="v713PageNavigation">
     (() => {
-      const home = document.getElementById('homePage');
-      const news = document.getElementById('newsPage');
+      const pages = {
+        home: document.getElementById('homePage'),
+        news: document.getElementById('newsPage'),
+        tools: document.getElementById('toolsPage')
+      };
       const links = Array.from(document.querySelectorAll('[data-app-page]'));
-      if (!home || !news || !links.length) return;
+      if (!pages.home || !pages.news || !pages.tools || !links.length) return;
+      const allowed = new Set(Object.keys(pages));
       function showPage(page, updateHash = true) {
-        const target = page === 'news' ? 'news' : 'home';
-        home.classList.toggle('hidden', target !== 'home');
-        news.classList.toggle('hidden', target !== 'news');
+        const target = allowed.has(page) ? page : 'home';
+        Object.entries(pages).forEach(([name, el]) => {
+          const active = name === target;
+          el.hidden = !active;
+          el.classList.toggle('hidden', !active);
+          el.setAttribute('aria-hidden', active ? 'false' : 'true');
+        });
         links.forEach(link => {
           const active = link.dataset.appPage === target;
           link.classList.toggle('bg-neoncyan', active && target === 'home');
           link.classList.toggle('text-void', active && target === 'home');
           link.classList.toggle('bg-instamber/15', active && target === 'news');
           link.classList.toggle('text-instamber', active && target === 'news');
+          link.classList.toggle('bg-white/10', active && target === 'tools');
+          link.classList.toggle('text-white', active && target === 'tools');
           link.classList.toggle('text-gray-300', !active);
           link.setAttribute('aria-current', active ? 'page' : 'false');
         });
         if (updateHash && location.hash !== '#' + target) history.replaceState(null, '', '#' + target);
+        window.dispatchEvent(new CustomEvent('app-page-change', { detail: { page: target } }));
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
       links.forEach(link => link.addEventListener('click', event => {
         event.preventDefault();
         showPage(link.dataset.appPage);
       }));
-      window.addEventListener('hashchange', () => showPage(location.hash === '#news' ? 'news' : 'home', false));
-      showPage(location.hash === '#news' ? 'news' : 'home', false);
+      window.addEventListener('hashchange', () => showPage(location.hash.slice(1), false));
+      showPage(location.hash.slice(1) || 'home', false);
     })();
     </script>
 
@@ -4270,7 +4300,10 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
   $('newsFilters')?.addEventListener('click',e=>{const b=e.target.closest('button[data-filter]');if(!b)return;filter=b.dataset.filter;document.querySelectorAll('.news-filter').forEach(x=>{x.classList.toggle('active',x===b);x.classList.toggle('border-instamber/50',x===b);x.classList.toggle('text-instamber',x===b);x.classList.toggle('text-gray-400',x!==b);});render();});
   $('newsRefresh')?.addEventListener('click',()=>load(true));
   $('newsEnablePush')?.addEventListener('click',async()=>{if(typeof enableTradeNotifications==='function')await enableTradeNotifications();else alert('Push Notification function is unavailable.');});
-  load();setInterval(()=>load(false),90000);
+  const newsPageActive=()=>!!document.getElementById('newsPage')&&!document.getElementById('newsPage').hidden;
+  if(newsPageActive())load();
+  window.addEventListener('app-page-change',e=>{if(e.detail?.page==='news')load(false)});
+  setInterval(()=>{if(newsPageActive()&&document.visibilityState==='visible')load(false)},90000);
 })();
 </script>
 
@@ -4285,7 +4318,11 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
  function tile(name,ok,detail){return `<div class="rounded-xl border ${ok?'border-emerald-500/20':'border-amber-500/20'} bg-black/20 p-3"><div class="flex items-center justify-between gap-1"><b class="text-xs text-white">${esc(name)}</b><span class="text-[9px] font-bold ${ok?'text-emerald-400':'text-amber-300'}">${ok?'OK':'CHECK'}</span></div><div class="text-[10px] text-gray-400 mt-1">${esc(detail||'Not available')}</div></div>`}
  async function health(){const host=$('v70HealthGrid');try{const r=await fetch(api()+'/api/intelligence-status',{cache:'no-store'}),d=await r.json();if(!r.ok)throw new Error(d.error||`HTTP ${r.status}`);const c=d.checks||{};host.innerHTML=tile('Backend',c.backend?.ok,'API responding')+tile('OANDA Price',c.oanda?.ok,c.oanda?.ok?`Bid ${c.oanda.bid} / Ask ${c.oanda.ask} · Spread ${c.oanda.spread}`:c.oanda?.error)+tile('News Feeds',c.news?.ok,`${c.news?.sources||0} sources · ${c.news?.highImpactCount||0} high impact`)+tile('Push',c.push?.configured, c.push?.configured?'VAPID + Redis configured':'VAPID/Redis setup required')+tile('Scanner',c.scanner?.enabled,`${c.scanner?.regime||'UNKNOWN'} · ${c.scanner?.lastScan||'Not scanned'}`)+tile('Risk Rules',d.minRR>=1.5&&d.maxRiskPrice<=15,`Min RR 1:${d.minRR} · Risk cap < $${d.maxRiskPrice}`)+tile('News Blackout',c.news?.blackoutEventsConfigured>0,`${c.news?.blackoutEventsConfigured||0} scheduled event times configured`)+tile('Signal Cache',true,'Existing analysis cache retained');}catch(e){host.innerHTML=tile('Backend',false,e.message)} }
  $('v70HealthRefresh')?.addEventListener('click',health); $('v70RunBacktest')?.addEventListener('click',async()=>{const out=$('v70BacktestResult'),b=$('v70RunBacktest');b.disabled=true;b.textContent='Running…';try{const tf=$('v70BacktestTf').value,n=$('v70BacktestCount').value;const r=await fetch(`${api()}/api/oanda-backtest?granularity=${encodeURIComponent(tf)}&count=${encodeURIComponent(n)}`,{cache:'no-store'}),d=await r.json();if(!r.ok)throw new Error(d.error||`HTTP ${r.status}`);const s=d.summary||{};out.innerHTML=`<div class="mb-2 text-[11px] text-amber-300">Historical rule-based candle backtest — មិនមែន Full AI Strategy Replay និងមិនរត់ Image AI candle-by-candle ទេ។</div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${[['Signals',s.signals],['Filled',s.filled],['Win rate',s.winRateOnResolved==null?'--':s.winRateOnResolved+'%'],['Net R',s.netR==null?'--':s.netR]].map(([k,v])=>`<div class="rounded-lg bg-black/30 p-2"><div class="text-gray-500">${k}</div><b class="text-white">${esc(v)}</b></div>`).join('')}</div><div class="mt-2 text-gray-500">${esc((d.assumptions||[]).join(' · '))}</div>`;}catch(e){out.textContent='Backtest error: '+e.message;}finally{b.disabled=false;b.textContent='Run Replay';}});
- renderJournal();health();setInterval(health,60000);setInterval(renderJournal,15000);
+ const toolsPageActive=()=>!!document.getElementById('toolsPage')&&!document.getElementById('toolsPage').hidden;
+ window.addEventListener('app-page-change',e=>{if(e.detail?.page==='tools'){renderJournal();health()}});
+ if(toolsPageActive()){renderJournal();health()}
+ setInterval(()=>{if(toolsPageActive()&&document.visibilityState==='visible')health()},60000);
+ setInterval(()=>{if(toolsPageActive()&&document.visibilityState==='visible')renderJournal()},15000);
 })();
 </script>
 <script id="v71Script">
@@ -4454,9 +4491,13 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
     if(!$('v71Panel')) return;
     $('v71Refresh').onclick=()=>{loadForward();loadCalendar();loadAlerts();};
     $('v71ChLoad').onclick=drawChart; $('v71ChTf').addEventListener('change',e=>{e.target.dataset.touched='1';}); $('v71RpRun').onclick=runReplay;
-    initRisk(); loadForward(); loadCalendar(); loadAlerts();
-    setInterval(()=>{ if(document.visibilityState==='visible'){ loadForward(); loadAlerts(); } },60000);
-    setInterval(loadCalendar,30*60000);
+    initRisk();
+    const toolsActive=()=>!!document.getElementById('toolsPage')&&!document.getElementById('toolsPage').hidden;
+    const refreshToolsData=()=>{if(toolsActive()){loadForward();loadCalendar();loadAlerts();}};
+    window.addEventListener('app-page-change',e=>{if(e.detail?.page==='tools')refreshToolsData()});
+    refreshToolsData();
+    setInterval(()=>{if(toolsActive()&&document.visibilityState==='visible'){loadForward();loadAlerts();}},60000);
+    setInterval(()=>{if(toolsActive())loadCalendar()},30*60000);
     window.addEventListener('resize',()=>{ if(chart) chart.applyOptions({width:$('v71Chart').clientWidth}); });
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot); else boot();

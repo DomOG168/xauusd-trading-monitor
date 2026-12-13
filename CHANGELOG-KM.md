@@ -1310,3 +1310,12 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - News & Volatility Protection បង្ហាញ HIGH-impact feed, live spread និង NEWS_EVENTS blackout config។ ការបិទ trade ជុំវិញពេលសេដ្ឋកិច្ចដែលបានកំណត់នៅតែអាស្រ័យលើ NEWS_EVENTS (ISO timestamps) ក្នុង Render; មិនយក headline time ទៅស្មានថាជាពេលប្រកាសទិន្នន័យទេ។
 - មិនបានបន្ធូរ Risk $15, Lot 0.01, minimum RR 1:1.5, structural SL ឬ OANDA validation។
 - តេស្ត៖ server syntax, inline JS syntax និង ZIP integrity។ មិនបានធ្វើ Live Render/OANDA/Push delivery test ឬ historical performance validation នៅក្នុង environment នេះទេ។
+
+
+## V71.3 — Page Isolation & Navigation Fix
+- បំបែក HOME, NEWS និង TOOLS ជា Page ដាច់ដោយឡែក។
+- ផ្លាស់ទី Institutional Intelligence និង Forward Test / Risk Manager ចេញពី HOME ទៅ TOOLS ដោយរក្សា IDs និង JavaScript hooks ដើម។
+- NEWS Page បង្ហាញតែ Newswire; មិនបង្ហាញ Trading Dashboard ខាងក្រោម។
+- បន្ថែម NEWS និង TOOLS links នៅ Lesson Page ដើម្បីអាចត្រឡប់ទៅ Page ផ្សេងៗបាន។
+- ប្រើ hidden attribute និង CSS display guard ដើម្បីទប់ Page ផ្សេងបង្ហាញលាយគ្នា។
+- មិនប្ដូរ Signal Engine, OANDA, Entry, SL, TP, Risk Rules ឬ API endpoints។
