@@ -193,6 +193,12 @@
               <span>Home Page</span>
             </a>
             <a
+              href="#newswire"
+              class="px-3 py-1.5 rounded-lg text-xs font-extrabold text-instamber hover:text-white hover:bg-white/5 transition flex items-center gap-1"
+            >
+              <span>NEWS <span class="text-[9px] px-1 rounded bg-instamber/20 text-instamber">NEW</span></span>
+            </a>
+            <a
               href="./lessons.html"
               class="px-3 py-1.5 rounded-lg text-xs font-bold text-gray-300 hover:text-white hover:bg-white/5 transition flex items-center gap-1"
             >
@@ -267,6 +273,96 @@
     </header>
 
     <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-4 space-y-3 sm:space-y-5">
+      <!-- V70 NEWSWIRE: independent news context; does not control signal decisions. -->
+      <section id="newswire" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-instamber/20">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2 text-[10px] font-bold tracking-widest text-instamber"><span>●</span> LIVE NEWSWIRE · V70</div>
+            <h2 class="text-xl sm:text-2xl font-extrabold text-white">Market News / ព័ត៌មានទីផ្សារ</h2>
+            <p class="text-xs sm:text-sm text-gray-400">ព័ត៌មានថ្មីៗដែលអាចប៉ះពាល់ដល់ Gold និង USD · ម៉ោងកម្ពុជា</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="newsEnablePush" type="button" class="px-3 py-2 rounded-xl bg-instamber/15 border border-instamber/40 text-instamber text-xs font-bold">Enable News Alerts</button>
+            <button id="newsRefresh" type="button" class="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-gray-200 text-xs font-bold">Refresh</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="newsLiveStatus" class="text-[10px] text-gray-400">កំពុងភ្ជាប់ News Feed…</span>
+          <span id="newsTranslationStatus" class="text-[10px] text-gray-500"></span>
+        </div>
+        <div class="flex flex-wrap gap-2" id="newsFilters">
+          <button data-filter="ALL" class="news-filter active px-3 py-1.5 rounded-full border border-instamber/50 bg-instamber/10 text-instamber text-xs font-bold">All</button>
+          <button data-filter="MOVERS" class="news-filter px-3 py-1.5 rounded-full border border-white/10 text-gray-400 text-xs font-bold">Movers</button>
+          <button data-filter="MEDIUM" class="news-filter px-3 py-1.5 rounded-full border border-white/10 text-gray-400 text-xs font-bold">Medium</button>
+          <button data-filter="LOW" class="news-filter px-3 py-1.5 rounded-full border border-white/10 text-gray-400 text-xs font-bold">Low</button>
+        </div>
+        <div id="newsList" class="space-y-3"><div class="rounded-xl bg-black/20 border border-white/5 p-4 text-sm text-gray-400">កំពុងទាញព័ត៌មានពីប្រភពផ្លូវការ និង GDELT…</div></div>
+        <div class="text-[10px] text-gray-500 border-t border-white/10 pt-3">News ជា Context ប៉ុណ្ណោះ មិនមែនជាសញ្ញាទិញ/លក់។ ទិសដៅ Gold/USD ជាការវាយតម្លៃបឋម មិនមែនការធានា។ ព័ត៌មាននីមួយៗមាន Source Link ដើម្បីផ្ទៀងផ្ទាត់។</div>
+      </section>
+      <!-- V70.1 INSTITUTIONAL INTELLIGENCE: diagnostics, journal analytics and replay -->
+      <section id="v70Intelligence" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-neoncyan/20">
+        <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-[10px] font-bold tracking-widest text-neoncyan">V70.1 · INSTITUTIONAL INTELLIGENCE</div><h2 class="text-xl font-extrabold text-white">ប្រព័ន្ធត្រួតពិនិត្យ និងស្ថិតិ</h2><p class="text-xs text-gray-400">Signal stability · Lifecycle · Strategy results · Market regime · Data quality</p></div><button id="v70HealthRefresh" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 text-xs font-bold">Refresh Status</button></div>
+        <div id="v70HealthGrid" class="grid grid-cols-2 md:grid-cols-4 gap-2"><div class="rounded-xl bg-black/20 p-3 text-xs text-gray-400">កំពុងពិនិត្យ Data Quality…</div></div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2"><div class="font-bold text-sm text-white">Strategy Performance · Trade Journal</div><div id="v70StrategyStats" class="text-xs text-gray-400">ស្ថិតិនឹងគណនាពី Journal ដែលអ្នកបានកត់ត្រា។</div><div class="text-[10px] text-gray-500">លទ្ធផលមិនមែន Win Rate ពី AI Score ទេ។ ត្រូវកត់ WIN/LOSS/BE ក្នុង Journal ជាមុន។</div></div>
+          <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2"><div class="font-bold text-sm text-white">Signal Lifecycle & Stability</div><div id="v70LifecycleStats" class="text-xs text-gray-400">Signal History / Journal status កំពុងផ្ទុក…</div><div class="text-[10px] text-gray-500">Analysis cache និង shared signal state ដែលមានស្រាប់នៅតែរក្សាតួនាទីដើម។ ការផ្លាស់ប្ដូរត្រូវពិនិត្យតាម timestamp/candle។</div></div>
+        </div>
+        <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2"><div class="flex flex-wrap items-center justify-between gap-2"><div class="font-bold text-sm text-white">Historical Replay / Walk-forward Backtest</div><div class="flex gap-2"><select id="v70BacktestTf" class="rounded-lg bg-black border border-white/10 text-xs p-2"><option value="M15">M15</option><option value="M30">M30</option><option value="H1">H1</option><option value="H4">H4</option></select><select id="v70BacktestCount" class="rounded-lg bg-black border border-white/10 text-xs p-2"><option value="300">300 candles</option><option value="600">600 candles</option></select><button id="v70RunBacktest" class="px-3 py-2 rounded-lg bg-neoncyan/15 border border-neoncyan/30 text-neoncyan text-xs font-bold">Run Replay</button></div></div><div id="v70BacktestResult" class="text-xs text-gray-400">ប្រើ OANDA completed candles និង Spread model។ លទ្ធផល historical មិនធានាអនាគតទេ។</div></div>
+        <div class="text-[10px] text-gray-500">ចំណាំ៖ Market Regime មកពី H1/H4 Background Scanner។ News ជា Context ប៉ុណ្ណោះ។ News Blackout ប្រើ Auto Economic Calendar នៅ Backend ពេល Feed នៅ Fresh; NEWS_EVENTS ក្នុង Render Environment ជា Manual Fallback។ បើ Calendar Stale/Error វាមិនយក Event ចាស់មក Block ទេ។</div>
+      </section>
+      <!-- V71: FORWARD TEST · RISK MANAGER · SETUP CHART · CALENDAR (additive; the signal engine is unchanged) -->
+      <section id="v71Panel" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-instgreen/20">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div><div class="text-[10px] font-bold tracking-widest text-instgreen">V71 · FORWARD TEST · RISK · CHART</div>
+          <h2 class="text-xl font-extrabold text-white">Paper Trading ស្វ័យប្រវត្តិ + Risk Manager</h2>
+          <p class="text-[11px] text-gray-400">រាល់ Alert ត្រូវបានតាមដានលើតម្លៃពិត (M5) ដើម្បីវាស់ Win Rate / R ពិតប្រាកដតាម Strategy និង Grade។</p></div>
+          <button id="v71Refresh" class="px-3 py-2 rounded-xl border border-white/10 bg-white/5 text-xs font-bold">Refresh</button>
+        </div>
+        <div id="v71Guard" class="text-[11px] rounded-xl bg-black/20 p-2 text-gray-400">កំពុងពិនិត្យ Market Guard…</div>
+
+        <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2">
+          <div class="font-bold text-sm text-white">Forward Test (Live Paper Trading)</div>
+          <div id="v71Fwd" class="text-xs text-gray-400 overflow-x-auto">កំពុងទាញយក…</div>
+          <div id="v71FwdRecords" class="space-y-1"></div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2">
+            <div class="flex items-center justify-between"><div class="font-bold text-sm text-white">Risk Manager</div><span id="v71RiskStatus" class="px-2 py-1 rounded-lg bg-white/10 text-[10px] font-bold text-gray-300">--</span></div>
+            <div class="grid grid-cols-2 gap-2 text-[10px] text-gray-400">
+              <label>Balance ($)<input id="v71Bal" type="number" min="0" step="any" class="mt-1 w-full rounded-lg bg-obsidian border border-white/10 px-2 py-1.5 text-xs text-white"></label>
+              <label>Risk / Trade (%)<input id="v71RiskPct" type="number" min="0" step="0.1" class="mt-1 w-full rounded-lg bg-obsidian border border-white/10 px-2 py-1.5 text-xs text-white"></label>
+              <label>Max Daily Loss (%)<input id="v71MaxDay" type="number" min="0" step="0.1" class="mt-1 w-full rounded-lg bg-obsidian border border-white/10 px-2 py-1.5 text-xs text-white"></label>
+              <label>Max Trades / ថ្ងៃ<input id="v71MaxTrades" type="number" min="0" step="1" class="mt-1 w-full rounded-lg bg-obsidian border border-white/10 px-2 py-1.5 text-xs text-white"></label>
+              <label>ផ្អាកបើចាញ់ជាប់ (ដង)<input id="v71MaxStreak" type="number" min="0" step="1" class="mt-1 w-full rounded-lg bg-obsidian border border-white/10 px-2 py-1.5 text-xs text-white"></label>
+              <label>SL Distance ($ តម្លៃ)<input id="v71SlDist" type="number" min="0" step="any" placeholder="ស្វ័យប្រវត្តិពី Alert" class="mt-1 w-full rounded-lg bg-obsidian border border-white/10 px-2 py-1.5 text-xs text-white"></label>
+            </div>
+            <div id="v71Lot" class="text-xs text-gray-300"></div>
+            <div id="v71RiskStats" class="text-[10px] text-gray-500"></div>
+          </div>
+          <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2">
+            <div class="flex items-center justify-between"><div class="font-bold text-sm text-white">Economic Calendar (USD High Impact)</div><span id="v71CalBadge" class="px-2 py-1 rounded-lg bg-white/10 text-[10px] font-bold text-gray-300">--</span></div>
+            <div id="v71Cal" class="text-[11px] text-gray-300 space-y-1 max-h-56 overflow-y-auto">កំពុងទាញយក…</div>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2"><div class="font-bold text-sm text-white">Strategy Replay (Historical, ម្នាក់ៗដាច់ដោយឡែក)</div>
+            <div class="flex gap-2"><select id="v71RpTf" class="rounded-lg bg-obsidian border border-white/10 px-2 py-1.5 text-xs text-white"><option>M15</option><option>M30</option><option>H1</option></select>
+            <button id="v71RpRun" class="px-3 py-1.5 rounded-lg border border-white/10 bg-white/5 text-xs font-bold">Run Replay</button></div></div>
+          <div id="v71Rp" class="text-xs text-gray-400 overflow-x-auto">ចុច Run Replay (ប្រើពេល ~10–30 វិនាទី)។ វាសាកល្បងគ្រប់ Strategy ដាច់ដោយឡែកលើ Candle ចុងក្រោយ 600។</div>
+        </div>
+
+        <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2"><div class="font-bold text-sm text-white">Setup Chart (Entry · SL · TP)</div>
+            <div class="flex flex-wrap gap-2"><select id="v71ChSetup" class="max-w-[220px] rounded-lg bg-obsidian border border-white/10 px-2 py-1.5 text-xs text-white"><option value="">Setup ចុងក្រោយ…</option></select>
+            <select id="v71ChTf" class="rounded-lg bg-obsidian border border-white/10 px-2 py-1.5 text-xs text-white"><option>M15</option><option>M30</option><option>H1</option><option>H4</option></select>
+            <button id="v71ChLoad" class="px-3 py-1.5 rounded-lg border border-white/10 bg-white/5 text-xs font-bold">Load Chart</button></div></div>
+          <div id="v71Chart" class="w-full rounded-lg overflow-hidden bg-obsidian" style="height:320px"></div>
+          <div id="v71ChNote" class="text-[10px] text-gray-500">Chart ទាញ Candle ពី OANDA តាម Backend ហើយគូរបន្ទាត់ Entry/SL/TP ពី Alert ដែលបានជ្រើស។</div>
+        </div>
+        <div class="text-[10px] text-gray-500">ចំណាំ៖ លទ្ធផល Forward Test តិចជាង 30 Trade = ទិន្នន័យតិច កុំជឿ %។ Risk Manager ជាការព្រមាន មិនមែនការទប់ស្កាត់ Order ទេ។</div>
+      </section>
       <!-- LIVE TRADINGVIEW XAUUSD CHART -->
       <section class="glass-panel rounded-2xl p-4 sm:p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -3856,111 +3952,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
       let lastScannerAlertKey = "";
       const SCANNER_TIMEFRAMES = ["M15", "M30", "H1", "H4"];
 
-      function inspectCandleStructure(candles) {
-        const closed = (candles || []).filter(c => c.complete);
-        if (closed.length < 30) return { state: "INSUFFICIENT DATA", detail: "ត្រូវការយ៉ាងតិច 30 candles ដែលបានបិទ។", direction: null };
-        const last = closed[closed.length - 1];
-        const prior = closed.slice(-21, -1);
-        const recent = closed.slice(-6, -1);
-        const priorHigh = Math.max(...prior.map(c => c.high));
-        const priorLow = Math.min(...prior.map(c => c.low));
-        const recentHigh = Math.max(...recent.map(c => c.high));
-        const recentLow = Math.min(...recent.map(c => c.low));
-        const range = Math.max(last.high - last.low, 0.0001);
-        const body = Math.abs(last.close - last.open);
-        const avgBody = prior.reduce((s,c) => s + Math.abs(c.close-c.open), 0) / prior.length;
-        const n = closed.length;
-        const sweepAt = (dir) => {
-          for (let k = 1; k <= 3; k++) {
-            const i = n - k, pr = closed.slice(i - 20, i), c0 = closed[i];
-            if (dir === "bull") { const lo = Math.min(...pr.map(c => c.low)); if (c0.low < lo && c0.close > lo) return i; }
-            else { const hi = Math.max(...pr.map(c => c.high)); if (c0.high > hi && c0.close < hi) return i; }
-          }
-          return -1;
-        };
-        const bSi = sweepAt("bull"), sSi = sweepAt("bear");
-        const bullSweep = bSi >= 0, bearSweep = sSi >= 0;
-        const displacement = body > avgBody * 1.35 && body / range > 0.55;
-        const refHigh = bullSweep ? Math.max(...closed.slice(bSi === n - 1 ? n - 6 : bSi, n - 1).map(c => c.high)) : Infinity;
-        const refLow = bearSweep ? Math.min(...closed.slice(sSi === n - 1 ? n - 6 : sSi, n - 1).map(c => c.low)) : -Infinity;
-        const bullMss = bullSweep && last.close > refHigh;
-        const bearMss = bearSweep && last.close < refLow;
-        const a = closed[n - 3], c = last;
-        const bullFvg = a.high < c.low;
-        const bearFvg = a.low > c.high;
-        const bull = bullSweep && displacement && bullMss && bullFvg && last.close > last.open;
-        const bear = bearSweep && displacement && bearMss && bearFvg && last.close < last.open;
-        if (bull) return { state: "BULLISH WATCH", detail: "អាចមាន SSL sweep + displacement + MSS + bullish FVG។ សូមថត Chart ដើម្បីឱ្យ AI ផ្ទៀងផ្ទាត់។", direction: "BUY", candleTime: last.time };
-        if (bear) return { state: "BEARISH WATCH", detail: "អាចមាន BSL sweep + displacement + MSS + bearish FVG។ សូមថត Chart ដើម្បីឱ្យ AI ផ្ទៀងផ្ទាត់។", direction: "SELL", candleTime: last.time };
-        const missing = [];
-        if (!bullSweep && !bearSweep) missing.push("Liquidity Sweep");
-        if (!displacement) missing.push("Displacement");
-        if (!bullMss && !bearMss) missing.push("MSS candle close");
-        if (!bullFvg && !bearFvg) missing.push("FVG");
-        return { state: "WAIT / NO WATCH", detail: "មិនទាន់មានលក្ខខណ្ឌគ្រប់គ្រាន់៖ " + missing.join(", ") + "។ រង់ចាំ candle បន្ទាប់។", direction: null, candleTime: last.time };
-      }
-
-      async function runAutoMarketScan() {
-        if (scannerBusy) return;
-        scannerBusy = true;
-        const badge = document.getElementById("scannerStatusBadge");
-        const guidance = document.getElementById("scannerGuidance");
-        try {
-          const apiBase = (window.OANDA_API_BASE || "").replace(/\/$/, "");
-          if (!apiBase) throw new Error("Backend URL មិនទាន់កំណត់ក្នុង config.js។");
-          const response = await fetchWithTimeout(`${apiBase}/api/oanda-candles?timeframes=M15,M30,H1,H4&count=300`, 18000);
-          if (!response.ok) {
-            const errData = await response.json().catch(() => ({}));
-            throw new Error(errData.error || `Candle feed HTTP ${response.status}`);
-          }
-          const payload = await response.json();
-          { const tfm = {}; (payload.timeframes || []).forEach(i => { tfm[i.granularity] = (i.candles || []).filter(c => c.complete); }); storeCandles(tfm); }
-          const results = {};
-          (payload.timeframes || []).forEach(item => { results[item.granularity] = inspectCandleStructure(item.candles); });
-          SCANNER_TIMEFRAMES.forEach(tf => {
-            const el = document.getElementById("scan" + tf);
-            if (el) {
-              const r = results[tf];
-              el.textContent = r ? r.state.replace(" WATCH","").replace(" / NO WATCH","") : "NO DATA";
-              el.className = "text-xs font-bold " + (r?.direction === "BUY" ? "text-instgreen" : r?.direction === "SELL" ? "text-instred" : "text-gray-300");
-            }
-          });
-          const m15 = results.M15;
-          const m30 = results.M30;
-          const h1 = results.H1;
-          const h4 = results.H4;
-          const candidate = m15 && m15.direction && m30 && m30.direction === m15.direction;
-          const higherTFConflict = (h1?.direction && h1.direction !== m15?.direction) || (h4?.direction && h4.direction !== m15?.direction);
-          if (candidate) {
-            const countertrendWatch = Boolean(higherTFConflict);
-            if (guidance) guidance.textContent = countertrendWatch
-              ? `${m15.direction} COUNTER-TREND WATCH៖ M15 និង M30 បង្ហាញលក្ខខណ្ឌដូចគ្នា ប៉ុន្តែ H1/H4 ផ្ទុយទិស។ មិនទាន់ Confirmed — រង់ចាំ Structure បន្ថែម។ ${m15.detail}`
-              : `${m15.direction} WATCH៖ M15 និង M30 បង្ហាញលក្ខខណ្ឌដូចគ្នា។ ${m15.detail} នេះមិនមែនជា Entry signal ទេ។`;
-            if (badge) { badge.textContent = countertrendWatch ? "COUNTER-TREND WATCH" : "WATCH FOUND"; badge.className = "px-2 py-1 rounded-lg bg-instamber/15 text-instamber text-[10px] font-bold"; }
-            const alertKey = `${countertrendWatch ? "COUNTER" : "ALIGNED"}:${m15.direction}:${m15.candleTime}`;
-            if (alertKey !== lastScannerAlertKey) {
-              lastScannerAlertKey = alertKey;
-              const message = `${m15.direction} ${countertrendWatch ? "COUNTER-TREND " : ""}WATCH លើ XAUUSD។ សូមថត Chart 4 TF ហើយ Upload ឱ្យ AI ពិនិត្យ មុនសម្រេចចូល Order។`;
-              showToast(message);
-              if ("Notification" in window && Notification.permission === "granted") {
-                try { new Notification("XAUUSD — Screenshot Review Needed", { body: message, tag: "xauusd-scanner-watch" }); } catch (_) {}
-              }
-            }
-          } else {
-            if (guidance) guidance.textContent = higherTFConflict
-              ? "WAIT៖ M15/M30 មានសញ្ញា ប៉ុន្តែទិសផ្ទុយនឹង H1/H4។ កុំប្រញាប់ចូល Trade។ " + m15.detail
-              : (m15?.detail || "មិនទាន់មានទិន្នន័យគ្រប់គ្រាន់។");
-            if (badge) { badge.textContent = "WAIT / NO SETUP"; badge.className = "px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-bold"; }
-          }
-          const last = document.getElementById("scannerLastUpdate");
-          if (last) last.textContent = "Last scan: " + new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Phnom_Penh" }) + " ICT • OANDA";
-        } catch (err) {
-          if (badge) { badge.textContent = "FEED ERROR"; badge.className = "px-2 py-1 rounded-lg bg-instred/15 text-instred text-[10px] font-bold"; }
-          if (guidance) guidance.textContent = "មិនអាចស្កេន Candles បាន៖ " + err.message;
-        } finally {
-          scannerBusy = false;
-        }
-      }
+      // V71: legacy browser-side scanner (inspectCandleStructure / runAutoMarketScan) removed — the backend scanner is the single source of truth.
 
       // V61: show the backend (Render) scan — the same engine that sends Push alerts — every 30 s.
       const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -4224,5 +4216,211 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
         } catch (e) { console.warn("V46 journal init failed", e); }
       })();
     </script>
+
+<script id="v70NewswireScript">
+(function(){
+  const api=()=>String(window.OANDA_API_BASE||'').replace(/\/$/,'');
+  const $=id=>document.getElementById(id); let all=[],filter='ALL',busy=false;
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const badge=(v)=>{const c=v==='HIGH'?'border-red-500/40 bg-red-500/10 text-red-300':v==='MEDIUM'?'border-amber-500/40 bg-amber-500/10 text-amber-300':'border-white/10 bg-white/5 text-gray-400';return `<span class="px-2 py-1 rounded-lg border ${c} text-[10px] font-extrabold">${esc(v)}</span>`;};
+  const sent=(label,v)=>{const up=v==='BULLISH',dn=v==='BEARISH';const c=up?'border-emerald-500/40 bg-emerald-500/10 text-emerald-400':dn?'border-rose-500/40 bg-rose-500/10 text-rose-400':'border-white/10 bg-white/5 text-gray-400';return `<span class="px-2 py-1 rounded-lg border ${c} text-[10px] font-bold">${label} ${up?'▲':dn?'▼':'•'} ${esc(v)}</span>`;};
+  function render(){const host=$('newsList');if(!host)return;let a=all;if(filter==='MOVERS')a=a.filter(x=>x.impact==='HIGH');else if(filter!=='ALL')a=a.filter(x=>x.impact===filter);if(!a.length){host.innerHTML='<div class="rounded-xl border border-white/10 p-4 text-sm text-gray-400">មិនមានព័ត៌មានក្នុង Filter នេះទេ។</div>';return;}host.innerHTML=a.map(x=>`<article class="rounded-xl bg-black/25 border border-white/10 p-3 sm:p-4 space-y-2"><div class="flex flex-wrap items-center gap-2">${badge(x.impact)}<span class="text-[10px] uppercase tracking-wider text-gray-400">${esc(x.category||'MARKETS')}</span><span class="text-[10px] text-gray-500">${esc(x.timeICT||'Time unavailable')}</span></div><h3 class="font-bold text-white text-sm sm:text-base">${esc(x.titleKm||x.title)}</h3>${x.titleKm?`<p class="text-xs text-gray-500">${esc(x.title)}</p>`:''}<p class="text-xs sm:text-sm text-gray-400">${esc(x.summaryKm||x.summary||'មិនមានសេចក្ដីសង្ខេបពីប្រភព។')}</p><div class="flex flex-wrap gap-2">${sent('Gold',x.sentiment?.gold||'NEUTRAL')}${sent('USD',x.sentiment?.usd||'NEUTRAL')}</div><div class="flex items-center justify-between gap-2 pt-2 border-t border-white/5"><span class="text-[10px] text-gray-500">${esc(x.source||'News source')}</span>${/^https?:\/\//i.test(String(x.url||''))?`<a class="text-xs text-instamber font-bold underline" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Original Source ↗</a>`:''}</div></article>`).join('');}
+  async function load(force=false){if(busy)return;busy=true;const status=$('newsLiveStatus');try{const url=api()+(force?'/api/news-refresh':'/api/news');const r=await fetch(url,force?{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}:{cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.error||`HTTP ${r.status}`);all=Array.isArray(d.items)?d.items:[];render();if(status)status.textContent=`● LIVE · ${all.length} headlines · Updated ${new Date(d.updatedAt||Date.now()).toLocaleTimeString('en-GB',{timeZone:'Asia/Phnom_Penh'})} ICT`;const ts=$('newsTranslationStatus');if(ts)ts.textContent=d.translationEnabled?'Khmer AI translation enabled':'Khmer AI translation: GEMINI_API_KEY មិនទាន់កំណត់';}catch(e){if(status)status.textContent='FEED ERROR · '+e.message;if(!$('newsList').children.length)$('newsList').innerHTML='<div class="rounded-xl border border-rose-500/20 p-4 text-sm text-rose-300">មិនអាចទាញ News Feed បាន។ សូមពិនិត្យ Backend/Internet។</div>';}finally{busy=false;}}
+  $('newsFilters')?.addEventListener('click',e=>{const b=e.target.closest('button[data-filter]');if(!b)return;filter=b.dataset.filter;document.querySelectorAll('.news-filter').forEach(x=>{x.classList.toggle('active',x===b);x.classList.toggle('border-instamber/50',x===b);x.classList.toggle('text-instamber',x===b);x.classList.toggle('text-gray-400',x!==b);});render();});
+  $('newsRefresh')?.addEventListener('click',()=>load(true));
+  $('newsEnablePush')?.addEventListener('click',async()=>{if(typeof enableTradeNotifications==='function')await enableTradeNotifications();else alert('Push Notification function is unavailable.');});
+  load();setInterval(()=>load(false),90000);
+})();
+</script>
+
+<script id="v70InstitutionalIntelligenceScript">
+(function(){
+ const $=id=>document.getElementById(id), api=()=>String(window.OANDA_API_BASE||'').replace(/\/$/,''), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const localJournal=()=>{try{return JSON.parse(localStorage.getItem('v46:journal')||'[]')}catch{return[]}};
+ async function renderJournal(){const a=localJournal(),closed=a.filter(x=>['WIN','LOSS','BE'].includes(x.res)),w=closed.filter(x=>x.res==='WIN').length,l=closed.filter(x=>x.res==='LOSS').length;const rate=w+l?Math.round(w/(w+l)*100):null;const by={};for(const x of closed){const k=x.type||'UNKNOWN';(by[k]??={n:0,w:0,l:0,r:0}).n++;if(x.res==='WIN'){by[k].w++;by[k].r+=Number(x.rr)||0}else if(x.res==='LOSS'){by[k].l++;by[k].r-=1}}
+ $('v70StrategyStats').innerHTML=`<div class="grid grid-cols-3 gap-2"><div class="rounded-lg bg-black/30 p-2"><div class="text-gray-500">Closed</div><b class="text-white">${closed.length}</b></div><div class="rounded-lg bg-black/30 p-2"><div class="text-gray-500">Win rate</div><b class="text-white">${rate===null?'--':rate+'%'}</b></div><div class="rounded-lg bg-black/30 p-2"><div class="text-gray-500">Net R</div><b class="text-white">${closed.length?Object.values(by).reduce((s,x)=>s+x.r,0).toFixed(2):'--'}</b></div></div><div class="mt-2 space-y-1">${Object.entries(by).map(([k,v])=>`<div class="flex justify-between gap-2"><span class="text-gray-300">${esc(k)} (${v.n})</span><span class="text-gray-400">${v.w}W / ${v.l}L · ${v.r.toFixed(2)}R</span></div>`).join('')||'មិនទាន់មាន Trade ដែលបិទរួច។'}</div>`;
+ let active='Unavailable',watch='Unavailable',latest='Unavailable',events=[];try{const h={...(window.API_SECRET?{'X-Api-Secret':window.API_SECRET}:{})};const [tr,wa,sg,ev]=await Promise.all([fetch(api()+'/api/active-trade',{cache:'no-store'}),fetch(api()+'/api/watch-level',{cache:'no-store'}),fetch(api()+'/api/signal-state',{cache:'no-store',headers:h}),fetch(api()+'/api/signal-events',{cache:'no-store',headers:h})]);if(tr.ok){const j=await tr.json();active=j.trade?j.trade.state:'None'}if(wa.ok){const j=await wa.json();watch=j.watch?'WATCHING POI':'None'}if(sg.ok){const j=await sg.json(),x=j.state;if(x){latest=x.setupType||x.direction||'Signal saved';if(x.setupType&&String(x.setupType).includes('LIMIT'))latest=String(x.setupType)+' READY'}}if(ev.ok){const j=await ev.json();events=Array.isArray(j.events)?j.events:[]}}catch{} $('v70LifecycleStats').innerHTML=`<div>CURRENT SIGNAL: <b class="text-white">${esc(latest)}</b> · ACTIVE TRADE: <b class="text-white">${esc(active)}</b> · WATCH LEVEL: <b class="text-white">${esc(watch)}</b></div><div class="mt-1">CLOSED JOURNAL: <b class="text-white">${closed.length}</b> · WIN: <b class="text-emerald-400">${w}</b> · LOSS: <b class="text-rose-400">${l}</b> · BE: <b class="text-white">${closed.filter(x=>x.res==='BE').length}</b></div><div class="mt-2 text-gray-400 font-bold">RECENT EVENT HISTORY (${events.length})</div><div class="mt-1 space-y-1">${events.slice(0,5).map(e=>`<div class="text-[10px] text-gray-400">${esc(e.eventAt||'')} · <b class="text-white">${esc(e.type||'EVENT')}</b> ${esc(e.reason||'')} ${e.changes?.length?esc(e.changes.map(c=>`${c.field}: ${c.from} → ${c.to}`).join(' · ')):''}</div>`).join('')||'No persisted event history yet (Redis required).'}</div><div class="mt-1 text-gray-500">Event History រក្សាទុកក្នុង Redis; Journal outcomes នៅតែត្រូវបញ្ជាក់ដោយអ្នកប្រើ។</div>`;
+ }
+ function tile(name,ok,detail){return `<div class="rounded-xl border ${ok?'border-emerald-500/20':'border-amber-500/20'} bg-black/20 p-3"><div class="flex items-center justify-between gap-1"><b class="text-xs text-white">${esc(name)}</b><span class="text-[9px] font-bold ${ok?'text-emerald-400':'text-amber-300'}">${ok?'OK':'CHECK'}</span></div><div class="text-[10px] text-gray-400 mt-1">${esc(detail||'Not available')}</div></div>`}
+ async function health(){const host=$('v70HealthGrid');try{const r=await fetch(api()+'/api/intelligence-status',{cache:'no-store'}),d=await r.json();if(!r.ok)throw new Error(d.error||`HTTP ${r.status}`);const c=d.checks||{};host.innerHTML=tile('Backend',c.backend?.ok,'API responding')+tile('OANDA Price',c.oanda?.ok,c.oanda?.ok?`Bid ${c.oanda.bid} / Ask ${c.oanda.ask} · Spread ${c.oanda.spread}`:c.oanda?.error)+tile('News Feeds',c.news?.ok,`${c.news?.sources||0} sources · ${c.news?.highImpactCount||0} high impact`)+tile('Push',c.push?.configured, c.push?.configured?'VAPID + Redis configured':'VAPID/Redis setup required')+tile('Scanner',c.scanner?.enabled,`${c.scanner?.regime||'UNKNOWN'} · ${c.scanner?.lastScan||'Not scanned'}`)+tile('Risk Rules',d.minRR>=1.5&&d.maxRiskPrice<=15,`Min RR 1:${d.minRR} · Risk cap < $${d.maxRiskPrice}`)+tile('News Blackout',c.news?.blackoutEventsConfigured>0,`${c.news?.blackoutEventsConfigured||0} scheduled event times configured`)+tile('Signal Cache',true,'Existing analysis cache retained');}catch(e){host.innerHTML=tile('Backend',false,e.message)} }
+ $('v70HealthRefresh')?.addEventListener('click',health); $('v70RunBacktest')?.addEventListener('click',async()=>{const out=$('v70BacktestResult'),b=$('v70RunBacktest');b.disabled=true;b.textContent='Running…';try{const tf=$('v70BacktestTf').value,n=$('v70BacktestCount').value;const r=await fetch(`${api()}/api/oanda-backtest?granularity=${encodeURIComponent(tf)}&count=${encodeURIComponent(n)}`,{cache:'no-store'}),d=await r.json();if(!r.ok)throw new Error(d.error||`HTTP ${r.status}`);const s=d.summary||{};out.innerHTML=`<div class="mb-2 text-[11px] text-amber-300">Historical rule-based candle backtest — មិនមែន Full AI Strategy Replay និងមិនរត់ Image AI candle-by-candle ទេ។</div><div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${[['Signals',s.signals],['Filled',s.filled],['Win rate',s.winRateOnResolved==null?'--':s.winRateOnResolved+'%'],['Net R',s.netR==null?'--':s.netR]].map(([k,v])=>`<div class="rounded-lg bg-black/30 p-2"><div class="text-gray-500">${k}</div><b class="text-white">${esc(v)}</b></div>`).join('')}</div><div class="mt-2 text-gray-500">${esc((d.assumptions||[]).join(' · '))}</div>`;}catch(e){out.textContent='Backtest error: '+e.message;}finally{b.disabled=false;b.textContent='Run Replay';}});
+ renderJournal();health();setInterval(health,60000);setInterval(renderJournal,15000);
+})();
+</script>
+<script id="v71Script">
+(function(){
+  const $=id=>document.getElementById(id);
+  const api=()=>String(window.OANDA_API_BASE||'').replace(/\/$/,'');
+  const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt=(v,d=2)=>Number.isFinite(Number(v))?Number(v).toFixed(d):'--';
+  const hdr=()=>window.API_SECRET?{'X-Api-Secret':window.API_SECRET}:{};
+  async function jget(path,ms=20000){
+    if(!api()) throw new Error('Backend URL មិនទាន់កំណត់ក្នុង config.js');
+    const r=await fetch(api()+path,{headers:hdr(),signal:AbortSignal.timeout(ms)});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+    return j;
+  }
+  const tone=v=>v==null?'text-gray-300':v>0?'text-instgreen':v<0?'text-instred':'text-gray-300';
+  const pct=v=>v==null?'--':v+'%';
+
+  // ---------- Forward test ----------
+  function statsTable(title,obj){
+    const rows=Object.entries(obj||{});
+    if(!rows.length) return '';
+    return '<div class="mt-2 text-[10px] font-bold text-gray-300">'+esc(title)+'</div><table class="w-full text-[10px] text-left"><thead class="text-gray-500"><tr><th class="py-1">Group</th><th>Track</th><th>Closed</th><th>Win%</th><th>Avg R</th><th>Total R</th><th>PF</th><th>Fill%</th><th></th></tr></thead><tbody>'+
+      rows.map(([k,s])=>'<tr class="border-t border-white/5"><td class="py-1 font-bold text-white">'+esc(k)+'</td><td>'+s.tracked+'</td><td>'+s.closed+'</td><td>'+pct(s.winRate)+'</td><td class="'+tone(s.avgR)+'">'+fmt(s.avgR)+'</td><td class="'+tone(s.totalR)+'">'+fmt(s.totalR)+'</td><td>'+fmt(s.profitFactor)+'</td><td>'+pct(s.fillRate)+'</td><td>'+(s.sample==='LOW'?'<span class="text-instamber">តិច</span>':'')+'</td></tr>').join('')+'</tbody></table>';
+  }
+  function recRow(r){
+    const dir=r.direction==='BUY'?'text-instgreen':'text-instred';
+    const st=r.state==='CLOSED'?(r.result==='WIN'?'<span class="text-instgreen">WIN +'+fmt(r.r)+'R</span>':r.result==='LOSS'?'<span class="text-instred">LOSS −1R</span>':'<span class="text-instamber">TIMEOUT '+fmt(r.r)+'R</span>'):
+      r.state==='FILLED'?'<span class="text-neoncyan">OPEN</span>':r.state==='PENDING'?'<span class="text-instamber">PENDING</span>':'<span class="text-gray-400">'+esc(r.state)+'</span>';
+    const t=new Date(r.createdAt).toLocaleString('en-GB',{timeZone:'Asia/Phnom_Penh',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
+    return '<div class="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-obsidian px-2 py-1 text-[10px]"><span><span class="text-gray-500">'+esc(t)+'</span> <b class="'+dir+'">'+esc(r.direction)+'</b> '+esc(r.family)+' <span class="text-gray-500">'+esc(r.kind)+(r.grade?' · '+esc(r.grade):'')+'</span></span><span>'+st+'</span></div>';
+  }
+  async function loadForward(){
+    try{
+      const j=await jget('/api/forward-test');
+      const g=j.guard||{};
+      $('v71Guard').innerHTML=(g.blocked?'<span class="text-instred font-bold">⛔ Alert ត្រូវបានផ្អាក៖ '+esc(g.reason)+'</span>':'<span class="text-instgreen font-bold">✅ Market Guard OK</span>')+(g.spread!=null?' · Spread $'+fmt(g.spread):'')+' · Forward eval: '+(j.eval&&j.eval.lastEval?new Date(j.eval.lastEval).toLocaleTimeString('en-GB',{timeZone:'Asia/Phnom_Penh'})+' ICT':'--')+(j.eval&&j.eval.error?' <span class="text-instred">('+esc(j.eval.error)+')</span>':'')+(j.persistent?'':' · <span class="text-instamber">Redis មិនទាន់កំណត់ — លទ្ធផលបាត់ពេល Render restart</span>');
+      const a=j.stats.alerts;
+      $('v71Fwd').innerHTML='<div class="grid grid-cols-2 md:grid-cols-5 gap-2">'+
+        [['ALERTS TRACKED',a.tracked],['CLOSED',a.closed],['WIN RATE',pct(a.winRate)],['AVG R',fmt(a.avgR)],['TOTAL R',fmt(a.totalR)]].map(x=>'<div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">'+x[0]+'</div><div class="text-xs font-bold text-white">'+x[1]+'</div></div>').join('')+'</div>'+
+        statsTable('តាម Strategy (Alerts)',j.stats.byFamily)+statsTable('តាម Grade (Alerts)',j.stats.byGrade)+statsTable('Trend vs Counter-trend',j.stats.byTrendRelation)+statsTable('តាមទិស',j.stats.byDirection)+
+        statsTable('ប្រៀបធៀបតម្រង (ALERT = Grade A/B · BLOCKED = ពិន្ទុល្អតែត្រូវរារាំង · SHADOW_C = Grade C)',j.stats.byKind)+
+        '<div class="mt-2 text-[10px] text-gray-500">'+(j.notes||[]).map(esc).join(' · ')+'</div>';
+      $('v71FwdRecords').innerHTML=(j.records||[]).slice(0,12).map(recRow).join('')||'<div class="text-[11px] text-gray-500">មិនទាន់មាន Alert ត្រូវបានតាមដានទេ។</div>';
+    }catch(e){ $('v71Fwd').textContent='Forward Test មិនទាន់ដំណើរការ៖ '+e.message; $('v71Guard').textContent='Backend មិនឆ្លើយតប៖ '+e.message; }
+  }
+
+  // ---------- Calendar ----------
+  async function loadCalendar(){
+    try{
+      const j=await jget('/api/calendar');
+      const list=j.events||[];
+      // feed the existing frontend news-blackout check
+      window.NEWS_EVENTS=Array.from(new Set([...(window.NEWS_EVENTS||[]),...list.map(e=>e.time)]));
+      $('v71CalBadge').textContent=j.blackoutActive?'BLACKOUT':(j.error?'FEED ERROR':(j.stale?'STALE · '+list.length+' events':list.length+' events'));
+      $('v71CalBadge').className='px-2 py-1 rounded-lg text-[10px] font-bold '+(j.blackoutActive?'bg-instred/15 text-instred':(j.error||j.stale?'bg-instamber/15 text-instamber':'bg-white/10 text-gray-300'));
+      $('v71Cal').innerHTML=list.length?list.slice(0,14).map(e=>{
+        const t=new Date(e.time).toLocaleString('en-GB',{timeZone:'Asia/Phnom_Penh',weekday:'short',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
+        return '<div class="flex justify-between gap-2 rounded-lg bg-obsidian px-2 py-1"><span><b class="text-white">'+esc(e.title)+'</b></span><span class="text-gray-400 whitespace-nowrap">'+esc(t)+' ICT'+(e.forecast?' · F '+esc(e.forecast):'')+'</span></div>';
+      }).join(''):'<div class="text-gray-500">'+(j.error?'Calendar feed មានបញ្ហា៖ '+esc(j.error)+' — Manual NEWS_EVENTS នៅតែអាចប្រើបាន។':(j.stale?'Calendar data ចាស់ ឬមិនទាន់ទាញបានថ្មី។ សូមកុំទុកចិត្ត Auto Blackout រហូតដល់ Feed Fresh។':'គ្មាន High-impact USD event ក្នុង 14 ថ្ងៃខាងមុខ។'))+'</div>';
+    }catch(e){ $('v71Cal').textContent='Calendar៖ '+e.message; }
+  }
+
+  // ---------- Risk manager ----------
+  const RK='v71:risk', JK='v46:journal';
+  const defaults={bal:'',riskPct:1,maxDay:3,maxTrades:3,maxStreak:3};
+  const loadRisk=()=>{try{return Object.assign({},defaults,JSON.parse(localStorage.getItem(RK)||'{}'))}catch{return {...defaults}}};
+  const saveRisk=o=>{try{localStorage.setItem(RK,JSON.stringify(o))}catch{}};
+  let latestAlert=null;
+  function readRiskInputs(){return {bal:$('v71Bal').value,riskPct:Number($('v71RiskPct').value),maxDay:Number($('v71MaxDay').value),maxTrades:Number($('v71MaxTrades').value),maxStreak:Number($('v71MaxStreak').value),sl:$('v71SlDist').value};}
+  function journal(){try{return JSON.parse(localStorage.getItem(JK)||'[]')}catch{return[]}}
+  function renderRisk(){
+    const c=readRiskInputs(); saveRisk({bal:c.bal,riskPct:c.riskPct,maxDay:c.maxDay,maxTrades:c.maxTrades,maxStreak:c.maxStreak});
+    const bal=Number(c.bal), j=journal().filter(x=>['WIN','LOSS','BE'].includes(x.res));
+    const today=new Date().toISOString().slice(0,10), td=j.filter(x=>x.day===today);
+    const dayR=td.reduce((s,x)=>s+(x.res==='WIN'?Number(x.rr)||0:x.res==='LOSS'?-1:0),0);
+    let streak=0; for(let i=j.length-1;i>=0;i--){ if(j[i].res==='LOSS') streak++; else if(j[i].res==='WIN') break; }
+    const dayLossPct=dayR*c.riskPct, reasons=[];
+    if(c.maxDay>0&&dayLossPct<=-c.maxDay) reasons.push('ខាតថ្ងៃនេះ '+fmt(dayLossPct)+'% ដល់កំណត់ −'+c.maxDay+'%');
+    if(c.maxStreak>0&&streak>=c.maxStreak) reasons.push('ចាញ់ជាប់គ្នា '+streak+' ដង');
+    if(c.maxTrades>0&&td.length>=c.maxTrades) reasons.push('ដល់ Trade កំណត់ '+td.length+'/'+c.maxTrades+' ថ្ងៃនេះ');
+    const paused=reasons.length>0;
+    const badge=$('v71RiskStatus'); badge.textContent=paused?'ផ្អាក Trade':'អាច Trade'; badge.className='px-2 py-1 rounded-lg text-[10px] font-bold '+(paused?'bg-instred/15 text-instred':'bg-instgreen/15 text-instgreen');
+    $('v71RiskStats').innerHTML='ថ្ងៃនេះ៖ '+td.length+' Trade · '+fmt(dayR)+'R ('+fmt(dayLossPct)+'%) · ចាញ់ជាប់គ្នា '+streak+(paused?'<div class="mt-1 text-instred font-bold">⛔ '+reasons.map(esc).join(' · ')+' — ឈប់សម្រាក កុំដេញ Trade។</div>':'')+'<div class="text-gray-600">ផ្អែកលើ Trade Journal (សូមចុច WIN/LOSS/BE ពេលចប់ Trade)។</div>';
+    // sticky warning pill (does not block anything)
+    let pill=$('v71RiskPill');
+    if(paused){ if(!pill){pill=document.createElement('div');pill.id='v71RiskPill';pill.className='fixed bottom-4 left-4 z-50 max-w-[80vw] rounded-xl border border-instred/40 bg-black/90 px-3 py-2 text-[11px] font-bold text-instred shadow-lg';document.body.appendChild(pill);} pill.textContent='⛔ Risk Manager៖ '+reasons.join(' · ');}
+    else if(pill) pill.remove();
+    // lot size
+    const counter=latestAlert&&latestAlert.counterTrend, effRisk=(c.riskPct||0)*(counter?0.5:1);
+    let sl=Number(c.sl), src='បញ្ចូលដោយដៃ';
+    if(!(sl>0)&&latestAlert&&Number.isFinite(Number(latestAlert.entry))&&Number.isFinite(Number(latestAlert.sl))){ sl=Math.abs(Number(latestAlert.entry)-Number(latestAlert.sl)); src='Alert ចុងក្រោយ ('+esc(latestAlert.direction)+' '+esc(latestAlert.setupFamily||latestAlert.family||'')+')'; }
+    if(!(bal>0)||!(effRisk>0)||!(sl>0)){ $('v71Lot').innerHTML='<span class="text-gray-500">បញ្ចូល Balance, Risk% (ហើយ SL Distance ឬរង់ចាំ Alert) ដើម្បីគណនា Lot។</span>'; return; }
+    const riskUsd=bal*effRisk/100, rawLot=riskUsd/(sl*100), lot=Math.floor(rawLot*100)/100;
+    const actual=lot*sl*100;
+    $('v71Lot').innerHTML='<div class="rounded-lg bg-obsidian p-2"><div>Lot ណែនាំ៖ <b class="text-neoncyan text-sm">'+(lot>=0.01?lot.toFixed(2):'< 0.01')+'</b> <span class="text-gray-500">(SL $'+fmt(sl)+' · '+src+')</span></div><div class="text-[10px] text-gray-400">Risk គោលដៅ $'+fmt(riskUsd)+' ('+fmt(effRisk)+'%'+(counter?' · Counter-trend ½ risk':'')+')'+(lot>=0.01?' · Risk ជាក់ស្តែង $'+fmt(actual):' · SL ធំពេកសម្រាប់ Risk នេះ — កុំ Trade ឬបន្ថយ Risk')+'</div><div class="text-[10px] text-gray-600">សន្មត់ 1 lot = 100 oz (ពិនិត្យជាមួយ Broker របស់អ្នក)។</div></div>';
+  }
+  function initRisk(){
+    const s=loadRisk(); $('v71Bal').value=s.bal; $('v71RiskPct').value=s.riskPct; $('v71MaxDay').value=s.maxDay; $('v71MaxTrades').value=s.maxTrades; $('v71MaxStreak').value=s.maxStreak;
+    ['v71Bal','v71RiskPct','v71MaxDay','v71MaxTrades','v71MaxStreak','v71SlDist'].forEach(id=>$(id).addEventListener('input',renderRisk));
+    window.addEventListener('storage',e=>{if(e.key===JK)renderRisk();});
+    renderRisk(); setInterval(renderRisk,15000);
+  }
+
+  // ---------- Setup chart + latest alerts ----------
+  let chart=null, series=null, lines=[], alertsCache=[];
+  async function loadAlerts(){
+    try{
+      const st=await jget('/api/background-scanner-status',12000);
+      const list=[]; if(st.lastCandidate) list.push({...st.lastCandidate,_label:'LIVE '+st.lastCandidate.direction+' '+st.lastCandidate.setupFamily});
+      if(st.lastWatchCandidate) list.push({...st.lastWatchCandidate,_label:'WATCH '+st.lastWatchCandidate.direction+' '+st.lastWatchCandidate.setupFamily});
+      (st.recentAlerts||[]).slice(0,10).forEach(a=>list.push({...a,_label:new Date(a.alertedAt).toLocaleString('en-GB',{timeZone:'Asia/Phnom_Penh',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' '+a.direction+' '+a.setupFamily+(a.grade?' '+a.grade:'')}));
+      alertsCache=list; latestAlert=(st.recentAlerts||[])[0]||st.lastCandidate||null;
+      const sel=$('v71ChSetup'), cur=sel.value;
+      sel.innerHTML='<option value="">Setup ចុងក្រោយ…</option>'+list.map((a,i)=>'<option value="'+i+'">'+esc(a._label)+'</option>').join('');
+      if(cur&&sel.querySelector('option[value="'+cur+'"]')) sel.value=cur;
+      renderRisk();
+    }catch(e){ /* keep silent: scanner panel already reports backend problems */ }
+  }
+  function loadLib(){
+    return new Promise((res,rej)=>{
+      if(window.LightweightCharts) return res();
+      const s=document.createElement('script'); s.src='https://cdnjs.cloudflare.com/ajax/libs/lightweight-charts/4.1.3/lightweight-charts.standalone.production.js';
+      s.onload=res; s.onerror=()=>rej(new Error('មិនអាចទាញ Chart library (cdnjs)')); document.head.appendChild(s);
+    });
+  }
+  const toSec=t=>{const v=Date.parse(String(t).replace(/\.(\d{3})\d*Z$/,'.$1Z'));return Number.isFinite(v)?Math.floor(v/1000):null;};
+  async function drawChart(){
+    const note=$('v71ChNote'); note.textContent='កំពុងទាញ Candle…';
+    try{
+      await loadLib();
+      const sel=alertsCache[Number($('v71ChSetup').value)], horizonTf={SHORT_TERM:'M15',INTRADAY:'M30',SWING:'H1'};
+      let tf=$('v71ChTf').value; if(sel&&sel.tradeHorizon&&!$('v71ChTf').dataset.touched){ tf=horizonTf[sel.tradeHorizon]||tf; $('v71ChTf').value=tf; }
+      const j=await jget('/api/oanda-candles?timeframes='+tf+'&count=300',25000);
+      const block=(j.timeframes||[]).find(x=>x.granularity===tf)||(j.timeframes||[])[0];
+      const data=((block&&block.candles)||[]).map(c=>({time:toSec(c.time),open:+c.open,high:+c.high,low:+c.low,close:+c.close})).filter(c=>c.time&&[c.open,c.high,c.low,c.close].every(Number.isFinite)).sort((a,b)=>a.time-b.time).filter((c,i,a)=>!i||c.time>a[i-1].time);
+      if(!data.length) throw new Error('គ្មាន Candle');
+      const host=$('v71Chart');
+      if(chart){chart.remove();chart=null;}
+      chart=LightweightCharts.createChart(host,{width:host.clientWidth,height:320,layout:{background:{color:'transparent'},textColor:'#9ca3af'},grid:{vertLines:{color:'rgba(255,255,255,0.04)'},horzLines:{color:'rgba(255,255,255,0.04)'}},timeScale:{timeVisible:true,borderColor:'rgba(255,255,255,0.1)'},rightPriceScale:{borderColor:'rgba(255,255,255,0.1)'}});
+      series=chart.addCandlestickSeries({upColor:'#22c55e',downColor:'#ef4444',borderVisible:false,wickUpColor:'#22c55e',wickDownColor:'#ef4444'});
+      series.setData(data); lines=[];
+      const L=(price,color,title,style)=>{ if(Number.isFinite(Number(price))) lines.push(series.createPriceLine({price:Number(price),color,lineWidth:1,lineStyle:style===undefined?0:style,axisLabelVisible:true,title})); };
+      if(sel){ L(sel.entryLow,'#00f0ff','POI low',2); L(sel.entryHigh,'#00f0ff','POI high',2); L(sel.entry,'#00f0ff','ENTRY'); L(sel.sl,'#ef4444','SL'); L(sel.tp1,'#22c55e','TP1'); if(sel.tp2) L(sel.tp2,'#86efac','TP2',1); }
+      chart.timeScale().fitContent();
+      note.textContent=(sel?('បង្ហាញ '+sel._label+' · Grade '+(sel.grade||'?')+' · R:R '+(sel.rr||'--')+(sel.counterTrend?' · COUNTER-TREND ½ risk':'')+'. '):'')+'Candle '+tf+' ចុងក្រោយ '+data.length+'. ពិនិត្យ Chart ពិតមុនដាក់ Order។';
+    }catch(e){ note.textContent='Chart error៖ '+e.message; }
+  }
+
+  // ---------- Replay ----------
+  async function runReplay(){
+    const box=$('v71Rp'), btn=$('v71RpRun'); btn.disabled=true; box.textContent='កំពុង Replay… (10–30 វិនាទី)';
+    try{
+      const j=await jget('/api/oanda-replay?granularity='+$('v71RpTf').value,90000);
+      const rows=Object.entries(j.byFamily||{});
+      box.innerHTML='<div class="mb-1 text-[10px] text-gray-400">Candle '+j.candlesTested+' ('+esc(j.granularity)+') · Spread $'+fmt(j.spread)+' · សរុប '+j.overall.signals+' signals · Win '+pct(j.overall.winRate)+' · Net '+fmt(j.overall.netR)+'R</div>'+
+        '<table class="w-full text-[10px] text-left"><thead class="text-gray-500"><tr><th class="py-1">Strategy</th><th>Signals</th><th>Filled</th><th>Missed</th><th>W/L</th><th>Win%</th><th>Avg R</th><th>Net R</th><th>PF</th><th></th></tr></thead><tbody>'+
+        rows.map(([k,s])=>'<tr class="border-t border-white/5"><td class="py-1 font-bold text-white">'+esc(k)+'</td><td>'+s.signals+'</td><td>'+s.filled+'</td><td>'+s.missed+'</td><td>'+s.wins+'/'+s.losses+'</td><td>'+pct(s.winRate)+'</td><td class="'+tone(s.avgR)+'">'+fmt(s.avgR)+'</td><td class="'+tone(s.netR)+'">'+fmt(s.netR)+'</td><td>'+fmt(s.profitFactor)+'</td><td>'+(s.sample==='LOW'?'<span class="text-instamber">តិច</span>':'')+'</td></tr>').join('')+'</tbody></table>'+
+        '<div class="mt-2 text-[10px] text-gray-500">'+(j.notes||[]).map(esc).join(' · ')+'</div>';
+    }catch(e){ box.textContent='Replay error៖ '+e.message; }
+    finally{ btn.disabled=false; }
+  }
+
+  function boot(){
+    if(!$('v71Panel')) return;
+    $('v71Refresh').onclick=()=>{loadForward();loadCalendar();loadAlerts();};
+    $('v71ChLoad').onclick=drawChart; $('v71ChTf').addEventListener('change',e=>{e.target.dataset.touched='1';}); $('v71RpRun').onclick=runReplay;
+    initRisk(); loadForward(); loadCalendar(); loadAlerts();
+    setInterval(()=>{ if(document.visibilityState==='visible'){ loadForward(); loadAlerts(); } },60000);
+    setInterval(loadCalendar,30*60000);
+    window.addEventListener('resize',()=>{ if(chart) chart.applyOptions({width:$('v71Chart').clientWidth}); });
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot); else boot();
+})();
+</script>
+
 </body>
 </html>

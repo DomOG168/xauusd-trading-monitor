@@ -120,3 +120,17 @@ PATCH V61–V62 — SCANNER PANEL + ALERTS (2026-12-11)
 - V62: Alert 20 ចុងក្រោយ ត្រូវបានរក្សាទុក (Redis 7 ថ្ងៃ) ហើយបង្ហាញក្នុងផ្ទាំង Scanner "ALERT ចុងក្រោយ"។ ចុច Notification → បើក App ទៅកាន់ Alert នោះផ្ទាល់។
 - V62: RANGE_SWEEP ក្នុង Regime RANGE មិនត្រូវចាត់ទុកជា COUNTER-TREND ទៀតទេ។
 - V62: RANGE_SWEEP TP1 = liquidity internal ជិតបំផុត (R:R ≥ MIN_RR), TP2 = EQ ឬគែម range — មិនមែន TP1 នៅឆ្ងាយ 10R+ ទៀតទេ។
+
+
+PATCH V63–V70 (សង្ខេប — កែដោយក្រុមការងារផ្សេង ហើយត្រូវបានពិនិត្យ)
+- V63/V64: Breakout-Retest, AMD, Silver Bullet (ជា confluence), OTE, Detection diagnostics។
+- V65/V66: SL ≥ 0.5 ATR, TP ឆ្ងាយត្រូវ WATCH, POI score រាប់តែ SMC quality tags, Breakout នៅ Premium ≤ Grade B, តម្លៃ AI ខុសពី OANDA > 3 ATR = បដិសេធ។
+- V68: Breakout តឹងរ៉ឹង (valid swing/EQH-EQL + FVG), WATCH POI Price Zone។
+- V69: GRADE_B 52, WATCH → LIMIT READY (តាមរយៈ validator ដដែល)។
+- V70/V70.1/V70.2: Newswire (Fed/BLS/BEA/GDELT), Gemini បកប្រែ + cache, Intelligence panel, Journal stats, Signal Event Log, signalId ថេរ។
+
+PATCH V71 — មើល CHANGELOG-KM.md (Forward Test, Risk Manager, Calendar, Replay, Chart, Security, Tests)។
+គន្លឹះប្រើ V71៖
+1) កំណត់ Redis (Upstash) ក្នុង Render ដើម្បីរក្សា Forward Test/Alert history។
+2) កំណត់ API_SECRET ក្នុង Render (ស្រេចចិត្ត) ហើយ ALLOWED_ORIGIN ត្រូវមាន GitHub Pages របស់អ្នក។
+3) Trade Demo 4–6 សប្តាហ៍ ហើយមើល Forward Test: Strategy/Grade ណាមាន Avg R > 0 ជាមួយ ≥ 30 Trade។

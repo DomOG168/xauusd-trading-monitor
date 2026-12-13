@@ -1,3 +1,61 @@
+# V71.1 Calendar Freshness & Lifecycle Audit Patch
+
+- Economic Calendar refresh default កែពី 6 ម៉ោង មក 30 នាទី (កែបានតាម `CALENDAR_REFRESH_MINUTES`)។
+- បន្ថែម Freshness Guard: Calendar ចាត់ទុកថា Stale ក្រោយ 90 នាទី (`CALENDAR_STALE_MINUTES`)។
+- News Blackout មិនយក Calendar Event ចាស់ ឬ Feed ដែលមាន Error មក Block ទេ; Manual `NEWS_EVENTS` នៅ Backend នៅតែដំណើរការ។
+- `/api/calendar` និង `/api/intelligence-status` បង្ហាញ Fresh/Stale, អាយុទិន្នន័យ, ប្រភព និងចន្លោះ Refresh។
+- កែសារពន្យល់ក្នុង UI ឱ្យត្រូវនឹង Auto Calendar Feed និងស្ថានភាព Stale/Error។
+- រក្សា Signal Engine, BUY/SELL rules, Entry/SL/TP, Risk និង OANDA logic ដដែល។
+- Smoke Test មិនអាច PASS នៅ Environment នេះ ព្រោះ dependency `web-push` មិនអាចដំឡើងបាន (npm install timeout); ត្រូវរត់ `npm install` និង `npm test` ក្នុង CI/Render build environment។
+
+# V71 FORWARD TEST · RISK · SECURITY PATCH (based on V70.2 — Signal Engine មិនត្រូវបានកែប្រែ)
+
+សុវត្ថិភាព
+- គ្រប់ POST ត្រូវការ Browser Origin ដែលអនុញ្ញាត ឬ X-Api-Secret។ curl/script ដែលគ្មាន Origin ត្រូវបានបដិសេធ (403)។ ជួសជុល: ធ្លាប់អាចលុប Trade/ផ្ញើ push-test ដោយមិនមាន Origin។
+- News Push: តែ Fed/BLS/BEA ជា Default, អតិបរមា 3/ម៉ោង (NEWS_PUSH_MAX_PER_HOUR); GDELT ត្រូវបើកដោយ NEWS_PUSH_GDELT=true។
+- លុប Code ចាស់ដែលមិនប្រើ (inspectCandleStructure / runAutoMarketScan)។
+
+Forward Test (Paper Trading ស្វ័យប្រវត្តិ)
+- រាល់ Setup Grade A/B (ALERT) ត្រូវតាមដានលើ M5 candle ពិតរៀងរាល់ 60 វិនាទី: PENDING → FILLED → WIN/LOSS ឬ MISSED/EXPIRED/TIMEOUT។ គិត Spread; SL/TP ក្នុង Candle តែមួយ = SL មុន (កុំអួតលទ្ធផល)។
+- BLOCKED (ពិន្ទុ ≥ Grade B តែត្រូវរារាំង) និង SHADOW_C (Grade C) ក៏ត្រូវតាមដានដើម្បីវាស់ថា Filter ជួយពិតទេ។
+- Endpoint /api/forward-test: Win%, Avg R, Total R, Profit Factor, Fill% តាម Strategy / Grade / ទិស / Trend vs Counter-trend។ តិចជាង 30 Trade = "តិច" កុំជឿ %។
+- ត្រូវការ Redis ដើម្បីរក្សាទុកលទ្ធផលពេល Render restart។
+
+Alerts ថ្មី
+- "Price near entry" Push (ម្តងក្នុងមួយ Setup) និង "CANCEL LIMIT" Push ពេល TP1 ត្រូវទៅដល់មុន Fill ឬ Setup ផុតកំណត់។
+
+Market Guards
+- Alert ត្រូវបានផ្អាកពេល Spread > MAX_SPREAD, ចុង​សប្តាហ៍, ម៉ោង Friday close, និងថ្ងៃឈប់ (MARKET_HOLIDAYS)។ មិនកត់ត្រា Forward Test ពេលទីផ្សារបិទ។
+
+Economic Calendar ស្វ័យប្រវត្តិ
+- ទាញ USD High-impact ពី feed (faireconomy thisweek + nextweek) រៀងរាល់ 6 ម៉ោង → បន្ថែមក្នុង News Blackout (−30/+15 នាទី) ទាំង Server និង Frontend (NEWS_EVENTS ដោយដៃនៅតែប្រើបាន)។ Feed មិនផ្លូវការ — ពិនិត្យ /api/calendar។
+
+Strategy Replay (/api/oanda-replay)
+- Replay គ្រប់ Strategy (Reversal, Continuation, Range, Counter-trend, Breakout-Retest, AMD) ដាច់ដោយឡែក ជាមួយ H1/H4 context (គ្មាន look-ahead), LIMIT fill window, Spread។ មិន Replay ពិន្ទុ Grade/SMT/Order-flow — ប្រើ Forward Test សម្រាប់ Engine ពិត។
+
+Frontend
+- Panel ថ្មី "V71": Forward Test, Market Guard, Risk Manager (Lot ពី Balance × Risk% ÷ SL; Counter-trend = ½ risk; ផ្អាកបើខាតថ្ងៃ/ចាញ់ជាប់/ដល់ Trade កំណត់), Economic Calendar, Strategy Replay, Setup Chart (Lightweight Charts + Entry/SL/TP)។
+- Risk Manager ជាការព្រមាន (ឆ្នូតក្រហមខាងក្រោម) មិនទប់ស្កាត់ Order។
+
+Tests / CI
+- tests/engine.test.js (13) + tests/smoke.test.js (5) — npm test; GitHub Actions: .github/workflows/test.yml។
+
+# V70.2 NEWSWIRE និង SIGNAL AUDIT PATCH
+
+- News Push កំណត់ Default ឱ្យផ្ញើតែព័ត៌មាន HIGH Impact; MEDIUM/LOW នៅតែបង្ហាញក្នុង Newswire តែមិនផ្ញើ Push។
+- កែ Word Boundary សម្រាប់ `war` និង `gold` ដើម្បីកាត់បន្ថយ False Positive ដូចជា forward/software/reward និង Goldman Sachs។
+- បន្ថែម Gemini Translation Cache តាម URL/ID របស់ព័ត៌មាន; ប្រើ Redis រក្សាទុកបាន 30 ថ្ងៃ បើមាន Redis។
+- ត្រង URL ឱ្យទទួលតែ HTTP/HTTPS មុនបង្ហាញ Link។
+- Sentiment នៅតែជា Preliminary Context ប៉ុណ្ណោះ មិនអាច Override BUY/SELL Signal។
+- បន្ថែម Stable Signal ID និង Redis Event History សម្រាប់ Signal ថ្មី/ជំនួស និងការផ្លាស់ប្ដូរ Entry/SL/TP; ក៏កត់ត្រា Watch និង Trade State ដែល Server សង្កេតឃើញ។
+- បន្ថែម `/api/signal-events` សម្រាប់អាន Event History 100 ចុងក្រោយ (រក្សាទុកអតិបរមា 500)។
+- Backtest បង្ហាញច្បាស់ថាជា Historical Rule-Based Candle Backtest មិនមែន Full AI Strategy Replay។
+- News Blackout នៅមិនទាន់មាន Automatic Economic Calendar ទេ។ ត្រូវបញ្ចូលពេលវេលាដែលបានផ្ទៀងផ្ទាត់ទៅ Render `NEWS_EVENTS` និង `config.js` ដោយរក្សា UTC timestamps ឱ្យដូចគ្នា។
+
+ការសាកល្បង៖ ZIP integrity, `node --check server.js`, និង JavaScript inline scripts។ មិនទាន់បានសាកល្បង Live Render/Redis/VAPID/Gemini/OANDA ទេ។
+
+---
+
 # CHANGELOG (ថ្មីបំផុតនៅខាងលើ)
 កំណែបច្ចុប្បន្ន V56.6 មើល README.txt។ ការដំឡើង មើល README-KM.txt។
 
@@ -1217,3 +1275,29 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - Kept `STRICT_ICT=false`; OANDA independent price/entry/structure validation remains enabled as before. Directional OANDA evidence remains advisory.
 - README-KM.txt was not added, per user preference.
 - Validation: `node --check server.js` PASS; all 5 inline frontend scripts PASS; static assertions for BUY/SELL LIMIT readiness, WATCH fallback, Grade B values and unchanged OANDA validation hooks PASS; ZIP integrity checked after packaging. No historical backtest, demo forward test, or live execution test is claimed.
+
+
+## V70 — News Intelligence (12 Dec 2026)
+- Added NEWSWIRE section to the existing dashboard without removing the trading UI.
+- Added backend `/api/news` and `/api/news-refresh` endpoints.
+- News sources: GDELT, Federal Reserve RSS, BLS RSS and BEA RSS; articles include source links and Cambodia-time timestamps.
+- Added preliminary HIGH/MEDIUM/LOW impact and Gold/USD sentiment labels. These are contextual heuristics, not verified forecasts and do not modify trade signals.
+- Added optional Gemini Khmer translation via Render `GEMINI_API_KEY`; when not configured, original headlines remain visible and the UI reports translation unavailable.
+- Added 3-minute server polling and Web Push for newly discovered headlines after initial feed seeding. Push requires VAPID keys, Upstash Redis and a saved browser subscription.
+- Existing BUY/SELL, OANDA, scanner, trade monitor, journal, lessons and risk validation code retained.
+- Validation: pending final syntax/ZIP checks; no live feed, notification delivery, backtest or trading-performance test is claimed.
+
+
+## V70.1 — Institutional Intelligence Completion (12 Dec 2026)
+- បន្ថែម Intelligence Monitor ដោយមិនលុប Dashboard/NEWSWIRE/AI Analysis/Scanner/Active Trade/Journal/Lessons ចាស់។
+- បន្ថែម `/api/intelligence-status` សម្រាប់ Backend, OANDA live quote/spread, News source health, Push configuration, Scanner regime និង Risk Configuration។
+- បន្ថែម Data Quality Monitor UI ដែលបង្ហាញ feed errors និងការកំណត់ Push/News blackout។
+- ភ្ជាប់ Signal Lifecycle view ទៅ Journal, Active Trade និង Watch Level ដែលមានស្រាប់។ ស្ថានភាព WIN/LOSS/BE នៅតែត្រូវបញ្ជាក់ដោយអ្នកប្រើក្នុង Journal; មិនសន្និដ្ឋានលទ្ធផលដោយស្វ័យប្រវត្តិ។
+- បន្ថែម Strategy Performance summary ពី Journal (Closed trades, Win Rate, Net R និងលទ្ធផលតាម setup type)។ វាមិនបង្កើត win rate ពី signal score ទេ។
+- បន្ថែម Market Regime status ពី H1/H4 Background Scanner ដែលមានស្រាប់ (TRENDING_UP/DOWN, RANGE, TRANSITION)។
+- បន្ថែមប៊ូតុង Replay/Walk-forward Backtest ទៅ UI ដោយប្រើ `/api/oanda-backtest` ដែលមានស្រាប់; បង្ហាញ assumptions និងលទ្ធផលជាក់លាក់។
+- រក្សា Signal Stability ដោយប្រើ analysis cache, persistent comparison និង anti-flip confirmation ដែលមានស្រាប់; បន្ថែម status display មិនបង្កើតការវិភាគថ្មីជំនួស។
+- Smart Entry & Limit Optimizer រក្សា V69 validation: exact Entry/SL/TP, POI, correct Ask/Bid side, max gap, risk cap, RR និង OANDA checks។
+- News & Volatility Protection បង្ហាញ HIGH-impact feed, live spread និង NEWS_EVENTS blackout config។ ការបិទ trade ជុំវិញពេលសេដ្ឋកិច្ចដែលបានកំណត់នៅតែអាស្រ័យលើ NEWS_EVENTS (ISO timestamps) ក្នុង Render; មិនយក headline time ទៅស្មានថាជាពេលប្រកាសទិន្នន័យទេ។
+- មិនបានបន្ធូរ Risk $15, Lot 0.01, minimum RR 1:1.5, structural SL ឬ OANDA validation។
+- តេស្ត៖ server syntax, inline JS syntax និង ZIP integrity។ មិនបានធ្វើ Live Render/OANDA/Push delivery test ឬ historical performance validation នៅក្នុង environment នេះទេ។

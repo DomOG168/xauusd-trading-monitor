@@ -48,5 +48,25 @@ services:
         value: "false"
       - key: NEWS_EVENTS
         sync: false
+      - key: MAX_SPREAD
+        value: "1.0"
+      - key: MARKET_HOLIDAYS
+        value: "12-25,01-01"
+      - key: NEWS_PUSH_MAX_PER_HOUR
+        value: "3"
+      - key: CALENDAR_REFRESH_MINUTES
+        value: "30"
+      - key: CALENDAR_STALE_MINUTES
+        value: "90"
+      - key: NEWS_PUSH_GDELT
+        value: "false"
+      - key: FORWARD_TRACK_SHADOW
+        value: "true"
+      - key: API_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
       - key: FRONTEND_URL
         value: https://domog168.github.io/xauusd-trading-monitor/

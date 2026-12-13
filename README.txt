@@ -1,3 +1,30 @@
+V71 FORWARD TEST / RISK / SECURITY PATCH (based on V70.2) — see CHANGELOG-KM.md. Signal engine unchanged; run "npm test".
+
+
+V70.2 NEWSWIRE / SIGNAL AUDIT PATCH (based on supplied V70.1)
+
+Implemented:
+- News Push is HIGH-impact only by default. MEDIUM and LOW headlines remain visible in the Newswire but do not trigger News Push. News tags use a dedicated news prefix, separate from trade-alert tags.
+- Impact keywords use word boundaries (for example, `war` no longer matches `forward`/`software`/`reward`; `gold` no longer matches `Goldman`). This remains a heuristic classifier, not a verified economic-impact model.
+- Gemini translations are cached by article URL/ID in memory and, when Redis is configured, in Redis for 30 days. Without Redis the cache lasts only until the server restarts.
+- News article links are restricted to HTTP/HTTPS at ingestion and checked again before rendering.
+- Gold/USD sentiment remains preliminary context only. It does not control or override BUY/SELL decisions.
+- Signal state now receives a stable ID based on direction, setup type, source candle time and POI. Accepted signal creation/replacement and Entry/SL/TP changes are written to a Redis event list (up to 500 events). Watch and active-trade state transitions are also recorded where observed by the app/server.
+- `/api/signal-events` returns the latest 100 recorded events. Persistent event history requires Redis; without Redis, signal persistence/event history is unavailable.
+- Backtest response and UI explicitly label the existing endpoint as a historical rule-based candle backtest, not a full image-AI strategy replay. No full AI replay or no-lookahead claim is made.
+
+NEWS BLACKOUT CONFIGURATION (IMPORTANT)
+- The project does NOT yet have an automatic official economic-calendar feed. Do not assume the blackout is automatic merely because `NEWS_EVENTS` exists.
+- Add comma-separated ISO-8601 UTC event timestamps to Render Environment Variable `NEWS_EVENTS`, for example: `2026-12-16T13:30:00Z,2026-12-18T19:00:00Z`. These are examples only; replace them with verified event times. Backend scanner blackout window is 30 minutes before to 15 minutes after each configured timestamp.
+- Also add the same verified timestamps to `window.NEWS_EVENTS` in `config.js` for the GitHub Pages frontend analysis check. Keep the two lists synchronized. Empty lists mean no configured blackout.
+- A real automatic calendar integration is still a separate future task and must use a verified source with timezone/revision handling.
+
+VALIDATION / LIMITATIONS
+- Syntax checks and archive integrity checks are run for this patch. External Render, Redis, VAPID delivery, Gemini quota, and OANDA runtime tests are not performed here.
+- The initial Newswire poll still establishes a baseline and suppresses historical headlines; subsequent newly detected HIGH items can push.
+- News classification and sentiment are heuristics. HIGH-only filtering reduces noise but cannot guarantee every important event is classified HIGH.
+- Event history records transitions the app/server observes; it cannot prove a broker fill unless the broker confirms it. Journal WIN/LOSS/BE remains user-confirmed.
+- Existing OANDA, strategy, risk, and deployment settings are retained. Do not commit credentials to the repository.
 XAUUSD TRADING MONITOR — V65 QUALITY & RISK PATCH
 
 V65 is a targeted patch on the supplied V64 archive. Existing frontend UI, Lessons, OANDA proxy, push notifications, active-trade monitor, service worker, and deployment files are retained.

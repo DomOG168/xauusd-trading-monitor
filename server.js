@@ -6,6 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const webpush = require('web-push');
+const crypto = require('node:crypto');
 
 const PORT = Number(process.env.PORT || 10000);
 const TOKEN = process.env.OANDA_TOKEN || '';
@@ -339,7 +340,7 @@ function asianRange(candles, now=Date.now()) {
     sweptHigh:after.some(c=>c.high>high)&&last.close<high,            // raided BSL and back below = bearish Judas
     sweptLow:after.some(c=>c.low<low)&&last.close>low};               // raided SSL and back above = bullish Judas
 }
-function newsBlackout(now=Date.now()) { return SERVER_NEWS_EVENTS.some(t => now>=t-30*60000 && now<=t+15*60000); }
+function newsBlackout(now=Date.now()) { const calendarFresh=calendarState?.fetchedAt && now-Date.parse(calendarState.fetchedAt)<=CALENDAR_STALE_MS && !calendarState.error; const automatic=calendarFresh?(calendarState.events||[]).map(e=>e.t):[]; return SERVER_NEWS_EVENTS.concat(automatic).some(t => now>=t-30*60000 && now<=t+15*60000); }
 // V57: Premium/Discount from the latest confirmed swing high/low dealing range.
 function dealingRange(candles) {
   const a=confirmedCandles(candles).slice(-60); if(a.length<20) return null;
@@ -1042,7 +1043,11 @@ async function runBackgroundScan() {
     const pushableWatch=PUSH_WATCH&&watchCandidate&&watchCandidate.qualityScore>=GRADE_B?watchCandidate:null;
     const alertCandidate=candidate||pushableWatch;
     backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics};
-    if(alertCandidate) {
+    // V71: paper-trade every candidate (forward tester) and suppress alerts when the market is closed / spread is wide.
+    try { if(!marketClosedReason()) await trackForwardCandidates(candidate, watchCandidate); } catch(e) { console.error('V71 forward track:',e.message); }
+    const guard=alertCandidate?await alertGuard():null;
+    if(guard) backgroundState.guard=guard;
+    if(alertCandidate && !(guard&&guard.blocked)) {
       const key=`${alertCandidate.scanStatus}:${alertCandidate.direction}:${alertCandidate.tradeHorizon}:${alertCandidate.candleTime}`;
       const persistedKey=await redisCommand(['GET', ALERT_KEY]).catch(()=>null);
       if(key!==lastBackgroundAlertKey && key!==persistedKey) {
@@ -1055,12 +1060,270 @@ async function runBackgroundScan() {
   finally { backgroundScanBusy=false; }
 }
 
+// ===== V71 =====================================================================
+// Additive layer. The signal engine above is NOT modified. V71 adds: market guards
+// (spread / weekend / holiday), a forward tester that paper-trades every alert,
+// proximity + cancel alerts, an economic-calendar feed, news push limits, and a
+// strategy-by-strategy historical replay.
+const MAX_SPREAD = Number(process.env.MAX_SPREAD || 1.0);                         // USD; wider spread suppresses alerts
+const MARKET_HOLIDAYS = (process.env.MARKET_HOLIDAYS || '12-25,01-01').split(',').map(s => s.trim()).filter(Boolean);
+const FORWARD_KEY = 'xauusd:v71:forward';
+const FORWARD_TRACK_SHADOW = process.env.FORWARD_TRACK_SHADOW !== 'false';       // also paper-trade blocked / Grade C ideas to measure the filters
+const FORWARD_MAX_LIFE_MS = 40 * 3600000;
+const FORWARD_MAX_RECORDS = 400;
+const NEWS_PUSH_MAX_PER_HOUR = Math.max(1, Number(process.env.NEWS_PUSH_MAX_PER_HOUR || 3));
+const CALENDAR_REFRESH_MS = Math.max(5, Number(process.env.CALENDAR_REFRESH_MINUTES || 30)) * 60000;
+const CALENDAR_STALE_MS = Math.max(15, Number(process.env.CALENDAR_STALE_MINUTES || 90)) * 60000;
+const NEWS_PUSH_GDELT = process.env.NEWS_PUSH_GDELT === 'true';                  // default: push only official sources
+const OFFICIAL_NEWS_SOURCES = new Set(['Federal Reserve', 'BLS', 'BEA']);
+let forwardRecords = [], forwardLoaded = false, forwardBusy = false, forwardState = { lastEval: null, error: null };
+let calendarState = { events: [], fetchedAt: null, error: null, source: 'https://nfs.faireconomy.media/ff_calendar_thisweek.json' };
+let guardState = { blocked: false, reason: null, spread: null, at: null };
+const newsPushTimes = [];
+
+// ---- market guards -------------------------------------------------------------
+function marketClosedReason(date = new Date()) {
+  const p = nyParts(date), md = p.dateKey.slice(5);
+  if (MARKET_HOLIDAYS.includes(md)) return `Market holiday (${md})`;
+  if (p.weekday === 'Sat') return 'Weekend — market closed';
+  if (p.weekday === 'Sun' && p.hour < 17.5) return 'Weekend — market closed';
+  if (p.weekday === 'Fri' && p.hour >= 17) return 'Weekend — market closed';
+  return null;
+}
+async function alertGuard() {
+  let reason = marketClosedReason(), spread = null;
+  if (!reason) {
+    try {
+      const q = await getPrice(); spread = Number((Number(q.ask) - Number(q.bid)).toFixed(3));
+      if (Number.isFinite(spread) && spread > MAX_SPREAD) reason = `Spread too wide (${spread} > ${MAX_SPREAD})`;
+    } catch (_) { /* never suppress alerts only because the quote failed */ }
+  }
+  guardState = { blocked: Boolean(reason), reason, spread, at: new Date().toISOString() };
+  return guardState;
+}
+function newsPushAllowed(item) {
+  if (!OFFICIAL_NEWS_SOURCES.has(item.source) && !NEWS_PUSH_GDELT) return false;
+  const now = Date.now();
+  while (newsPushTimes.length && now - newsPushTimes[0] > 3600000) newsPushTimes.shift();
+  if (newsPushTimes.length >= NEWS_PUSH_MAX_PER_HOUR) return false;
+  newsPushTimes.push(now); return true;
+}
+
+// ---- economic calendar (USD high impact) ----------------------------------------
+async function refreshCalendar() {
+  try {
+    const urls = [calendarState.source, calendarState.source.replace('thisweek', 'nextweek')];
+    const events = []; let okAny = false, lastErr = null;
+    for (const u of urls) {
+      try {
+        const arr = JSON.parse(await fetchText(u, 12000)); okAny = true;
+        for (const e of (Array.isArray(arr) ? arr : [])) {
+          if (String(e.country).toUpperCase() !== 'USD' || String(e.impact).toLowerCase() !== 'high') continue;
+          const t = Date.parse(e.date); if (!Number.isFinite(t)) continue;
+          events.push({ title: String(e.title || '').slice(0, 120), time: new Date(t).toISOString(), t, forecast: String(e.forecast || ''), previous: String(e.previous || '') });
+        }
+      } catch (err) { lastErr = err.message; }
+    }
+    if (!okAny) throw new Error(lastErr || 'calendar feed unavailable');
+    events.sort((a, b) => a.t - b.t);
+    calendarState = { ...calendarState, events, fetchedAt: new Date().toISOString(), error: lastErr, lastSuccessAt: new Date().toISOString() };
+  } catch (e) { calendarState = { ...calendarState, error: e.message }; }
+}
+
+// ---- forward tester (paper trading of every alert) ---------------------------------
+const FORWARD_EXPIRY_H = { SHORT_TERM: 6, INTRADAY: 12, SWING: 36 };
+async function loadForward() {
+  if (forwardLoaded) return; forwardLoaded = true;
+  try { if (redisReady()) { const raw = await redisCommand(['GET', FORWARD_KEY]); if (raw) forwardRecords = JSON.parse(raw); } } catch (_) {}
+}
+async function saveForward() {
+  if (forwardRecords.length > FORWARD_MAX_RECORDS) {
+    const open = forwardRecords.filter(r => r.state === 'PENDING' || r.state === 'FILLED');
+    const done = forwardRecords.filter(r => !(r.state === 'PENDING' || r.state === 'FILLED')).slice(0, Math.max(0, FORWARD_MAX_RECORDS - open.length));
+    forwardRecords = [...open, ...done].sort((a, b) => b.createdMs - a.createdMs);
+  }
+  try { if (redisReady()) await redisCommand(['SET', FORWARD_KEY, JSON.stringify(forwardRecords), 'EX', 90 * 86400]); } catch (_) {}
+}
+async function trackForwardCandidates(candidate, watchCandidate) {
+  await loadForward();
+  const items = [];
+  if (candidate) items.push({ c: candidate, kind: 'ALERT' });
+  else if (FORWARD_TRACK_SHADOW && watchCandidate) items.push({ c: watchCandidate, kind: watchCandidate.qualityScore >= GRADE_B ? 'BLOCKED' : 'SHADOW_C' });
+  let changed = false;
+  for (const { c, kind } of items) {
+    const entry = Number(c.entry), sl = Number(c.sl), tp1 = Number(c.tp1);
+    if (![entry, sl, tp1].every(Number.isFinite) || entry === sl) continue;
+    const sig = [c.direction, c.setupFamily, c.tradeHorizon, c.candleTime].join('|');
+    const existing = forwardRecords.find(r => r.sig === sig);
+    if (existing) { if (kind === 'ALERT' && existing.kind !== 'ALERT' && existing.state === 'PENDING') { existing.kind = 'ALERT'; existing.grade = c.grade || existing.grade; existing.score = c.qualityScore; changed = true; } continue; }
+    const now = Date.now();
+    forwardRecords.unshift({ id: `${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`, sig, kind, createdAt: new Date(now).toISOString(), createdMs: now,
+      lastT: Math.ceil(now / 300000) * 300000 - 1, expiresAt: now + (FORWARD_EXPIRY_H[c.tradeHorizon] || 6) * 3600000,
+      direction: c.direction, family: c.setupFamily, horizon: c.tradeHorizon, grade: c.grade || null, score: c.qualityScore ?? null,
+      entry, entryLow: Number(c.entryLow) || entry, entryHigh: Number(c.entryHigh) || entry, sl, tp1, tp2: Number.isFinite(Number(c.tp2)) ? Number(c.tp2) : null,
+      rr: Number((Math.abs(tp1 - entry) / Math.abs(entry - sl)).toFixed(2)), counterTrend: Boolean(c.counterTrend), atr: Number(c.atr) || null, regime: c.marketRegime || null,
+      state: 'PENDING', result: null, r: null, nearNotified: false, cancelNotified: false });
+    changed = true;
+  }
+  if (changed) await saveForward();
+}
+function closeForward(rec, state, result, r, atMs) { rec.state = state; rec.result = result; rec.r = r === null ? null : Number(r.toFixed(2)); rec.closedAt = new Date(atMs).toISOString(); }
+// Candle-by-candle state machine (M5 mid candles + modelled spread). Same-candle SL/TP = SL first.
+function stepForwardRecord(rec, candles, half, nowMs) {
+  if (rec.state !== 'PENDING' && rec.state !== 'FILLED') return false;
+  const buy = rec.direction === 'BUY', risk = Math.abs(rec.entry - rec.sl) || 1e-9; let changed = false;
+  for (const c of candles) {
+    if (c.t <= rec.lastT) continue;
+    rec.lastT = c.t; rec.lastClose = c.close; changed = true;
+    const end = c.t + 300000;
+    const slHit = buy ? c.low - half <= rec.sl : c.high + half >= rec.sl;
+    const tpHit = buy ? c.high - half >= rec.tp1 : c.low + half <= rec.tp1;
+    if (rec.state === 'PENDING') {
+      const filled = buy ? c.low + half <= rec.entry : c.high - half >= rec.entry;
+      if (filled) { rec.state = 'FILLED'; rec.filledAt = new Date(c.t).toISOString(); if (slHit) { closeForward(rec, 'CLOSED', 'LOSS', -1, end); break; } continue; }
+      if (tpHit) { closeForward(rec, 'MISSED', 'MISSED', null, end); break; }
+      if (end >= rec.expiresAt) { closeForward(rec, 'EXPIRED', 'EXPIRED', null, end); break; }
+    } else {
+      if (slHit) { closeForward(rec, 'CLOSED', 'LOSS', -1, end); break; }
+      if (tpHit) { closeForward(rec, 'CLOSED', 'WIN', Math.abs(rec.tp1 - rec.entry) / risk, end); break; }
+    }
+  }
+  if (rec.state === 'PENDING' && nowMs >= rec.expiresAt) { closeForward(rec, 'EXPIRED', 'EXPIRED', null, nowMs); changed = true; }
+  if (rec.state === 'FILLED' && nowMs >= rec.createdMs + FORWARD_MAX_LIFE_MS) {
+    const last = Number.isFinite(rec.lastClose) ? rec.lastClose : rec.entry;
+    closeForward(rec, 'CLOSED', 'TIMEOUT', (buy ? last - rec.entry : rec.entry - last) / risk, nowMs); changed = true;
+  }
+  return changed;
+}
+async function fetchM5Mid(fromMs) {
+  const r = await fetch(`${HOST}/v3/instruments/XAU_USD/candles?granularity=M5&price=M&count=500&from=${encodeURIComponent(new Date(fromMs).toISOString())}`,
+    { headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+  const body = await r.json().catch(() => ({})); if (!r.ok) throw new Error(body.errorMessage || `OANDA M5 HTTP ${r.status}`);
+  return (body.candles || []).filter(c => c.complete && c.mid).map(c => ({ t: parseCandleTime(c.time), open: +c.mid.o, high: +c.mid.h, low: +c.mid.l, close: +c.mid.c })).filter(c => Number.isFinite(c.t));
+}
+async function evaluateForward() {
+  if (forwardBusy || !TOKEN) return; forwardBusy = true;
+  try {
+    await loadForward();
+    const open = forwardRecords.filter(r => r.state === 'PENDING' || r.state === 'FILLED');
+    let changed = false;
+    if (open.length) {
+      const candles = await fetchM5Mid(Math.min(...open.map(r => r.lastT + 1)));
+      const half = Math.max(0, BACKTEST_SPREAD) / 2;
+      for (const rec of open) {
+        const before = rec.state;
+        if (stepForwardRecord(rec, candles, half, Date.now())) changed = true;
+        if (before === 'PENDING' && (rec.state === 'MISSED' || rec.state === 'EXPIRED') && rec.kind === 'ALERT' && !rec.cancelNotified) {
+          rec.cancelNotified = true; changed = true;
+          pushToAll(`XAUUSD ${rec.direction} LIMIT — CANCEL`, rec.state === 'MISSED' ? `Price reached TP1 without filling ${rec.entryLow}–${rec.entryHigh}. Cancel the unfilled LIMIT (${rec.family}).` : `Setup expired unfilled (${rec.family}, ${rec.horizon}). Cancel the LIMIT at ${rec.entry}.`, `cancel-${rec.id}`).catch(() => {});
+        }
+      }
+      const pending = forwardRecords.filter(r => r.state === 'PENDING' && r.kind === 'ALERT' && !r.nearNotified);
+      if (pending.length) {
+        try {
+          const q = await getPrice(), mid = (Number(q.bid) + Number(q.ask)) / 2;
+          for (const rec of pending) {
+            const dist = Math.abs(mid - rec.entry), near = Math.max(0.6 * (rec.atr || 2), 1.0);
+            if (dist <= near) { rec.nearNotified = true; changed = true; pushToAll(`XAUUSD ${rec.direction} LIMIT — price near entry`, `Price ${mid.toFixed(2)} is ${dist.toFixed(2)} from ${rec.entry}. ${rec.family} Grade ${rec.grade || '?'} • SL ${rec.sl} • TP1 ${rec.tp1}. Verify the chart before relying on the LIMIT.`, `near-${rec.id}`).catch(() => {}); }
+          }
+        } catch (_) {}
+      }
+    }
+    if (changed) await saveForward();
+    forwardState = { lastEval: new Date().toISOString(), error: null, open: forwardRecords.filter(r => r.state === 'PENDING' || r.state === 'FILLED').length };
+  } catch (e) { forwardState = { ...forwardState, lastEval: new Date().toISOString(), error: e.message }; }
+  finally { forwardBusy = false; }
+}
+function groupStats(list) {
+  const closed = list.filter(r => r.state === 'CLOSED'), rs = closed.map(r => Number(r.r) || 0);
+  const wins = closed.filter(r => r.result === 'WIN').length, losses = closed.filter(r => r.result === 'LOSS').length, timeouts = closed.filter(r => r.result === 'TIMEOUT').length;
+  const pos = rs.filter(x => x > 0).reduce((a, b) => a + b, 0), neg = Math.abs(rs.filter(x => x < 0).reduce((a, b) => a + b, 0)), total = rs.reduce((a, b) => a + b, 0);
+  const filled = closed.length + list.filter(r => r.state === 'FILLED').length, missed = list.filter(r => r.state === 'MISSED').length, expired = list.filter(r => r.state === 'EXPIRED').length;
+  return { tracked: list.length, pending: list.filter(r => r.state === 'PENDING').length, open: list.filter(r => r.state === 'FILLED').length, closed: closed.length, missed, expired, wins, losses, timeouts,
+    fillRate: filled + missed + expired ? Number((filled / (filled + missed + expired) * 100).toFixed(1)) : null,
+    winRate: wins + losses ? Number((wins / (wins + losses) * 100).toFixed(1)) : null,
+    avgR: closed.length ? Number((total / closed.length).toFixed(2)) : null, totalR: Number(total.toFixed(2)), profitFactor: neg ? Number((pos / neg).toFixed(2)) : null,
+    sample: closed.length >= 30 ? 'OK' : 'LOW' };
+}
+function forwardStats(records) {
+  const alerts = records.filter(r => r.kind === 'ALERT');
+  const by = (list, fn) => { const m = {}; for (const r of list) { const k = fn(r); if (k === null || k === undefined) continue; (m[k] = m[k] || []).push(r); } return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, groupStats(v)])); };
+  return { alerts: groupStats(alerts), byKind: by(records, r => r.kind), byFamily: by(alerts, r => r.family), byGrade: by(alerts, r => r.grade), byDirection: by(alerts, r => r.direction),
+    byHorizon: by(alerts, r => r.horizon), byTrendRelation: by(alerts, r => r.counterTrend ? 'COUNTER_TREND' : 'WITH_TREND') };
+}
+
+// ---- strategy-by-strategy replay ---------------------------------------------------
+// Runs every detector independently (not "best R:R wins") with higher-timeframe context
+// sliced to the candle time. It does NOT replay Grade scoring — see the notes it returns.
+function runFamilyReplay(rawCandles, h1Raw, h4Raw, granularity = 'M15', spread = BACKTEST_SPREAD) {
+  const half = Math.max(0, Number(spread) || 0) / 2, candles = confirmedCandles(rawCandles);
+  if (candles.length < 120) throw new Error('At least 120 completed candles are required.');
+  if (candles.length > 600) throw new Error('Replay is limited to 600 candles per request.');
+  const h1 = confirmedCandles(h1Raw), h4 = confirmedCandles(h4Raw);
+  const T = arr => arr.map(c => parseCandleTime(c.time)), candT = T(candles), h1T = T(h1), h4T = T(h4);
+  const upTo = (arr, times, t) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (times[m] <= t) lo = m + 1; else hi = m; } return arr.slice(0, lo); };
+  const gran = { M15: 15, M30: 30, H1: 60, H4: 240 }[granularity] || 15;
+  const waitBars = Math.round(({ M15: 6, M30: 12, H1: 36, H4: 96 }[granularity] || 6) * 60 / gran);
+  const trades = [], nextAllowed = {};
+  for (let i = 80; i < candles.length - 5; i += 2) {
+    const prefix = candles.slice(0, i + 1), t = candT[i];
+    const h1s = upTo(h1, h1T, t), h4s = upTo(h4, h4T, t), ctx = [h1s, h4s];
+    const asian = (granularity === 'M15' || granularity === 'M30') ? asianRange(prefix, t) : null;
+    for (const direction of ['BUY', 'SELL']) {
+      const found = { REVERSAL: () => detectSetup(prefix, direction, ctx), CONTINUATION: () => detectContinuationSetup(prefix, direction, ctx), RANGE: () => detectRangeSetup(prefix, direction),
+        COUNTER_TREND: () => (h1s.length >= 80 && h4s.length >= 40) ? detectCounterTrendSetup(prefix, direction, h1s, h4s) : null,
+        BREAKOUT_RETEST: () => detectBreakoutRetestSetup(prefix, direction, ctx), AMD: () => detectAmdSetup(prefix, direction, asian, ctx) };
+      for (const [family, fn] of Object.entries(found)) {
+        const key = `${family}|${direction}`; if (i < (nextAllowed[key] || 0)) continue;
+        let s = null; try { s = fn(); } catch (_) { s = null; } if (!s || ![s.entry, s.sl, s.tp1].every(Number.isFinite)) continue;
+        const buy = direction === 'BUY', risk = Math.abs(s.entry - s.sl); if (!(risk > 0)) continue;
+        let outcome = 'EXPIRED', exitIdx = -1, r = null, fillIdx = -1;
+        for (let j = i + 1; j < Math.min(candles.length, i + 1 + waitBars + 200); j++) {
+          const b = candles[j];
+          const slHit = buy ? b.low - half <= s.sl : b.high + half >= s.sl, tpHit = buy ? b.high - half >= s.tp1 : b.low + half <= s.tp1;
+          if (fillIdx < 0) {
+            if (j > i + waitBars) break;
+            const filled = buy ? b.low + half <= s.entry : b.high - half >= s.entry;
+            if (filled) { fillIdx = j; if (slHit) { outcome = 'LOSS'; r = -1; exitIdx = j; break; } continue; }
+            if (tpHit) { outcome = 'MISSED'; break; }
+          } else {
+            if (slHit) { outcome = 'LOSS'; r = -1; exitIdx = j; break; }
+            if (tpHit) { outcome = 'WIN'; r = Math.abs(s.tp1 - s.entry) / risk; exitIdx = j; break; }
+          }
+          if (j === candles.length - 1 && fillIdx >= 0) outcome = 'UNRESOLVED';
+        }
+        if (fillIdx >= 0 && outcome === 'EXPIRED') outcome = 'UNRESOLVED';
+        trades.push({ family, direction, signalTime: candles[i].time, entry: s.entry, sl: s.sl, tp1: s.tp1, rr: Number((Math.abs(s.tp1 - s.entry) / risk).toFixed(2)), outcome, r: r === null ? null : Number(r.toFixed(2)), exitTime: exitIdx >= 0 ? candles[exitIdx].time : null });
+        nextAllowed[key] = i + 5;
+      }
+    }
+  }
+  const stat = list => {
+    const w = list.filter(x => x.outcome === 'WIN'), l = list.filter(x => x.outcome === 'LOSS'), filled = list.filter(x => ['WIN', 'LOSS', 'UNRESOLVED'].includes(x.outcome));
+    const totalR = [...w, ...l].reduce((a, x) => a + x.r, 0), pos = w.reduce((a, x) => a + x.r, 0);
+    return { signals: list.length, filled: filled.length, missed: list.filter(x => x.outcome === 'MISSED').length, expired: list.filter(x => x.outcome === 'EXPIRED').length, wins: w.length, losses: l.length, unresolved: list.filter(x => x.outcome === 'UNRESOLVED').length,
+      winRate: w.length + l.length ? Number((w.length / (w.length + l.length) * 100).toFixed(1)) : null, avgR: w.length + l.length ? Number((totalR / (w.length + l.length)).toFixed(2)) : null,
+      netR: Number(totalR.toFixed(2)), profitFactor: l.length ? Number((pos / l.length).toFixed(2)) : null, sample: w.length + l.length >= 30 ? 'OK' : 'LOW' };
+  };
+  const fams = [...new Set(trades.map(x => x.family))];
+  return { ok: true, granularity, spread: half * 2, candlesTested: candles.length, htfCandles: { H1: h1.length, H4: h4.length }, overall: stat(trades),
+    byFamily: Object.fromEntries(fams.map(f => [f, stat(trades.filter(x => x.family === f))])),
+    byFamilyDirection: Object.fromEntries(fams.flatMap(f => ['BUY', 'SELL'].map(d => [`${f} ${d}`, stat(trades.filter(x => x.family === f && x.direction === d))]))),
+    notes: ['Each strategy is replayed independently (no "best R:R wins" selection).', 'H1/H4 context is sliced to each candle time (no look-ahead).',
+      'LIMIT must fill within the horizon window; TP1 reached before fill = MISSED. Same-candle SL/TP = SL first. Spread modelled.',
+      'Grade A/B/C scoring, Killzone, SMT and Order-Flow points are NOT replayed — use the Forward Test for the live engine.',
+      'A single window of ≤600 candles is a small sample. Past results do not guarantee future results.'],
+    trades: trades.slice(-120) };
+}
+
 // ===== V51 server-side trade monitor =====================================
 // The browser sends the current signal to /api/active-trade. This watcher then
 // checks OANDA Bid/Ask every 15 s and pushes ENTRY / SL / TP / 1R alerts even
 // when the web app is closed. Logic mirrors updateActiveTradeMonitor() in index.html.
 const TRADE_KEY = 'xauusd:v51:active-trade';
 const SIGNAL_STATE_KEY = 'xauusd:v55:shared-signal-state';
+const SIGNAL_EVENT_KEY = 'xauusd:v70:signal-events';
+async function appendSignalEvent(event) { if(!redisReady()) return false; try { const row={...event,eventAt:new Date().toISOString()}; await redisCommand(['LPUSH',SIGNAL_EVENT_KEY,JSON.stringify(row)]); await redisCommand(['LTRIM',SIGNAL_EVENT_KEY,0,499]); return true; } catch(e) { console.error('V70.2 signal event log unavailable:',e.message); return false; } }
 const PENDING_SIGNAL_KEY = 'xauusd:v56:pending-opposite-signal';
 let sharedSignalState = null;
 let pendingOppositeSignal = null;
@@ -1089,7 +1352,10 @@ function sanitizeSharedSignal(raw) {
   if (!['BUY','SELL'].includes(direction) || ![entry,sl,tp].every(x => Number.isFinite(x) && x > 0)) return null;
   if (direction === 'BUY' ? !(sl < entry && tp > entry) : !(sl > entry && tp < entry)) return null;
   const poiLow = num(raw.poiLow), poiHigh = num(raw.poiHigh);
-  return { direction, setupType: String(raw.setupType || '').slice(0,40), entry, sl, tp,
+  const setupType=String(raw.setupType || '').slice(0,40);
+  const stableSeed=[direction,setupType,String(raw.candleTime||''),Number.isFinite(poiLow)?poiLow:'',Number.isFinite(poiHigh)?poiHigh:''].join('|');
+  const signalId=crypto.createHash('sha256').update(stableSeed).digest('hex').slice(0,24);
+  return { signalId, direction, setupType, entry, sl, tp,
     poiLow: Number.isFinite(poiLow) ? poiLow : null, poiHigh: Number.isFinite(poiHigh) ? poiHigh : null,
     validated: raw.validated === true, at: new Date().toISOString(),
     dirSince: sharedSignalState && sharedSignalState.direction === direction ? (sharedSignalState.dirSince || sharedSignalState.at) : new Date().toISOString(),
@@ -1183,6 +1449,7 @@ async function watchActiveTrade() {
   try {
     const p = await getPrice();
     if (!serverTrade || serverTrade.id !== t.id) return; // replaced while fetching
+    const previousState=t.state;
     const isBuy = t.direction === 'BUY';
     const isMarket = t.setupType.endsWith('_MARKET');
     const entryTrigger = isBuy ? p.ask : p.bid;   // pending BUY fills on Ask, SELL on Bid
@@ -1228,6 +1495,7 @@ async function watchActiveTrade() {
       }
     }
     tradeWatchState = { enabled: true, lastCheck: new Date().toISOString(), lastError: null, lastEvent: tradeWatchState.lastEvent };
+    if (t.state !== previousState) await appendSignalEvent({type:'TRADE_STATE_CHANGED',tradeId:t.id,from:previousState,to:t.state,direction:t.direction,entry:t.entry,sl:t.sl,tp:t.tp,reason:'OANDA price watcher confirmed state transition'});
     if (events.length) {
       t.updatedAt = new Date().toISOString();
       await persistTrade(); // persist first so a restart cannot re-send the same alert
@@ -1295,6 +1563,118 @@ async function watchLevel() {
   finally { watchBusy = false; }
 }
 
+
+// V70 NEWS INTELLIGENCE: free public feeds + GDELT. News is contextual only;
+// it never changes or vetoes an XAUUSD trading signal.
+const NEWS_CACHE_MS = 180000;
+const NEWS_SEEN_KEY = 'xauusd:v70:news-seen';
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+let newsCache = { at: 0, items: [], status: { ok: false, lastFetch: null, errors: [] } };
+let newsSeen = new Set();
+let newsInitialized = false;
+let newsPollBusy = false;
+function decodeXml(s='') { return String(s).replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n))); }
+function stripHtml(s='') { return decodeXml(String(s).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim()); }
+function xmlTag(block, tag) { const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`,'i'); const m=String(block).match(re); return m?stripHtml(m[1].replace(/<!\[CDATA\[|\]\]>/g,'')):''; }
+function classifyNewsImpact(text='') {
+  const t=String(text).toLowerCase();
+  // Whole-word matching prevents 'war' in forward/software/reward and 'gold' in Goldman.
+  const high=/(\bcpi\b|\bpce\b|\bnon[- ]?farm\b|\bnfp\b|\bpayrolls?\b|\bfomc\b|\bfederal reserve\b|\binterest rate\b|\bpowell\b|\binflation\b|\bunemployment\b|\bwar\b|\bsanctions?\b|\binvasion\b|\bceasefire\b|\btariffs?\b)/i.test(t);
+  const med=/(\bgold\b|\bbullion\b|\bdollar\b|\busd\b|\btreasur(y|ies)\b|\byields?\b|\bcentral bank\b|\bchina\b|\btrade deal\b|\boil\b|\bopec\b|\bgdp\b|\bretail sales\b)/i.test(t);
+  return high?'HIGH':med?'MEDIUM':'LOW';
+}
+function newsSentiment(text='') {
+  const t=String(text).toLowerCase();
+  const goldBull=/(\bwar\b|geopolitical|\bsanctions?\b|risk[ -]off|safe haven|central bank.{0,40}buy|gold demand|rate cut|dovish|lower yields|weak dollar)/i.test(t);
+  const goldBear=/(rate hike|hawkish|higher yields|strong dollar|dollar rally|gold sell|hotter than expected inflation)/i.test(t);
+  const usdBull=/(hawkish|rate hike|higher yields|strong dollar|dollar rally|hotter than expected inflation|strong payrolls)/i.test(t);
+  const usdBear=/(dovish|rate cut|lower yields|weak dollar|weak payrolls|rising unemployment)/i.test(t);
+  const pick=(b,s)=>b===s?'NEUTRAL':b?'BULLISH':'BEARISH';
+  return {gold:pick(goldBull,goldBear),usd:pick(usdBull,usdBear),note:'Preliminary keyword context only; not a verified market-impact assessment or trade direction.'};
+}
+async function fetchText(url, timeout=9000) {
+  const r=await fetch(url,{headers:{'User-Agent':'XAUUSD-Newswire/1.0','Accept':'application/rss+xml, application/xml, application/json, text/xml, */*'},signal:AbortSignal.timeout(timeout)});
+  if(!r.ok) throw new Error(`HTTP ${r.status}`); return r.text();
+}
+async function fetchRssNews(name,url,category) {
+  const xml=await fetchText(url); const blocks=[...xml.matchAll(/<(?:item|entry)\b[\s\S]*?<\/(?:item|entry)>/gi)].map(x=>x[0]);
+  return blocks.slice(0,20).map(b=>{
+    const title=xmlTag(b,'title'); const link=xmlTag(b,'link') || ((b.match(/<link[^>]+href=["']([^"']+)/i)||[])[1]||'');
+    const date=xmlTag(b,'pubDate')||xmlTag(b,'updated')||xmlTag(b,'published'); const summary=xmlTag(b,'description')||xmlTag(b,'summary')||xmlTag(b,'content');
+    const ts=Date.parse(date); if(!title||!link) return null;
+    let safeUrl; try { safeUrl=new URL(link, url).href; if(!['http:','https:'].includes(new URL(safeUrl).protocol)) return null; } catch { return null; }
+    return {id:safeUrl,title,summary:summary.slice(0,600),url:safeUrl,source:name,category,publishedAt:Number.isFinite(ts)?new Date(ts).toISOString():null};
+  }).filter(Boolean);
+}
+async function fetchGdeltNews() {
+  const q=encodeURIComponent('(gold OR XAUUSD OR Federal Reserve OR inflation OR US dollar OR Treasury yields OR central bank)');
+  const url=`https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=ArtList&format=json&maxrecords=30&sort=DateDesc`;
+  const data=JSON.parse(await fetchText(url));
+  return (data.articles||[]).map(a=>{try{const u=new URL(a.url);if(!['http:','https:'].includes(u.protocol))return null;return {id:u.href,title:a.title||'',summary:'',url:u.href,source:a.domain||'GDELT',category:'MARKETS',publishedAt:a.seendate?new Date(a.seendate.slice(0,4)+'-'+a.seendate.slice(4,6)+'-'+a.seendate.slice(6,8)+'T'+a.seendate.slice(8,10)+':'+a.seendate.slice(10,12)+':'+a.seendate.slice(12,14)+'Z').toISOString():null};}catch{return null;}}).filter(x=>x&&x.title&&x.url);
+}
+const NEWS_TRANSLATION_PREFIX = 'xauusd:v70:translation:';
+const translationMemory = new Map();
+function translationKey(item) { return crypto.createHash('sha256').update(String(item.url||item.id||item.title).trim()).digest('hex'); }
+async function translateNewsBatch(items) {
+  if(!GEMINI_API_KEY||!items.length) return items;
+  const pending=[];
+  for(const item of items) {
+    const key=translationKey(item); let cached=translationMemory.get(key)||null;
+    if(!cached&&redisReady()) { try { const raw=await redisCommand(['GET',NEWS_TRANSLATION_PREFIX+key]); if(raw) cached=JSON.parse(raw); } catch {} }
+    if(cached) { item.titleKm=cached.titleKm||''; item.summaryKm=cached.summaryKm||''; translationMemory.set(key,cached); }
+    else pending.push({item,key});
+  }
+  for(let offset=0;offset<pending.length;offset+=12) {
+    const batch=pending.slice(offset,offset+12);
+    try {
+      const payload=batch.map((x,i)=>({id:i,title:x.item.title,summary:x.item.summary||''}));
+      const prompt='Translate and summarize these financial news items into concise natural Khmer. Preserve factual meaning. Do not infer market direction. Return ONLY JSON array with objects {id, title_km, summary_km}. Items: '+JSON.stringify(payload);
+      const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:0.1,responseMimeType:'application/json'}}),signal:AbortSignal.timeout(15000)});
+      if(!r.ok) throw new Error(`Gemini HTTP ${r.status}`);
+      const j=await r.json(); const raw=j.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('')||'[]';
+      const arr=JSON.parse(raw.replace(/^```json|```$/g,'').trim());
+      for(const t of arr) { const entry=batch[Number(t.id)]; if(!entry) continue;
+        const value={titleKm:String(t.title_km||'').slice(0,400),summaryKm:String(t.summary_km||'').slice(0,800)};
+        entry.item.titleKm=value.titleKm; entry.item.summaryKm=value.summaryKm; translationMemory.set(entry.key,value);
+        if(redisReady()) await redisCommand(['SET',NEWS_TRANSLATION_PREFIX+entry.key,JSON.stringify(value),'EX',2592000]).catch(()=>{});
+      }
+    } catch(e) { newsCache.status.translationError=e.message; }
+  }
+  return items;
+}
+
+async function refreshNews(force=false) {
+  if(newsPollBusy) { for(let i=0;i<160&&newsPollBusy;i++) await new Promise(r=>setTimeout(r,100)); return newsCache; }
+  if(!force&&Date.now()-newsCache.at<NEWS_CACHE_MS) return newsCache;
+  newsPollBusy=true; const errors=[];
+  try {
+    const jobs=[
+      ['GDELT',()=>fetchGdeltNews()],
+      ['Federal Reserve',()=>fetchRssNews('Federal Reserve','https://www.federalreserve.gov/feeds/press_all.xml','FED')],
+      ['BLS',()=>fetchRssNews('BLS','https://www.bls.gov/feed/bls_latest.rss','ECONOMIC')],
+      ['BEA',()=>fetchRssNews('BEA','https://www.bea.gov/news/rss.xml','ECONOMIC')]
+    ];
+    const settled=await Promise.allSettled(jobs.map(x=>x[1]())); let items=[];
+    settled.forEach((r,i)=>{if(r.status==='fulfilled')items.push(...r.value);else errors.push(`${jobs[i][0]}: ${r.reason?.message||'unavailable'}`);});
+    const dedup=new Map(); for(const x of items){const k=x.url||x.title;if(!dedup.has(k))dedup.set(k,x);} 
+    items=[...dedup.values()].sort((a,b)=>(Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0)).slice(0,40);
+    for(const x of items){const text=x.title+' '+x.summary;x.impact=classifyNewsImpact(text);x.sentiment=newsSentiment(text);x.timeICT=x.publishedAt?new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Phnom_Penh',dateStyle:'medium',timeStyle:'short'}).format(new Date(x.publishedAt))+' ICT':'Time unavailable';}
+    await translateNewsBatch(items);
+    if(!newsInitialized){
+      let old=[]; if(redisReady()){try{const raw=await redisCommand(['GET',NEWS_SEEN_KEY]);old=raw?JSON.parse(raw):[];}catch{}}
+      newsSeen=new Set(old); for(const x of items)newsSeen.add(x.id); newsInitialized=true;
+    } else {
+      const fresh=items.filter(x=>x.id&&!newsSeen.has(x.id));
+      for(const x of fresh){newsSeen.add(x.id);if(x.impact==='HIGH'&&newsPushAllowed(x)) await pushToAll(`NEWS • HIGH IMPACT`,(x.titleKm||x.title).slice(0,180)+' | Preliminary context only','xauusd-news-'+crypto.createHash('sha1').update(x.id).digest('hex').slice(0,20));}
+    }
+    if(redisReady()) await redisCommand(['SET',NEWS_SEEN_KEY,JSON.stringify([...newsSeen].slice(-500))]).catch(()=>{});
+    newsCache={at:Date.now(),items,status:{ok:items.length>0,lastFetch:new Date().toISOString(),errors,translationEnabled:Boolean(GEMINI_API_KEY),translationError:newsCache.status.translationError||null,sourceCount:new Set(items.map(x=>x.source)).size}};
+  } catch(e){newsCache.status={...newsCache.status,ok:false,lastFetch:new Date().toISOString(),errors:[...errors,e.message]};}
+  finally{newsPollBusy=false;}
+  return newsCache;
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = (req.headers.origin || '').replace(/\/$/, '');
   const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
@@ -1312,6 +1692,12 @@ const server = http.createServer(async (req, res) => {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
     res.writeHead(204);
     return res.end();
+  }
+
+  // V71 security: every state-changing (POST) request must come from an allowed browser Origin
+  // or carry the API secret. Requests with no Origin header (curl / scripts) are no longer accepted.
+  if (req.method === 'POST' && !((API_SECRET && req.headers['x-api-secret'] === API_SECRET) || (origin && originAllowed))) {
+    return sendJson(res, 403, { error: 'Origin or API secret required for POST requests' });
   }
 
   const pathname = new URL(req.url || '/', 'http://localhost').pathname;
@@ -1332,6 +1718,32 @@ const server = http.createServer(async (req, res) => {
       credentialsConfigured: Boolean(TOKEN && ACCOUNT_ID),
       environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo'
     });
+  }
+
+  if (pathname === '/api/intelligence-status' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res,403,{error:'Origin not allowed'});
+    if (rateLimited(req)) return sendJson(res,429,{error:'Too many requests.'},{'Retry-After':'30'});
+    const checks={backend:{ok:true,at:new Date().toISOString()},oanda:{ok:false,at:null,error:null},news:{ok:Boolean(newsCache.status.ok),at:newsCache.at?new Date(newsCache.at).toISOString():null,sources:newsCache.status.sourceCount||0,errors:newsCache.status.errors||[]},push:{configured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN)},scanner:{enabled:Boolean(backgroundState.enabled),lastScan:backgroundState.lastScan,error:backgroundState.lastError,regime:backgroundState.marketRegime||'UNKNOWN'}};
+    try { const q=await getPrice(); checks.oanda={ok:true,at:q.time||new Date().toISOString(),bid:q.bid,ask:q.ask,spread:Number((q.ask-q.bid).toFixed(3)),error:null}; }
+    catch(e) { checks.oanda.error=e.message; }
+    const latest=newsCache.items?.[0];
+    checks.news.latestPublishedAt=latest?.publishedAt||null;
+    checks.news.highImpactCount=(newsCache.items||[]).filter(x=>x.impact==='HIGH').length;
+    checks.news.blackoutEventsConfigured=SERVER_NEWS_EVENTS.length; const calendarAgeMs=calendarState.fetchedAt?Date.now()-Date.parse(calendarState.fetchedAt):null; checks.calendar={ok:Boolean(calendarState.fetchedAt)&&!calendarState.error&&calendarAgeMs<=CALENDAR_STALE_MS,fresh:Boolean(calendarState.fetchedAt)&&calendarAgeMs<=CALENDAR_STALE_MS&&!calendarState.error,stale:!calendarState.fetchedAt||calendarAgeMs>CALENDAR_STALE_MS,ageMinutes:calendarAgeMs===null?null:Math.round(calendarAgeMs/60000),refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,source:calendarState.source,fetchedAt:calendarState.fetchedAt,highImpactUsdEvents:calendarState.events.length,error:calendarState.error}; checks.marketGuard=guardState; checks.forwardTest={lastEval:forwardState.lastEval,error:forwardState.error,tracked:forwardRecords.length};
+    return sendJson(res,200,{ok:true,checks,gradeB:GRADE_B,gradeA:GRADE_A,minRR:MIN_RR,maxRiskPrice:MAX_RISK_PRICE,newsPollMs:NEWS_CACHE_MS,scannerIntervalMs:SCAN_INTERVAL_MS});
+  }
+
+  if (pathname === '/api/news' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res,403,{error:'Origin not allowed'});
+    if (rateLimited(req)) return sendJson(res,429,{error:'Too many news requests.'},{'Retry-After':'30'});
+    try { const data=await refreshNews(); return sendJson(res,200,{ok:true,items:data.items,status:data.status,updatedAt:data.at?new Date(data.at).toISOString():null,translationEnabled:Boolean(GEMINI_API_KEY)}); }
+    catch(e) { return sendJson(res,502,{ok:false,error:e.message,items:newsCache.items,status:newsCache.status}); }
+  }
+  if (pathname === '/api/news-refresh' && req.method === 'POST') {
+    if (!originAllowed) return sendJson(res,403,{error:'Origin not allowed'});
+    if (rateLimited(req)) return sendJson(res,429,{error:'Too many news requests.'},{'Retry-After':'30'});
+    try { const data=await refreshNews(true); return sendJson(res,200,{ok:true,items:data.items,status:data.status,updatedAt:data.at?new Date(data.at).toISOString():null}); }
+    catch(e) { return sendJson(res,502,{ok:false,error:e.message}); }
   }
 
   if (pathname === '/api/push-public-key' && req.method === 'GET') {
@@ -1360,6 +1772,14 @@ const server = http.createServer(async (req, res) => {
       await writeSubscriptions(keep);
       return sendJson(res,200,{ok:sent>0,sent,failed,subscriptions:keep.length});
     } catch(e) { return sendJson(res,500,{ok:false,error:e.message}); }
+  }
+
+  if (pathname === '/api/signal-events' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res,403,{error:'Origin not allowed'});
+    if (API_SECRET && req.headers['x-api-secret'] !== API_SECRET) return sendJson(res,401,{error:'Invalid API secret'});
+    if (!redisReady()) return sendJson(res,503,{ok:false,error:'Redis required for persistent signal event history.',events:[]});
+    try { const rows=await redisCommand(['LRANGE',SIGNAL_EVENT_KEY,0,99]); return sendJson(res,200,{ok:true,events:(rows||[]).map(x=>{try{return JSON.parse(x)}catch{return null}}).filter(Boolean)}); }
+    catch(e) { return sendJson(res,503,{ok:false,error:'Could not read signal event history.'}); }
   }
 
   if (pathname === '/api/signal-state') {
@@ -1398,9 +1818,16 @@ const server = http.createServer(async (req, res) => {
           incoming.dirSince = sharedSignalState.dirSince || sharedSignalState.at;
           if(pendingOppositeSignal){pendingOppositeSignal=null;await persistPendingOppositeSignal();}
         }
+        const previous=sharedSignalState;
+        const changed=!previous || previous.signalId!==incoming.signalId || ['entry','sl','tp'].some(k=>Number(previous[k])!==Number(incoming[k]));
+        if(changed) {
+          const eventType=!previous?'SIGNAL_NEW':previous.signalId!==incoming.signalId?'SIGNAL_REPLACED':'LEVELS_UPDATED';
+          const changes=previous?['entry','sl','tp'].filter(k=>Number(previous[k])!==Number(incoming[k])).map(k=>({field:k,from:previous[k],to:incoming[k]})):[];
+          await appendSignalEvent({type:eventType,signalId:incoming.signalId,direction:incoming.direction,setupType:incoming.setupType,candleTime:incoming.candleTime,entry:incoming.entry,sl:incoming.sl,tp:incoming.tp,changes,reason:eventType==='SIGNAL_NEW'?'First accepted signal':eventType==='SIGNAL_REPLACED'?'New signal identity / structure':'Price levels changed within the same signal identity'});
+        }
         sharedSignalState = incoming;
         await persistSharedSignalState();
-        return sendJson(res, 200, { ok: true, redisConfigured: true, state: sharedSignalState,reversalPending:false });
+        return sendJson(res, 200, { ok: true, redisConfigured: true, state: sharedSignalState,reversalPending:false,signalId:incoming.signalId });
       } catch (e) { return sendJson(res, 503, { ok: false, error: 'Could not persist shared signal state.' }); }
     }
     return sendJson(res, 405, { error: 'Method not allowed' });
@@ -1418,10 +1845,12 @@ const server = http.createServer(async (req, res) => {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
     try {
       const body = await jsonBody(req);
-      if (body.clear || !body.trade) { serverTrade = null; await persistTrade(); return sendJson(res, 200, { ok: true, trade: null }); }
+      if (body.clear || !body.trade) { if(serverTrade) await appendSignalEvent({type:'TRADE_CLEARED',tradeId:serverTrade.id,direction:serverTrade.direction,entry:serverTrade.entry,sl:serverTrade.sl,tp:serverTrade.tp,reason:'Active trade cleared by client'}); serverTrade = null; await persistTrade(); return sendJson(res, 200, { ok: true, trade: null }); }
       const incoming = sanitizeTrade(body.trade);
       if (!incoming) return sendJson(res, 400, { error: 'Invalid trade (direction / entry / SL / TP / lot).' });
-      serverTrade = mergeTrade(incoming);
+      const previousTrade=serverTrade; serverTrade = mergeTrade(incoming);
+      if(!previousTrade || previousTrade.id!==serverTrade.id) await appendSignalEvent({type:serverTrade.state==='ACTIVE'?'TRADE_ACTIVE':'TRADE_CREATED',tradeId:serverTrade.id,direction:serverTrade.direction,entry:serverTrade.entry,sl:serverTrade.sl,tp:serverTrade.tp,reason:previousTrade?'A different trade became active':'Trade registered; fill state is not assumed'});
+      else if(previousTrade.state!==serverTrade.state) await appendSignalEvent({type:'TRADE_STATE_CHANGED',tradeId:serverTrade.id,from:previousTrade.state,to:serverTrade.state,direction:serverTrade.direction,entry:serverTrade.entry,sl:serverTrade.sl,tp:serverTrade.tp,reason:'Trade monitor reported a state transition'});
       await persistTrade();
       watchActiveTrade(); // evaluate immediately instead of waiting for the next tick
       return sendJson(res, 200, { ok: true, trade: serverTrade });
@@ -1432,10 +1861,10 @@ const server = http.createServer(async (req, res) => {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
     try {
       const body = await jsonBody(req);
-      if (body.clear || !body.watch) { if (serverWatch) { serverWatch = null; await persistWatch(); } return sendJson(res, 200, { ok: true, watch: null }); }
+      if (body.clear || !body.watch) { if (serverWatch) { await appendSignalEvent({type:'WATCH_CLEARED',watchId:serverWatch.id,direction:serverWatch.direction,reason:'Watch level cleared'}); serverWatch = null; await persistWatch(); } return sendJson(res, 200, { ok: true, watch: null }); }
       const incoming = sanitizeWatch(body.watch);
       if (!incoming) return sendJson(res, 400, { error: 'Invalid watch level.' });
-      if (!serverWatch || serverWatch.id !== incoming.id) { serverWatch = incoming; await persistWatch(); watchLevel(); }
+      if (!serverWatch || serverWatch.id !== incoming.id) { await appendSignalEvent({type:'WATCH_CREATED',watchId:incoming.id,direction:incoming.direction,level:incoming.level,reason:'Watch level registered; not a trade signal'}); serverWatch = incoming; await persistWatch(); watchLevel(); }
       return sendJson(res, 200, { ok: true, watch: serverWatch });
     } catch (e) { return sendJson(res, 400, { error: e.message }); }
   }
@@ -1459,7 +1888,7 @@ const server = http.createServer(async (req, res) => {
       if(!CANDLE_GRANULARITIES.includes(granularity)) return sendJson(res,400,{error:'granularity must be M15, M30, H1, or H4.'});
       const history=await loadCandles(granularity,count);
       const spread=Number(url.searchParams.get('spread'));
-      return sendJson(res,200,runHistoricalBacktest(history.candles,granularity,Number.isFinite(spread)&&spread>=0&&spread<=5?spread:BACKTEST_SPREAD));
+      const result=runHistoricalBacktest(history.candles,granularity,Number.isFinite(spread)&&spread>=0&&spread<=5?spread:BACKTEST_SPREAD); result.mode='Historical rule-based candle backtest'; result.fullAiReplay=false; result.disclaimer='This is not a full AI Strategy Replay. It does not rerun the image-based AI analysis engine candle-by-candle.'; return sendJson(res,200,result);
     } catch(e) { return sendJson(res,e.status||400,{error:e.message||'Backtest failed.'}); }
   }
 
@@ -1499,6 +1928,41 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // ----- V71 routes -------------------------------------------------------------------
+  if (pathname === '/api/forward-test' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '30' });
+    await loadForward();
+    const slim = r => ({ id: r.id, kind: r.kind, createdAt: r.createdAt, direction: r.direction, family: r.family, horizon: r.horizon, grade: r.grade, score: r.score, entry: r.entry, sl: r.sl, tp1: r.tp1, tp2: r.tp2,
+      rr: r.rr, counterTrend: r.counterTrend, state: r.state, result: r.result, r: r.r, filledAt: r.filledAt || null, closedAt: r.closedAt || null, expiresAt: new Date(r.expiresAt).toISOString() });
+    return sendJson(res, 200, { ok: true, asOf: new Date().toISOString(), persistent: redisReady(), eval: forwardState, guard: guardState, stats: forwardStats(forwardRecords),
+      records: forwardRecords.slice(0, 80).map(slim),
+      notes: ['Paper trading of every alert: M5 candles, modelled spread, same-candle SL/TP = SL first.', 'ALERT = tradable Grade A/B. BLOCKED = score reached Grade B but a rule blocked it. SHADOW_C = Grade C.',
+        redisReady() ? 'Results are stored in Redis.' : 'Redis is NOT configured: results are lost when Render restarts.', 'Fewer than 30 closed trades = LOW sample; do not trust the percentages yet.'] });
+  }
+  if (pathname === '/api/calendar' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '30' });
+    const now = Date.now();
+    const events = calendarState.events.filter(e => e.t >= now - 3600000 && e.t <= now + 14 * 86400000).map(({ title, time, forecast, previous }) => ({ title, time, forecast, previous }));
+    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackout(),events });
+  }
+  if (pathname === '/api/oanda-replay' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    if (rateLimited(req) || candleRateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached. Please wait before retrying.' }, { 'Retry-After': '30' });
+    if (!TOKEN) return sendJson(res, 503, { error: 'OANDA_TOKEN is not configured in Render Environment.' });
+    try {
+      const u = new URL(req.url || '/', 'http://localhost'), granularity = u.searchParams.get('granularity') || 'M15';
+      if (!['M15', 'M30', 'H1'].includes(granularity)) return sendJson(res, 400, { error: 'granularity must be M15, M30, or H1.' });
+      const count = Math.max(200, Math.min(600, Number(u.searchParams.get('count')) || 600)), spread = Number(u.searchParams.get('spread'));
+      const [main, h1, h4] = await Promise.all([loadCandles(granularity, count), loadCandles('H1', 500), loadCandles('H4', 300)]);
+      const result = runFamilyReplay(main.candles, h1.candles, h4.candles, granularity, Number.isFinite(spread) && spread >= 0 && spread <= 5 ? spread : BACKTEST_SPREAD);
+      return sendJson(res, 200, { ...result, fetchedAt: new Date().toISOString() });
+    } catch (error) {
+      return sendJson(res, error.status || 502, { error: error.message || 'Replay failed.' });
+    }
+  }
+
   if (pathname !== '/api/oanda-price' || req.method !== 'GET') {
     return sendJson(res, 404, { error: 'Not found' });
   }
@@ -1528,5 +1992,8 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`OANDA API service listening on ${PORT}`);
   console.log(`Allowed browser origins: ${ALLOWED_ORIGINS.join(', ') || '(none configured)'}`);
   if (TOKEN && ACCOUNT_ID) { tradeWatchState.enabled = true; Promise.all([loadTradeFromRedis(), loadWatchFromRedis(), loadSharedSignalState()]).then(() => { watchActiveTrade(); setInterval(() => { watchActiveTrade(); watchLevel(); }, TRADE_WATCH_MS).unref(); console.log('V51 trade watcher scheduled every 15 seconds.'); }); }
+  refreshNews().catch(e=>console.error('V70 initial news fetch:',e.message)); setInterval(()=>refreshNews(true).catch(e=>console.error('V70 news refresh:',e.message)),NEWS_CACHE_MS).unref(); console.log('V70 Newswire scheduled every 180 seconds.');
+  refreshCalendar().catch(()=>{}); setInterval(()=>refreshCalendar().catch(()=>{}),CALENDAR_REFRESH_MS).unref(); console.log(`V71 economic calendar refresh every ${Math.round(CALENDAR_REFRESH_MS/60000)} minutes; stale after ${Math.round(CALENDAR_STALE_MS/60000)} minutes.`);
+  if (TOKEN) { setTimeout(()=>evaluateForward(),15000).unref(); setInterval(()=>evaluateForward(),60000).unref(); console.log('V71 forward tester evaluates every 60 seconds.'); }
   if (TOKEN) { backgroundState.enabled=true; runBackgroundScan(); setInterval(runBackgroundScan, SCAN_INTERVAL_MS).unref(); console.log('V48 background scanner scheduled every 60 seconds.'); }
 });
