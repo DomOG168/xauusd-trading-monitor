@@ -172,7 +172,7 @@ const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || '';
 const SCAN_INTERVAL_MS = 60000;
 let backgroundScanBusy = false;
 let lastBackgroundAlertKey = '';
-let backgroundState = { enabled: false, lastScan: null, lastError: null, lastCandidate: null };
+let backgroundState = { enabled: false, lastScan: null, lastError: null, lastCandidate: null, candidatePool: [], watchCandidatePool: [], detectionDiagnostics: [] };
 
 if (VAPID_PUBLIC && VAPID_PRIVATE) {
   webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC, VAPID_PRIVATE);
@@ -945,8 +945,16 @@ async function runBackgroundScan() {
         }
         const relation=aligned?'WITH_TREND':opposingHtf?'COUNTERTREND':mixedHtf?'MIXED_HTF':'RANGE_OR_TRANSITION';
         for(const primary of primaryCandidates) {
-          // ===== V59 weighted confluence. Hard rules (always): structural SL, fresh POI, R:R >= MIN_RR,
-          // risk cap (all enforced in detection) + news blackout. Everything else adds or removes points.
+          // Conservative execution math across the WHOLE entry zone, not the most favorable edge.
+          const zoneLow=Math.min(Number(primary.entryLow??primary.entry),Number(primary.entryHigh??primary.entry));
+          const zoneHigh=Math.max(Number(primary.entryLow??primary.entry),Number(primary.entryHigh??primary.entry));
+          const bestZoneEntry=primary.direction==='BUY'?zoneLow:zoneHigh;
+          const worstZoneEntry=primary.direction==='BUY'?zoneHigh:zoneLow;
+          const rrAtZoneEntry=px=>(primary.direction==='BUY'?primary.tp1-px:px-primary.tp1)/(primary.direction==='BUY'?px-primary.sl:primary.sl-px);
+          const zoneRisk=primary.direction==='BUY'?worstZoneEntry-primary.sl:primary.sl-worstZoneEntry;
+          const rrBest=rrAtZoneEntry(bestZoneEntry), rrWorst=rrAtZoneEntry(worstZoneEntry);
+          const rrRange={best:Number(rrBest.toFixed(2)),worst:Number(rrWorst.toFixed(2)),bestEntry:Number(bestZoneEntry.toFixed(3)),worstEntry:Number(worstZoneEntry.toFixed(3))};
+          // ===== V59 weighted confluence. Conservative zone RR/risk are hard execution checks.
           const fam=primary.setupFamily;
           const range=dealingRange(h1.candles);
           const pdOk=premiumDiscountOk(primary.direction,primary.entry,range);
@@ -979,7 +987,7 @@ async function runBackgroundScan() {
             ['Regime fit ('+regime+')',regimeFit],
             ['HTF bias '+(aligned?'aligned':opposingHtf?'against':'mixed'),aligned?15:opposingHtf?(regime==='RANGE'&&fam!=='TREND_CONTINUATION'?5:0):7],
             ['Structure recency',Math.max(0,Math.round((15-Math.min(15,primary.mssBarsAgo??15))*0.67))],
-            ['R:R '+primary.rr.toFixed(2),Math.min(10,Math.round(primary.rr*4))],
+            ['Conservative zone R:R '+rrWorst.toFixed(2),Math.min(10,Math.round(rrWorst*4))],
             ['POI '+primary.poiType+((primary.poiTags||[]).length?' ('+primary.poiTags.join(', ')+')':''),5+Math.min(5,(primary.poiTags||[]).filter(t=>['EXTREME_OB','OB_SWEPT_LIQUIDITY','FVG_WITH_DISPLACEMENT','FVG_UNMITIGATED','INVERSION_FVG'].includes(t)).length*3)],
             ['TP1 reachability',primary.tp1TooFar?-10:5],
             ['OTE '+(ote.matched?'62–79% matched':'not matched'),ote.matched?6:0],
@@ -1004,6 +1012,8 @@ async function runBackgroundScan() {
           const blockers=[];
           if(blackout) blockers.push('High-impact news blackout');
           if(rollover) blockers.push('Daily rollover window (16:45–18:15 NY) — spread too wide');
+          if(!Number.isFinite(rrWorst)||rrWorst<MIN_RR) blockers.push(`Worst-case entry-zone R:R is only 1:${Number.isFinite(rrWorst)?rrWorst.toFixed(2):'--'} (minimum 1:${MIN_RR.toFixed(1)})`);
+          if(!(zoneRisk>0)||zoneRisk>=MAX_RISK_PRICE) blockers.push(`Worst-case entry-zone risk is ${zoneRisk.toFixed(2)} price units (must be < ${MAX_RISK_PRICE})`);
           // V60: counter-trend needs an order-flow shift; continuation against the HTF is never traded.
           if(isCounter&&fam==='TREND_CONTINUATION') blockers.push('Continuation against H4/H1 bias — internal pullback only');
           else if(isCounter&&!ALLOW_COUNTERTREND) blockers.push('Counter-trend disabled by ALLOW_COUNTERTREND=false — WATCH only');
@@ -1022,7 +1032,7 @@ async function runBackgroundScan() {
             if(!confirmed) blockers.push(`${h.confirm} directional confirmation pending`);
           } else if(grade==='C') blockers.push(`Grade C (${qualityScore}/100 < ${GRADE_B}) — watch only`);
           const positives=parts.filter(p=>p[1]>0).map(p=>`+${p[1]} ${p[0]}`), negatives=parts.filter(p=>p[1]<0).map(p=>`${p[1]} ${p[0]}`), missing=parts.filter(p=>p[1]===0).map(p=>p[0]);
-          const record={...primary,counterTrend:isCounter,riskAdvice:isCounter?'HALF_RISK':'NORMAL',asianRange:asian,tradeMode:TRADE_MODE,grade,scoreBreakdown:parts.map(([label,points])=>({label,points})),missingConfluence:missing,
+          const record={...primary,rr:Number(rrWorst.toFixed(2)),rrRange,risk:Number(zoneRisk.toFixed(3)),counterTrend:isCounter,riskAdvice:isCounter?'HALF_RISK':'NORMAL',asianRange:asian,tradeMode:TRADE_MODE,grade,scoreBreakdown:parts.map(([label,points])=>({label,points})),missingConfluence:missing,
             dealingRange:range,premiumDiscount:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE',orderFlow:flow,smt:smt||null,inducement:idm,structure:ms,killzone:killzone||'OUTSIDE',
             marketRegime:regime,ote,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,qualityScoreType:'HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE',
             liquidityContext:{equalPools:equalPools.slice(0,3),recentSwingHigh:execLiquidity.recentHigh,recentSwingLow:execLiquidity.recentLow},
@@ -1039,10 +1049,22 @@ async function runBackgroundScan() {
     const candidate=candidates[0]||null;
     watchCandidates.sort((a,b)=>b.qualityScore-a.qualityScore || (b.rr-a.rr));
     const watchCandidate=watchCandidates[0]||null;
+    // V71.4: keep the independent strategy discoveries visible instead of
+    // discarding every valid candidate except the single highest-ranked one.
+    // De-duplicate identical setup levels across overlapping horizons only;
+    // distinct strategy families and distinct POIs remain available to review.
+    const poolKey = c => [c.direction,c.setupFamily,c.candleTime,Number(c.entry).toFixed(3),Number(c.sl).toFixed(3)].join('|');
+    const uniquePool = list => {
+      const seen = new Set();
+      return list.filter(c => { const k=poolKey(c); if(seen.has(k)) return false; seen.add(k); return true; })
+        .slice(0,12).map(c => ({...c}));
+    };
+    const candidatePool=uniquePool(candidates);
+    const watchCandidatePool=uniquePool(watchCandidates);
     // V62: push tradable A/B setups; push a WATCH only if its score already reaches Grade B. Grade C never pushes.
     const pushableWatch=PUSH_WATCH&&watchCandidate&&watchCandidate.qualityScore>=GRADE_B?watchCandidate:null;
     const alertCandidate=candidate||pushableWatch;
-    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics};
+    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,candidatePool,watchCandidatePool,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics};
     // V71: paper-trade every candidate (forward tester) and suppress alerts when the market is closed / spread is wide.
     try { if(!marketClosedReason()) await trackForwardCandidates(candidate, watchCandidate); } catch(e) { console.error('V71 forward track:',e.message); }
     const guard=alertCandidate?await alertGuard():null;
@@ -1077,7 +1099,7 @@ const CALENDAR_STALE_MS = Math.max(15, Number(process.env.CALENDAR_STALE_MINUTES
 const NEWS_PUSH_GDELT = process.env.NEWS_PUSH_GDELT === 'true';                  // default: push only official sources
 const OFFICIAL_NEWS_SOURCES = new Set(['Federal Reserve', 'BLS', 'BEA']);
 let forwardRecords = [], forwardLoaded = false, forwardBusy = false, forwardState = { lastEval: null, error: null };
-let calendarState = { events: [], fetchedAt: null, error: null, source: 'https://nfs.faireconomy.media/ff_calendar_thisweek.json' };
+let calendarState = { events: [], fetchedAt: null, error: null, partialErrors: [], source: 'https://nfs.faireconomy.media/ff_calendar_thisweek.json' };
 let guardState = { blocked: false, reason: null, spread: null, at: null };
 const newsPushTimes = [];
 
@@ -1111,23 +1133,33 @@ function newsPushAllowed(item) {
 
 // ---- economic calendar (USD high impact) ----------------------------------------
 async function refreshCalendar() {
-  try {
-    const urls = [calendarState.source, calendarState.source.replace('thisweek', 'nextweek')];
-    const events = []; let okAny = false, lastErr = null;
-    for (const u of urls) {
-      try {
-        const arr = JSON.parse(await fetchText(u, 12000)); okAny = true;
-        for (const e of (Array.isArray(arr) ? arr : [])) {
-          if (String(e.country).toUpperCase() !== 'USD' || String(e.impact).toLowerCase() !== 'high') continue;
-          const t = Date.parse(e.date); if (!Number.isFinite(t)) continue;
-          events.push({ title: String(e.title || '').slice(0, 120), time: new Date(t).toISOString(), t, forecast: String(e.forecast || ''), previous: String(e.previous || '') });
-        }
-      } catch (err) { lastErr = err.message; }
-    }
-    if (!okAny) throw new Error(lastErr || 'calendar feed unavailable');
-    events.sort((a, b) => a.t - b.t);
-    calendarState = { ...calendarState, events, fetchedAt: new Date().toISOString(), error: lastErr, lastSuccessAt: new Date().toISOString() };
-  } catch (e) { calendarState = { ...calendarState, error: e.message }; }
+  // ForexFactory publishes a weekly JSON feed. Do not invent a "nextweek" URL:
+  // it returns 404 and previously caused a successful current-week fetch to be marked ERROR.
+  const urls = [
+    'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
+    'https://cdn-nfs.faireconomy.media/ff_calendar_thisweek.json'
+  ];
+  const events = [], errors = []; let successfulSource = null;
+  for (const u of urls) {
+    try {
+      const raw = await fetchText(u, 12000);
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) throw new Error('Calendar response was not an array');
+      successfulSource = successfulSource || u;
+      for (const e of arr) {
+        if (String(e.country).toUpperCase() !== 'USD' || String(e.impact).toLowerCase() !== 'high') continue;
+        const t = Date.parse(e.date); if (!Number.isFinite(t)) continue;
+        events.push({ title: String(e.title || '').slice(0, 120), time: new Date(t).toISOString(), t, forecast: String(e.forecast || ''), previous: String(e.previous || '') });
+      }
+    } catch (err) { errors.push(`${u}: ${err.message}`); }
+  }
+  if (!successfulSource) {
+    calendarState = { ...calendarState, error: errors.join(' | ') || 'calendar feed unavailable', partialErrors: errors };
+    return;
+  }
+  const unique = [...new Map(events.map(e => [`${e.t}|${e.title}`, e])).values()].sort((a, b) => a.t - b.t);
+  const now = Date.now();
+  calendarState = { ...calendarState, events: unique, source: successfulSource, fetchedAt: new Date().toISOString(), error: null, partialErrors: errors, lastSuccessAt: new Date().toISOString(), horizonDays: 7, fetchedCount: unique.length, fetchedAtMs: now };
 }
 
 // ---- forward tester (paper trading of every alert) ---------------------------------
@@ -1729,7 +1761,7 @@ const server = http.createServer(async (req, res) => {
     const latest=newsCache.items?.[0];
     checks.news.latestPublishedAt=latest?.publishedAt||null;
     checks.news.highImpactCount=(newsCache.items||[]).filter(x=>x.impact==='HIGH').length;
-    checks.news.blackoutEventsConfigured=SERVER_NEWS_EVENTS.length; const calendarAgeMs=calendarState.fetchedAt?Date.now()-Date.parse(calendarState.fetchedAt):null; checks.calendar={ok:Boolean(calendarState.fetchedAt)&&!calendarState.error&&calendarAgeMs<=CALENDAR_STALE_MS,fresh:Boolean(calendarState.fetchedAt)&&calendarAgeMs<=CALENDAR_STALE_MS&&!calendarState.error,stale:!calendarState.fetchedAt||calendarAgeMs>CALENDAR_STALE_MS,ageMinutes:calendarAgeMs===null?null:Math.round(calendarAgeMs/60000),refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,source:calendarState.source,fetchedAt:calendarState.fetchedAt,highImpactUsdEvents:calendarState.events.length,error:calendarState.error}; checks.marketGuard=guardState; checks.forwardTest={lastEval:forwardState.lastEval,error:forwardState.error,tracked:forwardRecords.length};
+    checks.news.blackoutEventsConfigured=SERVER_NEWS_EVENTS.length; const calendarAgeMs=calendarState.fetchedAt?Date.now()-Date.parse(calendarState.fetchedAt):null; checks.calendar={ok:Boolean(calendarState.fetchedAt)&&!calendarState.error&&calendarAgeMs<=CALENDAR_STALE_MS,fresh:Boolean(calendarState.fetchedAt)&&calendarAgeMs<=CALENDAR_STALE_MS&&!calendarState.error,stale:!calendarState.fetchedAt||calendarAgeMs>CALENDAR_STALE_MS,ageMinutes:calendarAgeMs===null?null:Math.round(calendarAgeMs/60000),refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,fetchedAt:calendarState.fetchedAt,highImpactUsdEvents:calendarState.events.length,error:calendarState.error}; checks.marketGuard=guardState; checks.forwardTest={lastEval:forwardState.lastEval,error:forwardState.error,tracked:forwardRecords.length};
     return sendJson(res,200,{ok:true,checks,gradeB:GRADE_B,gradeA:GRADE_A,minRR:MIN_RR,maxRiskPrice:MAX_RISK_PRICE,newsPollMs:NEWS_CACHE_MS,scannerIntervalMs:SCAN_INTERVAL_MS});
   }
 
@@ -1944,8 +1976,8 @@ const server = http.createServer(async (req, res) => {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
     if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '30' });
     const now = Date.now();
-    const events = calendarState.events.filter(e => e.t >= now - 3600000 && e.t <= now + 14 * 86400000).map(({ title, time, forecast, previous }) => ({ title, time, forecast, previous }));
-    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackout(),events });
+    const events = calendarState.events.filter(e => e.t >= now - 3600000 && e.t <= now + 7 * 86400000).map(({ title, time, forecast, previous }) => ({ title, time, forecast, previous }));
+    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackout(),events });
   }
   if (pathname === '/api/oanda-replay' && req.method === 'GET') {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });

@@ -1,3 +1,16 @@
+# V71.3.2 — UI / Data Consistency Patch (2026-12-14)
+
+- កែ Header Navigation ឱ្យមានកម្ពស់ និងទីតាំងស្មើគ្នានៅ Home/News/Tools/Lesson លើ Mobile។
+- កែ Auto Market Scanner ឱ្យលាក់នៅ Home លុះត្រាតែ AI បង្ហាញ NO SETUP។
+- បំបែកស្លាក Structure Direction និង Order Flow State ក្នុង Card របស់ M15/M30/H1/H4 ដើម្បីកុំឱ្យមើលទៅដូច Bias តែមួយ។
+- កែ Economic Calendar: លែងហៅ URL `nextweek` ដែលបង្ក HTTP 404; បំបែក Auto Events ពី Manual NEWS_EVENTS ហើយមិនឱ្យ Stale/Error feed បង្ក News Blackout; សាកល្បង weekly feed ពី primary និង CDN fallback ហើយមិនឱ្យ fallback failure បំផ្លាញ successful fetch។ Calendar horizon ត្រូវបានបង្ហាញត្រឹម 7 ថ្ងៃ។
+- កែ Scanner Candidate និង AI pending LIMIT ឱ្យគណនា RR ពី Worst-case edge នៃ Entry Zone; Worst-case RR ត្រូវ ≥ 1:1.5 និង Worst-case gross risk ត្រូវ < $15។
+- បង្ហាញ RR Best/Worst និង Score Breakdown/Missing Confluence ក្នុង Scanner Candidate card។
+- រក្សា Strategy detectors, AI prompt, OANDA, Gemini, Push និង Render configuration ចាស់។
+- Verification: `node --check server.js` និង `npm test` (18/18)។ Inline scripts ត្រូវបានពិនិត្យបន្ថែម។ មិនបាន Live-test OANDA/Render/Push/Calendar runtime ពី Production ទេ។
+
+---
+
 # V71.2 Separate NEWS Page Navigation Fix
 
 - ដក NEWSWIRE ចេញពី Home dashboard ដោយបំបែកជា `newsPage` និង `homePage` នៅក្នុង `index.html`។

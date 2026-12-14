@@ -88,13 +88,18 @@
       }
     </style>
   
-  <style id="v713-shared-header-alignment">
-    /* Keep lesson navigation in the same mobile position as the main app. */
+  <style id="v7132-shared-page-navigation">
+    /* Identical navigation row dimensions on Home, News, Tools and Lessons. */
+    .page-navigation { min-height: 42px; align-items: center; flex-wrap: nowrap; }
+    .page-navigation a { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; min-height: 34px; }
     @media (max-width: 639px) {
       header.sticky { padding-top: calc(env(safe-area-inset-top, 0px) + .4rem); padding-bottom: .4rem; }
       header .v46-brand { display: none; }
-      header nav a { padding: .3rem .6rem; }
       header > div { justify-content: flex-start; }
+      .page-navigation-wrap { width: 100%; }
+      .page-navigation { width: 100%; max-width: 100%; justify-content: space-between; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+      .page-navigation::-webkit-scrollbar { display: none; }
+      .page-navigation a { flex: 0 0 auto; padding-left: .65rem; padding-right: .65rem; }
     }
   </style>
   </head>
@@ -134,7 +139,7 @@
         <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
           <nav
             aria-label="Page Navigation"
-            class="flex items-center gap-1.5 bg-void p-1 rounded-xl border border-white/10"
+            class="page-navigation flex items-center gap-1.5 bg-void p-1 rounded-xl border border-white/10"
           >
             <a
               href="./index.html#home"
@@ -146,7 +151,7 @@
               href="./index.html#news"
               class="px-3 py-1.5 rounded-lg text-xs font-extrabold text-instamber hover:text-white hover:bg-white/5 transition flex items-center gap-1"
             >
-              <span>NEWS</span>
+              <span>NEWS <span class="text-[9px] px-1 rounded bg-instamber/20 text-instamber">NEW</span></span>
             </a>
             <a
               href="./index.html#tools"

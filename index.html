@@ -136,6 +136,18 @@
 <style id="v713PageIsolation">
       #homePage[hidden], #newsPage[hidden], #toolsPage[hidden] { display: none !important; }
     </style>
+
+  <style id="v7132-shared-page-navigation">
+    .page-navigation { min-height: 42px; align-items: center; flex-wrap: nowrap; }
+    .page-navigation a { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; min-height: 34px; }
+    @media (max-width: 639px) {
+      .page-navigation-wrap { width: 100%; }
+      .page-navigation { width: 100%; max-width: 100%; justify-content: space-between; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+      .page-navigation::-webkit-scrollbar { display: none; }
+      .page-navigation a { flex: 0 0 auto; padding-left: .65rem; padding-right: .65rem; }
+    }
+  </style>
+
 </head>
   <body
     class="min-h-screen flex flex-col selection:bg-neoncyan selection:text-void"
@@ -187,7 +199,7 @@
         <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
           <nav
             aria-label="Page Navigation"
-            class="flex items-center gap-1.5 bg-void p-1 rounded-xl border border-white/10"
+            class="page-navigation flex items-center gap-1.5 bg-void p-1 rounded-xl border border-white/10"
           >
             <a
               href="#home"
@@ -327,7 +339,7 @@
         <div id="v70HealthGrid" class="grid grid-cols-2 md:grid-cols-4 gap-2"><div class="rounded-xl bg-black/20 p-3 text-xs text-gray-400">កំពុងពិនិត្យ Data Quality…</div></div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2"><div class="font-bold text-sm text-white">Strategy Performance · Trade Journal</div><div id="v70StrategyStats" class="text-xs text-gray-400">ស្ថិតិនឹងគណនាពី Journal ដែលអ្នកបានកត់ត្រា។</div><div class="text-[10px] text-gray-500">លទ្ធផលមិនមែន Win Rate ពី AI Score ទេ។ ត្រូវកត់ WIN/LOSS/BE ក្នុង Journal ជាមុន។</div></div>
-          <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2"><div class="font-bold text-sm text-white">Signal Lifecycle & Stability</div><div id="v70LifecycleStats" class="text-xs text-gray-400">Signal History / Journal status កំពុងផ្ទុក…</div><div class="text-[10px] text-gray-500">Analysis cache និង shared signal state ដែលមានស្រាប់នៅតែរក្សាតួនាទីដើម។ ការផ្លាស់ប្ដូរត្រូវពិនិត្យតាម timestamp/candle។</div></div>
+          <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2"><div class="font-bold text-sm text-white">AI Active Signal Lifecycle & Stability</div><div id="v70LifecycleStats" class="text-xs text-gray-400">Signal History / Journal status កំពុងផ្ទុក…</div><div class="text-[10px] text-gray-500">Analysis cache និង shared signal state ដែលមានស្រាប់នៅតែរក្សាតួនាទីដើម។ ការផ្លាស់ប្ដូរត្រូវពិនិត្យតាម timestamp/candle។</div></div>
         </div>
         <div class="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2"><div class="flex flex-wrap items-center justify-between gap-2"><div class="font-bold text-sm text-white">Historical Replay / Walk-forward Backtest</div><div class="flex gap-2"><select id="v70BacktestTf" class="rounded-lg bg-black border border-white/10 text-xs p-2"><option value="M15">M15</option><option value="M30">M30</option><option value="H1">H1</option><option value="H4">H4</option></select><select id="v70BacktestCount" class="rounded-lg bg-black border border-white/10 text-xs p-2"><option value="300">300 candles</option><option value="600">600 candles</option></select><button id="v70RunBacktest" class="px-3 py-2 rounded-lg bg-neoncyan/15 border border-neoncyan/30 text-neoncyan text-xs font-bold">Run Replay</button></div></div><div id="v70BacktestResult" class="text-xs text-gray-400">ប្រើ OANDA completed candles និង Spread model។ លទ្ធផល historical មិនធានាអនាគតទេ។</div></div>
         <div class="text-[10px] text-gray-500">ចំណាំ៖ Market Regime មកពី H1/H4 Background Scanner។ News ជា Context ប៉ុណ្ណោះ។ News Blackout ប្រើ Auto Economic Calendar នៅ Backend ពេល Feed នៅ Fresh; NEWS_EVENTS ក្នុង Render Environment ជា Manual Fallback។ បើ Calendar Stale/Error វាមិនយក Event ចាស់មក Block ទេ។</div>
@@ -770,11 +782,12 @@
             <div id="autoScannerPanel" class="rounded-xl p-3.5 bg-void/95 border border-neoncyan/25 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div class="text-xs font-extrabold text-white">AUTO MARKET SCANNER</div>
-                  <div class="text-[10px] text-gray-400">Backend scan • Structure + Order Flow • M15 / M30 / H1 / H4</div>
+                  <div class="text-xs font-extrabold text-white">SCANNER CANDIDATES · NOT ACTIVE ORDERS</div>
+                  <div class="text-[10px] text-gray-400">Separate OANDA scan • WATCH is not an order • Structure + Order Flow • M15 / M30 / H1 / H4</div>
                 </div>
                 <span id="scannerStatusBadge" class="px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-bold">STARTING</span>
               </div>
+              <div class="text-[9px] text-gray-500">Structure direction / last event and Order Flow state are separate measurements.</div>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                 <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">M15</div><div id="scanM15" class="text-xs font-bold text-gray-300">--</div></div>
                 <div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">M30</div><div id="scanM30" class="text-xs font-bold text-gray-300">--</div></div>
@@ -2033,9 +2046,12 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         return result;
       }
       function newsBlackoutActive() {
-        // window.NEWS_EVENTS in config.js: ISO UTC times of high-impact news. Blackout = 30 min before to 15 min after.
+        // NEWS_EVENTS is the user's manual list. Auto-calendar times are separate and
+        // may be used only while the backend explicitly marks the feed fresh.
         const now = Date.now();
-        return (window.NEWS_EVENTS || []).map(x => Date.parse(x)).filter(Number.isFinite)
+        const manual = Array.isArray(window.NEWS_EVENTS) ? window.NEWS_EVENTS : [];
+        const automatic = window.AUTO_NEWS_CALENDAR_FRESH === true && Array.isArray(window.AUTO_NEWS_EVENTS) ? window.AUTO_NEWS_EVENTS : [];
+        return [...manual, ...automatic].map(x => Date.parse(x)).filter(Number.isFinite)
           .some(t => now >= t - 30 * 60000 && now <= t + 15 * 60000);
       }
       function runDataChecks({ isBuy, entry, riskDistance, rewardDistance, setupType, parsed }) {
@@ -2610,7 +2626,22 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
           if (isBuy ? executable <= poiLow : executable >= poiHigh) {
             return fail("តម្លៃបានឆ្លងកាត់ POI ចាស់ទាំងមូល។ POI នេះលែង Fresh — រក្សា Direction ប៉ុន្តែរង់ចាំ POI ថ្មី (NO SETUP)។");
           }
+          const bestZoneEntry = isBuy ? poiLow : poiHigh;
+          const worstZoneEntry = isBuy ? poiHigh : poiLow;
+          const rrAtZone = (px) => (isBuy ? tp - px : px - tp) / (isBuy ? px - sl : sl - px);
+          const bestZoneRR = rrAtZone(bestZoneEntry);
+          const worstZoneRR = rrAtZone(worstZoneEntry);
+          const worstZoneRisk = isBuy ? worstZoneEntry - sl : sl - worstZoneEntry;
+          const worstZoneRiskUsd = worstZoneRisk * slRiskCfg.lot * slRiskCfg.contractSize;
+          parsed.rr_range = { best: Number(bestZoneRR.toFixed(2)), worst: Number(worstZoneRR.toFixed(2)), best_entry: Number(bestZoneEntry.toFixed(3)), worst_entry: Number(worstZoneEntry.toFixed(3)), method: "FULL_POI_ZONE_CONSERVATIVE" };
+          if (!Number.isFinite(worstZoneRR) || worstZoneRR < (Number(window.MIN_RR) || 1.5)) {
+            return fail(`Conservative RR តាម Entry Zone គឺ 1:${Number.isFinite(worstZoneRR) ? worstZoneRR.toFixed(2) : "--"} (Worst case) និង Best case 1:${bestZoneRR.toFixed(2)}។ ត្រូវការ Worst-case យ៉ាងហោចណាស់ 1:${(Number(window.MIN_RR) || 1.5).toFixed(1)} — NO SETUP។`);
+          }
+          if (worstZoneRiskUsd >= MAX_SL_USD) {
+            return fail(`Worst-case Risk តាម Entry Zone គឺ $${worstZoneRiskUsd.toFixed(2)} នៅ Lot ${slRiskCfg.lot} ដែលមិនទាបជាង $${MAX_SL_USD.toFixed(2)}។ មិនត្រូវបង្រួម Structural SL ដើម្បីឆ្លងកាត់ Risk Cap ទេ — NO SETUP។`);
+          }
         } else {
+          parsed.rr_range = { best: Number(rr.toFixed(2)), worst: Number(rr.toFixed(2)), best_entry: Number(entry.toFixed(3)), worst_entry: Number(entry.toFixed(3)), method: "MARKET_EXECUTABLE_PRICE" };
           if (!okStatus(validation.poi_retest) || !okStatus(validation.entry_trigger)) {
             return fail("Market Entry ត្រូវមាន POI Retest និង Entry Trigger ដែលបាន CONFIRMED នៅ 15M/30M។ មិនត្រូវ Chase Price ទេ (NO SETUP)។");
           }
@@ -2691,7 +2722,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         }
 
         parsed.sltp_markdown =
-          `\n\n###  SL / TP ជាក់លាក់\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ)${parsed.sl_buffer ? ` • Buffer ${parsed.sl_buffer}` : ""}\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (${rewardDistance.toFixed(2)} ពិន្ទុ • R:R 1:${rr.toFixed(2)})\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
+          `\n\n###  SL / TP ជាក់លាក់\n* **Entry:** ${entry.toFixed(2)}\n* **SL:** ${sl.toFixed(2)} (${riskDistance.toFixed(2)} ពិន្ទុ)${parsed.sl_buffer ? ` • Buffer ${parsed.sl_buffer}` : ""}\n  * មូលហេតុ៖ ${parsed.sl_reason || "—"}\n* **TP1:** ${tp.toFixed(2)} (${rewardDistance.toFixed(2)} ពិន្ទុ • R:R 1:${rr.toFixed(2)})\n  * **RR ក្នុង Entry Zone:** Worst 1:${parsed.rr_range?.worst ?? rr.toFixed(2)} / Best 1:${parsed.rr_range?.best ?? rr.toFixed(2)}\n  * មូលហេតុ៖ ${parsed.tp_reason || "—"}\n` +
           (tp2Ok ? `* **TP2:** ${tp2.toFixed(2)} (R:R 1:${rr2.toFixed(2)})\n` : "") +
           (warn.length ? `\n** ការត្រួតពិនិត្យ SL/TP**\n${warn.map((w) => "* " + w).join("\n")}\n` : "");
         const risk = getRiskSettings();
@@ -4055,12 +4086,13 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
         const dirCls = c.direction === "BUY" ? "text-instgreen" : "text-instred";
         const missing = (c.missingConfluence || []).slice(0, 6).join(", ");
         const top = (c.scoreBreakdown || []).filter((p) => p.points !== 0).map((p) => `${p.points > 0 ? "+" : ""}${p.points} ${esc(p.label)}`).join(" • ");
+        const rrRange = c.rrRange && Number.isFinite(Number(c.rrRange.worst)) && Number.isFinite(Number(c.rrRange.best)) ? ` • RR Zone ${Number(c.rrRange.worst).toFixed(2)}–${Number(c.rrRange.best).toFixed(2)} (worst→best)` : "";
         return `<div class="rounded-lg bg-obsidian p-2 space-y-1">
           <div class="text-[10px] text-gray-400">${esc(title)}</div>
           <div class="font-bold"><span class="${dirCls}">${esc(c.direction)}</span> • ${esc(c.setupFamily || "")} • ${esc(c.tradeHorizon || "")}
             ${c.grade ? ` • <span class="text-neoncyan">Grade ${esc(c.grade)} (${esc(c.qualityScore)})</span>` : ""}
             ${c.counterTrend ? ' • <span class="text-instamber">COUNTER-TREND ½ risk</span>' : ""}</div>
-          <div class="font-mono">Entry ${fmtP(c.entryLow)}–${fmtP(c.entryHigh)} • SL ${fmtP(c.sl)} • TP1 ${fmtP(c.tp1)}${c.tp2 ? " • TP2 " + fmtP(c.tp2) : ""} • R:R ${esc(c.rr)}</div>
+          <div class="font-mono">Entry ${fmtP(c.entryLow)}–${fmtP(c.entryHigh)} • SL ${fmtP(c.sl)} • TP1 ${fmtP(c.tp1)}${c.tp2 ? " • TP2 " + fmtP(c.tp2) : ""} • R:R ${esc(c.rr)}${rrRange}</div>
           ${c.watchReason ? `<div class="text-instamber">រង់ចាំ៖ ${esc(c.watchReason)}</div>` : ""}
           ${top ? `<div class="text-[10px] text-gray-400">${top}</div>` : ""}
           ${missing ? `<div class="text-[10px] text-gray-500">ខ្វះ៖ ${esc(missing)}</div>` : ""}
@@ -4107,7 +4139,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
             const ms = st.structure?.[tf], fl = st.orderFlow?.[tf];
             const trend = ms?.trend === "BUY" ? "BULL" : ms?.trend === "SELL" ? "BEAR" : ms?.trend || "--";
             const ev = ms?.lastEvent?.type ? ms.lastEvent.type.replace("_BULL", "↑").replace("_BEAR", "↓") : "";
-            el.innerHTML = `${esc(trend)}${ev ? " • " + esc(ev) : ""}<div class="text-[9px] font-normal text-gray-400">${esc(fl?.state || "")}</div>`;
+            el.innerHTML = `<div>${esc(trend)}${ev ? " • " + esc(ev) : ""}</div><div class="text-[9px] font-normal text-gray-400">Structure • ${esc(ms?.trend === "BUY" ? "BULLISH" : ms?.trend === "SELL" ? "BEARISH" : ms?.trend || "UNKNOWN")}</div><div class="text-[9px] font-normal text-gray-400">Order Flow • ${esc(fl?.state || "UNKNOWN")}</div>`;
             el.className = "text-xs font-bold " + (ms?.trend === "BUY" ? "text-instgreen" : ms?.trend === "SELL" ? "text-instred" : "text-gray-300");
           });
           const ageSec = st.lastScan ? Math.round((Date.now() - Date.parse(st.lastScan)) / 1000) : null;
@@ -4138,6 +4170,8 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
             detail.innerHTML =
               renderCandidate(st.lastCandidate, "TRADABLE SETUP") +
               renderCandidate(st.lastWatchCandidate, `WATCH (មិនទាន់ Trade)${st.lastWatchCandidate?.grade ? " • Grade " + st.lastWatchCandidate.grade : ""}`) +
+              ((st.candidatePool || []).filter(c => !(st.lastCandidate && c.direction===st.lastCandidate.direction && c.setupFamily===st.lastCandidate.setupFamily && c.candleTime===st.lastCandidate.candleTime)).length ? `<details class="rounded-lg bg-obsidian/70 p-2"><summary class="cursor-pointer text-[10px] font-bold text-neoncyan">OTHER VALID STRATEGY CANDIDATES (${(st.candidatePool || []).length})</summary>${(st.candidatePool || []).filter(c => !(st.lastCandidate && c.direction===st.lastCandidate.direction && c.setupFamily===st.lastCandidate.setupFamily && c.candleTime===st.lastCandidate.candleTime)).map((c,i)=>renderCandidate(c, `Candidate ${i+1} • ${c.setupFamily}`)).join("")}</details>` : "") +
+              ((st.watchCandidatePool || []).length > 1 ? `<details class="rounded-lg bg-obsidian/70 p-2"><summary class="cursor-pointer text-[10px] font-bold text-instamber">OTHER WATCH CANDIDATES (${(st.watchCandidatePool || []).length})</summary>${(st.watchCandidatePool || []).slice(1).map((c,i)=>renderCandidate(c, `WATCH ${i+2} • ${c.setupFamily}`)).join("")}</details>` : "") +
               `<div class="text-[10px] font-bold text-white pt-1">ALERT ចុងក្រោយ (Push)</div>` + renderAlertHistory(st.recentAlerts) +
               `<div class="text-[10px] text-gray-400">Mode ${esc(st.tradeMode || "--")} • Regime ${esc(st.marketRegime || "--")} • SMT ${st.smtAvailable?.length ? "ON" : "OFF"}${a ? ` • Asian ${fmtP(a.low)}–${fmtP(a.high)}${a.sweptHigh ? " (high swept)" : ""}${a.sweptLow ? " (low swept)" : ""}` : ""} • Push ${st.pushConfigured ? "ON" : "OFF"}</div>`;
           }
@@ -4182,9 +4216,9 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
   
 
 <style id="conditionalAutoScannerVisibility">
-  /* V61: the old rule hid the panel in every state (both selectors were display:none), so the
-     Auto Market Scanner always looked empty. The panel is now always visible and shows the backend scan. */
-  #autoScannerPanel { display: block; }
+  /* Keep the background scanner out of the Home layout except when the AI has NO SETUP. */
+  #autoScannerPanel { display: none; }
+  #autoScannerPanel.is-visible-for-no-setup { display: block; }
 </style>
 <script id="conditionalAutoScannerVisibilityScript">
 (function () {
@@ -4376,14 +4410,15 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
     try{
       const j=await jget('/api/calendar');
       const list=j.events||[];
-      // feed the existing frontend news-blackout check
-      window.NEWS_EVENTS=Array.from(new Set([...(window.NEWS_EVENTS||[]),...list.map(e=>e.time)]));
+      // Keep auto events separate from the user's manual NEWS_EVENTS. Never use stale/error feed data.
+      window.AUTO_NEWS_CALENDAR_FRESH = j.fresh === true && !j.error;
+      window.AUTO_NEWS_EVENTS = window.AUTO_NEWS_CALENDAR_FRESH ? list.map(e=>e.time) : [];
       $('v71CalBadge').textContent=j.blackoutActive?'BLACKOUT':(j.error?'FEED ERROR':(j.stale?'STALE · '+list.length+' events':list.length+' events'));
       $('v71CalBadge').className='px-2 py-1 rounded-lg text-[10px] font-bold '+(j.blackoutActive?'bg-instred/15 text-instred':(j.error||j.stale?'bg-instamber/15 text-instamber':'bg-white/10 text-gray-300'));
       $('v71Cal').innerHTML=list.length?list.slice(0,14).map(e=>{
         const t=new Date(e.time).toLocaleString('en-GB',{timeZone:'Asia/Phnom_Penh',weekday:'short',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
         return '<div class="flex justify-between gap-2 rounded-lg bg-obsidian px-2 py-1"><span><b class="text-white">'+esc(e.title)+'</b></span><span class="text-gray-400 whitespace-nowrap">'+esc(t)+' ICT'+(e.forecast?' · F '+esc(e.forecast):'')+'</span></div>';
-      }).join(''):'<div class="text-gray-500">'+(j.error?'Calendar feed មានបញ្ហា៖ '+esc(j.error)+' — Manual NEWS_EVENTS នៅតែអាចប្រើបាន។':(j.stale?'Calendar data ចាស់ ឬមិនទាន់ទាញបានថ្មី។ សូមកុំទុកចិត្ត Auto Blackout រហូតដល់ Feed Fresh។':'គ្មាន High-impact USD event ក្នុង 14 ថ្ងៃខាងមុខ។'))+'</div>';
+      }).join(''):'<div class="text-gray-500">'+(j.error?'Calendar feed មានបញ្ហា៖ '+esc(j.error)+' — Manual NEWS_EVENTS នៅតែអាចប្រើបាន។':(j.stale?'Calendar data ចាស់ ឬមិនទាន់ទាញបានថ្មី។ សូមកុំទុកចិត្ត Auto Blackout រហូតដល់ Feed Fresh។':'គ្មាន High-impact USD event ក្នុង 7 ថ្ងៃខាងមុខ។'))+'</div>';
     }catch(e){ $('v71Cal').textContent='Calendar៖ '+e.message; }
   }
 
