@@ -1080,7 +1080,7 @@ async function runBackgroundScan() {
     const alertCandidate=candidates.find(c=>!isRepeatAlert(c,alertHistory))||null;
     backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,candidatePool,watchCandidatePool,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics};
     // V71: paper-trade every candidate (forward tester) and suppress alerts when the market is closed / spread is wide.
-    try { if(!marketClosedReason()) await trackForwardCandidates(candidate, watchCandidate); } catch(e) { console.error('V71 forward track:',e.message); }
+    try { if(!marketClosedReason()) await trackForwardCandidates(alertCandidate || candidate, watchCandidate); } catch(e) { console.error('V71 forward track:',e.message); }
     const guard=alertCandidate?await alertGuard():null;
     if(guard) backgroundState.guard=guard;
     if(alertCandidate && !(guard&&guard.blocked)) {
