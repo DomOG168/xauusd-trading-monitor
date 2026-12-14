@@ -4219,37 +4219,6 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
   /* V71.4.1: keep scanner history and candidate pools reachable regardless of AI result. */
   #autoScannerPanel { display: block; }
 </style>
-<script id="conditionalAutoScannerVisibilityScript">
-(function () {
-  function updateScannerVisibility() {
-    var panel = document.getElementById('autoScannerPanel');
-    var card = document.getElementById('signalSummaryCard');
-    if (!panel) return;
-    var show = false;
-    if (card && !card.classList.contains('hidden')) {
-      var t = (card.innerText || card.textContent || '').toUpperCase();
-      var noSetup = /\bNO\s*SETUP\b/.test(t);
-      var actionable = /\b(?:BUY|SELL)\s+(?:LIMIT|MARKET)\b/.test(t);
-      show = noSetup && !actionable;
-    }
-    panel.classList.remove('is-visible-for-no-setup');
-    panel.setAttribute('aria-hidden', 'false');
-  }
-  function start() {
-    updateScannerVisibility();
-    if (window.MutationObserver && document.body) {
-      new MutationObserver(updateScannerVisibility).observe(document.body, {
-        childList: true, subtree: true, characterData: true,
-        attributes: true, attributeFilter: ['class']
-      });
-    }
-    window.setInterval(updateScannerVisibility, 1500);
-  }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
-  } else { start(); }
-})();
-</script>
 
     <script>
       (function () {
