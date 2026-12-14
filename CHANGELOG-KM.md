@@ -1332,3 +1332,13 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - បន្ថែម NEWS និង TOOLS links នៅ Lesson Page ដើម្បីអាចត្រឡប់ទៅ Page ផ្សេងៗបាន។
 - ប្រើ hidden attribute និង CSS display guard ដើម្បីទប់ Page ផ្សេងបង្ហាញលាយគ្នា។
 - មិនប្ដូរ Signal Engine, OANDA, Entry, SL, TP, Risk Rules ឬ API endpoints។
+
+## V71.4.1 — Scanner / Push / Calendar reliability patch
+
+- Auto Market Scanner panel is no longer hidden when AI result is not `NO SETUP`; scanner status, alert history and Phase 1 candidate pools remain reachable.
+- Scanner push deep links now retain the `#scanner-<id>` URL in the notification payload (removed the duplicate `data` property that overwrote it). Deep-link focus opens the scanner fold and highlights the requested alert/panel.
+- Newswire push notifications now deep-link to `#news`; other generic trade notifications retain the Home URL.
+- Background candidate pools now send a compact display payload (key setup/price/grade fields and limited score/missing-confluence summaries) rather than full evidence/score-breakdown objects.
+- News blackout now uses the timestamp of the last successful calendar fetch and does not disable still-fresh events solely because a later refresh attempt failed.
+- Calendar feed failures (including HTTP 429) retain the last successful in-memory snapshot and use exponential retry backoff (5–60 minutes). This patch does not change frontend `loadCalendar()` or make it load on Home.
+- No strategy, entry, SL, TP, risk, OANDA, or environment-variable rules changed.

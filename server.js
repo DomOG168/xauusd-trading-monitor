@@ -340,7 +340,7 @@ function asianRange(candles, now=Date.now()) {
     sweptHigh:after.some(c=>c.high>high)&&last.close<high,            // raided BSL and back below = bearish Judas
     sweptLow:after.some(c=>c.low<low)&&last.close>low};               // raided SSL and back above = bullish Judas
 }
-function newsBlackout(now=Date.now()) { const calendarFresh=calendarState?.fetchedAt && now-Date.parse(calendarState.fetchedAt)<=CALENDAR_STALE_MS && !calendarState.error; const automatic=calendarFresh?(calendarState.events||[]).map(e=>e.t):[]; return SERVER_NEWS_EVENTS.concat(automatic).some(t => now>=t-30*60000 && now<=t+15*60000); }
+function newsBlackout(now=Date.now()) { const fetchedAt=calendarState?.fetchedAt ? Date.parse(calendarState.fetchedAt) : NaN; const calendarFresh=Number.isFinite(fetchedAt) && now-fetchedAt>=0 && now-fetchedAt<=CALENDAR_STALE_MS; const automatic=calendarFresh?(calendarState.events||[]).map(e=>e.t):[]; return SERVER_NEWS_EVENTS.concat(automatic).some(t => now>=t-30*60000 && now<=t+15*60000); }
 // V57: Premium/Discount from the latest confirmed swing high/low dealing range.
 function dealingRange(candles) {
   const a=confirmedCandles(candles).slice(-60); if(a.length<20) return null;
@@ -878,7 +878,7 @@ async function sendBackgroundPush(candidate) {
   const subscriptions=await readSubscriptions(); if(!subscriptions.length) return;
   const alertId=alertHistory[0]?.id||'';
   const pushData={url:`${FRONTEND_URL_PUSH.replace(/#.*$/,'')}#scanner-${alertId}`};
-  const payload=JSON.stringify({ data:pushData, title:`XAUUSD ${candidate.direction} ${candidate.grade&&candidate.scanStatus!=='WATCH_CONFIRMATION_PENDING'?`GRADE ${candidate.grade} (${candidate.qualityScore})`:'WATCH'} • ${candidate.counterTrend?'COUNTER-TREND (½ risk) • ':''}${candidate.setupFamily||''}`, body:`${candidate.scanStatus==='WATCH_CONFIRMATION_PENDING'?`PENDING (${candidate.watchReason||'confirmation'}) — `:''}Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}${candidate.tp2?` | TP2 ${candidate.tp2}`:''}. Candidate only — verify before trading.`, data:{ url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' }, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
+  const payload=JSON.stringify({ title:`XAUUSD ${candidate.direction} ${candidate.grade&&candidate.scanStatus!=='WATCH_CONFIRMATION_PENDING'?`GRADE ${candidate.grade} (${candidate.qualityScore})`:'WATCH'} • ${candidate.counterTrend?'COUNTER-TREND (½ risk) • ':''}${candidate.setupFamily||''}`, body:`${candidate.scanStatus==='WATCH_CONFIRMATION_PENDING'?`PENDING (${candidate.watchReason||'confirmation'}) — `:''}Entry zone ${candidate.entryLow}–${candidate.entryHigh} | SL ${candidate.sl} | TP1 ${candidate.tp1}${candidate.tp2?` | TP2 ${candidate.tp2}`:''}. Candidate only — verify before trading.`, data:pushData, tag:`xauusd-${candidate.direction}-${candidate.candleTime}` });
   const keep=[];
   for(const sub of subscriptions) { try { await webpush.sendNotification(sub, payload); keep.push(sub); } catch(e) { if(e.statusCode!==404&&e.statusCode!==410) keep.push(sub); } }
   await writeSubscriptions(keep);
@@ -1056,8 +1056,9 @@ async function runBackgroundScan() {
     const poolKey = c => [c.direction,c.setupFamily,c.candleTime,Number(c.entry).toFixed(3),Number(c.sl).toFixed(3)].join('|');
     const uniquePool = list => {
       const seen = new Set();
+      const fields=['direction','setupFamily','tradeHorizon','grade','qualityScore','scanStatus','watchReason','counterTrend','entry','entryLow','entryHigh','sl','tp1','tp2','rr','rr2','candleTime','marketRegime','premiumDiscount','killzone'];
       return list.filter(c => { const k=poolKey(c); if(seen.has(k)) return false; seen.add(k); return true; })
-        .slice(0,12).map(c => ({...c}));
+        .slice(0,12).map(c => ({...Object.fromEntries(fields.filter(k=>c[k]!==undefined).map(k=>[k,c[k]])), scoreBreakdown:(c.scoreBreakdown||[]).filter(x=>x.points!==0).slice(0,4), missingConfluence:(c.missingConfluence||[]).slice(0,4)}));
     };
     const candidatePool=uniquePool(candidates);
     const watchCandidatePool=uniquePool(watchCandidates);
@@ -1100,6 +1101,7 @@ const NEWS_PUSH_GDELT = process.env.NEWS_PUSH_GDELT === 'true';                 
 const OFFICIAL_NEWS_SOURCES = new Set(['Federal Reserve', 'BLS', 'BEA']);
 let forwardRecords = [], forwardLoaded = false, forwardBusy = false, forwardState = { lastEval: null, error: null };
 let calendarState = { events: [], fetchedAt: null, error: null, partialErrors: [], source: 'https://nfs.faireconomy.media/ff_calendar_thisweek.json' };
+let calendarFailureCount = 0, calendarNextRetryAt = 0, calendarRefreshInFlight = null, calendarRetryTimer = null;
 let guardState = { blocked: false, reason: null, spread: null, at: null };
 const newsPushTimes = [];
 
@@ -1133,6 +1135,9 @@ function newsPushAllowed(item) {
 
 // ---- economic calendar (USD high impact) ----------------------------------------
 async function refreshCalendar() {
+  if (calendarRefreshInFlight) return calendarRefreshInFlight;
+  if (Date.now() < calendarNextRetryAt) return calendarState;
+  calendarRefreshInFlight = (async () => {
   // ForexFactory publishes a weekly JSON feed. Do not invent a "nextweek" URL:
   // it returns 404 and previously caused a successful current-week fetch to be marked ERROR.
   const urls = [
@@ -1154,12 +1159,24 @@ async function refreshCalendar() {
     } catch (err) { errors.push(`${u}: ${err.message}`); }
   }
   if (!successfulSource) {
-    calendarState = { ...calendarState, error: errors.join(' | ') || 'calendar feed unavailable', partialErrors: errors };
-    return;
+    calendarFailureCount = Math.min(calendarFailureCount + 1, 5);
+    const backoffMs = Math.min(60 * 60000, 5 * 60000 * (2 ** (calendarFailureCount - 1)));
+    calendarNextRetryAt = Date.now() + backoffMs;
+    if (calendarRetryTimer) clearTimeout(calendarRetryTimer);
+    calendarRetryTimer = setTimeout(() => { calendarRetryTimer = null; refreshCalendar().catch(err => console.error('Calendar retry:', err.message)); }, backoffMs);
+    if (calendarRetryTimer.unref) calendarRetryTimer.unref();
+    calendarState = { ...calendarState, error: errors.join(' | ') || 'calendar feed unavailable', partialErrors: errors, retryAt: new Date(calendarNextRetryAt).toISOString() };
+    console.warn(`Calendar refresh failed; retaining last successful snapshot. Retry in ${Math.round(backoffMs/60000)}m.`);
+    return calendarState;
   }
   const unique = [...new Map(events.map(e => [`${e.t}|${e.title}`, e])).values()].sort((a, b) => a.t - b.t);
   const now = Date.now();
-  calendarState = { ...calendarState, events: unique, source: successfulSource, fetchedAt: new Date().toISOString(), error: null, partialErrors: errors, lastSuccessAt: new Date().toISOString(), horizonDays: 7, fetchedCount: unique.length, fetchedAtMs: now };
+  calendarFailureCount = 0; calendarNextRetryAt = 0;
+  if (calendarRetryTimer) { clearTimeout(calendarRetryTimer); calendarRetryTimer = null; }
+  calendarState = { ...calendarState, events: unique, source: successfulSource, fetchedAt: new Date(now).toISOString(), error: null, partialErrors: errors, lastSuccessAt: new Date(now).toISOString(), horizonDays: 7, fetchedCount: unique.length, fetchedAtMs: now, retryAt: null };
+  return calendarState;
+  })();
+  try { return await calendarRefreshInFlight; } finally { calendarRefreshInFlight = null; }
 }
 
 // ---- forward tester (paper trading of every alert) ---------------------------------
@@ -1449,10 +1466,11 @@ function mergeTrade(incoming) {
   }
   return incoming;
 }
-async function pushToAll(title, body, tag) {
+async function pushToAll(title, body, tag, url = null) {
   if (!VAPID_PUBLIC || !VAPID_PRIVATE || !redisReady()) return 0;
   const subs = await readSubscriptions(); if (!subs.length) return 0;
-  const payload = JSON.stringify({ title, body, tag, requireInteraction: true, data: { url: process.env.FRONTEND_URL || 'https://domog168.github.io/xauusd-trading-monitor/' } });
+  const baseUrl=(process.env.FRONTEND_URL || FRONTEND_URL_PUSH || 'https://domog168.github.io/xauusd-trading-monitor/').replace(/#.*$/,'');
+  const payload = JSON.stringify({ title, body, tag, requireInteraction: true, data: { url: url || baseUrl } });
   let sent = 0; const keep = [];
   for (const sub of subs) {
     try { await webpush.sendNotification(sub, payload, { TTL: 3600, urgency: 'high' }); sent++; keep.push(sub); }
@@ -1698,7 +1716,7 @@ async function refreshNews(force=false) {
       newsSeen=new Set(old); for(const x of items)newsSeen.add(x.id); newsInitialized=true;
     } else {
       const fresh=items.filter(x=>x.id&&!newsSeen.has(x.id));
-      for(const x of fresh){newsSeen.add(x.id);if(x.impact==='HIGH'&&newsPushAllowed(x)) await pushToAll(`NEWS • HIGH IMPACT`,(x.titleKm||x.title).slice(0,180)+' | Preliminary context only','xauusd-news-'+crypto.createHash('sha1').update(x.id).digest('hex').slice(0,20));}
+      for(const x of fresh){newsSeen.add(x.id);if(x.impact==='HIGH'&&newsPushAllowed(x)) await pushToAll(`NEWS • HIGH IMPACT`,(x.titleKm||x.title).slice(0,180)+' | Preliminary context only','xauusd-news-'+crypto.createHash('sha1').update(x.id).digest('hex').slice(0,20),`${FRONTEND_URL_PUSH.replace(/#.*$/,'')}#news`);}
     }
     if(redisReady()) await redisCommand(['SET',NEWS_SEEN_KEY,JSON.stringify([...newsSeen].slice(-500))]).catch(()=>{});
     newsCache={at:Date.now(),items,status:{ok:items.length>0,lastFetch:new Date().toISOString(),errors,translationEnabled:Boolean(GEMINI_API_KEY),translationError:newsCache.status.translationError||null,sourceCount:new Set(items.map(x=>x.source)).size}};

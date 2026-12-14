@@ -4120,7 +4120,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
         const fold = panel && panel.closest("details");
         if (fold) fold.open = true;
         const target = document.getElementById("alert-" + m[1]) || panel;
-        if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (target) { target.scrollIntoView({ behavior: "smooth", block: "center" }); if (target === panel) panel.classList.add("ring-2","ring-neoncyan"); }
       }
       window.addEventListener("hashchange", () => pollBackendScanner().then(focusAlertFromHash));
       async function pollBackendScanner() {
@@ -4216,9 +4216,8 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
   
 
 <style id="conditionalAutoScannerVisibility">
-  /* Keep the background scanner out of the Home layout except when the AI has NO SETUP. */
-  #autoScannerPanel { display: none; }
-  #autoScannerPanel.is-visible-for-no-setup { display: block; }
+  /* V71.4.1: keep scanner history and candidate pools reachable regardless of AI result. */
+  #autoScannerPanel { display: block; }
 </style>
 <script id="conditionalAutoScannerVisibilityScript">
 (function () {
@@ -4233,8 +4232,8 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
       var actionable = /\b(?:BUY|SELL)\s+(?:LIMIT|MARKET)\b/.test(t);
       show = noSetup && !actionable;
     }
-    panel.classList.toggle('is-visible-for-no-setup', show);
-    panel.setAttribute('aria-hidden', show ? 'false' : 'true');
+    panel.classList.remove('is-visible-for-no-setup');
+    panel.setAttribute('aria-hidden', 'false');
   }
   function start() {
     updateScannerVisibility();
