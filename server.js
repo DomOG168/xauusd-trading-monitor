@@ -865,6 +865,19 @@ async function loadAlertHistory() {
   try { const raw=await redisCommand(['GET',ALERT_HISTORY_KEY]); if(raw) alertHistory=JSON.parse(raw); } catch(_) {}
   return alertHistory;
 }
+// V71.4.3: a new M15 candle is not a new signal. Suppress repeats of the same idea.
+const ALERT_MIN_GAP_MS = Number(process.env.ALERT_MIN_GAP_MINUTES || 60) * 60000;    // any direction
+const ALERT_SAME_ZONE_MS = Number(process.env.ALERT_SAME_ZONE_HOURS || 4) * 3600000; // same direction, nearby entry
+const ALERT_SAME_ZONE_USD = Number(process.env.ALERT_SAME_ZONE_USD || 5);
+const isWatch = a => a.scanStatus === 'WATCH_CONFIRMATION_PENDING';
+function isRepeatAlert(c, history, now = Date.now()) {
+  return history.some(a => {
+    if (isWatch(a)) return false;
+    const age = now - Date.parse(a.alertedAt);
+    if (age < ALERT_MIN_GAP_MS) return true;
+    return age < ALERT_SAME_ZONE_MS && a.direction === c.direction && Math.abs(Number(a.entry) - Number(c.entry)) <= ALERT_SAME_ZONE_USD;
+  });
+}
 async function recordAlert(c) {
   await loadAlertHistory();
   const keep=['direction','setupFamily','tradeHorizon','grade','qualityScore','scanStatus','watchReason','counterTrend','riskAdvice','entry','entryLow','entryHigh','sl','tp1','tp2','rr','rr2','marketRegime','missingConfluence','scoreBreakdown','evidence','candleTime'];
@@ -1062,9 +1075,9 @@ async function runBackgroundScan() {
     };
     const candidatePool=uniquePool(candidates);
     const watchCandidatePool=uniquePool(watchCandidates);
-    // V62: push tradable A/B setups; push a WATCH only if its score already reaches Grade B. Grade C never pushes.
-    const pushableWatch=PUSH_WATCH&&watchCandidate&&watchCandidate.qualityScore>=GRADE_B?watchCandidate:null;
-    const alertCandidate=candidate||pushableWatch;
+    // V71.4.3: only setups that pass every blocker are alerted. WATCH ideas stay in the scanner pool.
+    await loadAlertHistory();
+    const alertCandidate=candidates.find(c=>!isRepeatAlert(c,alertHistory))||null;
     backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,candidatePool,watchCandidatePool,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics};
     // V71: paper-trade every candidate (forward tester) and suppress alerts when the market is closed / spread is wide.
     try { if(!marketClosedReason()) await trackForwardCandidates(candidate, watchCandidate); } catch(e) { console.error('V71 forward track:',e.message); }
@@ -1138,6 +1151,14 @@ async function refreshCalendar() {
   if (calendarRefreshInFlight) return calendarRefreshInFlight;
   if (Date.now() < calendarNextRetryAt) return calendarState;
   calendarRefreshInFlight = (async () => {
+  // V71.4.3: reuse the Redis snapshot after a restart so the feed is not hit again (HTTP 429).
+  if (!calendarState.fetchedAt) {
+    try {
+      const raw = await redisCommand(['GET', 'xauusd:calendar']);
+      if (raw) calendarState = { ...calendarState, ...JSON.parse(raw), error: null };
+    } catch (_) {}
+    if (calendarState.fetchedAt && Date.now() - Date.parse(calendarState.fetchedAt) < CALENDAR_REFRESH_MS) return calendarState;
+  }
   // ForexFactory publishes a weekly JSON feed. Do not invent a "nextweek" URL:
   // it returns 404 and previously caused a successful current-week fetch to be marked ERROR.
   const urls = [
@@ -1150,17 +1171,19 @@ async function refreshCalendar() {
       const raw = await fetchText(u, 12000);
       const arr = JSON.parse(raw);
       if (!Array.isArray(arr)) throw new Error('Calendar response was not an array');
-      successfulSource = successfulSource || u;
+      successfulSource = u;
       for (const e of arr) {
         if (String(e.country).toUpperCase() !== 'USD' || String(e.impact).toLowerCase() !== 'high') continue;
         const t = Date.parse(e.date); if (!Number.isFinite(t)) continue;
         events.push({ title: String(e.title || '').slice(0, 120), time: new Date(t).toISOString(), t, forecast: String(e.forecast || ''), previous: String(e.previous || '') });
       }
+      break; // one good copy is enough; the second URL is only a fallback
     } catch (err) { errors.push(`${u}: ${err.message}`); }
   }
   if (!successfulSource) {
     calendarFailureCount = Math.min(calendarFailureCount + 1, 5);
-    const backoffMs = Math.min(60 * 60000, 5 * 60000 * (2 ** (calendarFailureCount - 1)));
+    const rateLimited = errors.some(e => e.includes('HTTP 429'));
+    const backoffMs = Math.min(60 * 60000, (rateLimited ? 30 : 5) * 60000 * (2 ** (calendarFailureCount - 1)));
     calendarNextRetryAt = Date.now() + backoffMs;
     if (calendarRetryTimer) clearTimeout(calendarRetryTimer);
     calendarRetryTimer = setTimeout(() => { calendarRetryTimer = null; refreshCalendar().catch(err => console.error('Calendar retry:', err.message)); }, backoffMs);
@@ -1174,6 +1197,7 @@ async function refreshCalendar() {
   calendarFailureCount = 0; calendarNextRetryAt = 0;
   if (calendarRetryTimer) { clearTimeout(calendarRetryTimer); calendarRetryTimer = null; }
   calendarState = { ...calendarState, events: unique, source: successfulSource, fetchedAt: new Date(now).toISOString(), error: null, partialErrors: errors, lastSuccessAt: new Date(now).toISOString(), horizonDays: 7, fetchedCount: unique.length, fetchedAtMs: now, retryAt: null };
+  try { await redisCommand(['SET', 'xauusd:calendar', JSON.stringify(calendarState), 'EX', 7 * 86400]); } catch (_) {}
   return calendarState;
   })();
   try { return await calendarRefreshInFlight; } finally { calendarRefreshInFlight = null; }
@@ -1924,7 +1948,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname === '/api/background-scanner-status' && req.method === 'GET') {
     await loadAlertHistory();
-    return sendJson(res,200,{...backgroundState,recentAlerts:alertHistory,tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
+    return sendJson(res,200,{...backgroundState,recentAlerts:alertHistory.filter(a=>!isWatch(a)).map(a=>({...a,tradeState:forwardRecords.find(r=>r.sig===[a.direction,a.setupFamily,a.tradeHorizon,a.candleTime].join('|'))?.state||null})),tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
   }
 
   if (pathname === '/api/oanda-backtest' && req.method === 'GET') {
