@@ -16,9 +16,9 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGIN || '')
   .map(value => value.trim().replace(/\/$/, ''))
   .filter(Boolean);
 
-const HOST = process.env.OANDA_ENV === 'live'
+const HOST = process.env.OANDA_HOST || (process.env.OANDA_ENV === 'live'
   ? 'https://api-fxtrade.oanda.com'
-  : 'https://api-fxpractice.oanda.com';
+  : 'https://api-fxpractice.oanda.com');
 
 // Static files that may be served (whitelist only).
 const STATIC = {
@@ -84,12 +84,28 @@ function sendJson(res, status, payload, extraHeaders = {}) {
   res.end(JSON.stringify(payload));
 }
 
+// V71.5: OANDA sometimes answers 429/502/503/504 for a moment (cold start, bursts). Retry with backoff.
+const OANDA_RETRY_DELAYS = [500, 1500, 3500];
+async function fetchWithRetry(url, options, timeoutMs = 12000) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= OANDA_RETRY_DELAYS.length; attempt++) {
+    try {
+      const r = await fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+      if (r.ok || ![429, 500, 502, 503, 504].includes(r.status) || attempt === OANDA_RETRY_DELAYS.length) return r;
+      lastErr = new Error(`OANDA HTTP ${r.status}`); lastErr.status = r.status;
+    } catch (e) { lastErr = e; if (attempt === OANDA_RETRY_DELAYS.length) throw e; }
+    await new Promise(res => setTimeout(res, OANDA_RETRY_DELAYS[attempt]));
+  }
+  throw lastErr;
+}
+const candleCache = new Map();   // `${instrument}|${granularity}|${count}` -> { at, data }
+const CANDLE_STALE_MAX_MS = Number(process.env.CANDLE_STALE_MAX_MINUTES || 10) * 60000;
+
 async function loadPrice() {
   const endpoint = `${HOST}/v3/accounts/${encodeURIComponent(ACCOUNT_ID)}/pricing?instruments=XAU_USD`;
-  const upstream = await fetch(endpoint, {
-    headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' },
-    signal: AbortSignal.timeout(10000)
-  });
+  const upstream = await fetchWithRetry(endpoint, {
+    headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' }
+  }, 10000);
   const body = await upstream.json().catch(() => ({}));
   if (!upstream.ok) {
     const err = new Error(body.errorMessage || body.message || `OANDA API returned HTTP ${upstream.status}`);
@@ -136,18 +152,27 @@ async function loadCandles(granularity, count = 100, instrument = 'XAU_USD') {
   }
   const safeCount = Math.max(100, Math.min(2000, Number(count) || 100));
   const endpoint = `${HOST}/v3/instruments/${instrument}/candles?granularity=${granularity}&count=${safeCount}&price=M`;
-  const upstream = await fetch(endpoint, {
-    headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' },
-    signal: AbortSignal.timeout(12000)
-  });
-  const body = await upstream.json().catch(() => ({}));
-  if (!upstream.ok) {
-    const err = new Error(body.errorMessage || body.message || `OANDA candles returned HTTP ${upstream.status}`);
-    err.status = upstream.status;
+  const cacheKey = `${instrument}|${granularity}|${safeCount}`;
+  // V71.5: retry transient errors; if OANDA stays down, serve the last good candles (flagged stale) for a few minutes.
+  let upstream, body;
+  try {
+    upstream = await fetchWithRetry(endpoint, { headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/json' } }, 12000);
+    body = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      const err = new Error(body.errorMessage || body.message || `OANDA candles returned HTTP ${upstream.status}`);
+      err.status = upstream.status;
+      throw err;
+    }
+  } catch (err) {
+    const hit = candleCache.get(cacheKey);
+    if (hit && Date.now() - hit.at <= CANDLE_STALE_MAX_MS && (!err.status || err.status >= 429)) {
+      return { ...hit.data, stale: true, staleAgeSec: Math.round((Date.now() - hit.at) / 1000), staleReason: err.message };
+    }
     throw err;
   }
-  return {
+  const result = {
     granularity,
+    stale: false,
     candles: (body.candles || []).map(c => ({
       time: c.time,
       complete: Boolean(c.complete),
@@ -158,6 +183,8 @@ async function loadCandles(granularity, count = 100, instrument = 'XAU_USD') {
       volume: Number(c.volume || 0)
     })).filter(c => [c.open,c.high,c.low,c.close].every(Number.isFinite))
   };
+  candleCache.set(cacheKey, { at: Date.now(), data: result });
+  return result;
 }
 
 // V48 background scanner + Web Push. Requires VAPID keys and Upstash Redis
@@ -870,11 +897,12 @@ const ALERT_MIN_GAP_MS = Number(process.env.ALERT_MIN_GAP_MINUTES || 60) * 60000
 const ALERT_SAME_ZONE_MS = Number(process.env.ALERT_SAME_ZONE_HOURS || 4) * 3600000; // same direction, nearby entry
 const ALERT_SAME_ZONE_USD = Number(process.env.ALERT_SAME_ZONE_USD || 5);
 const isWatch = a => a.scanStatus === 'WATCH_CONFIRMATION_PENDING';
+const ALERT_OPPOSITE_GAP_MS = Number(process.env.ALERT_OPPOSITE_GAP_MINUTES || 10) * 60000;  // V71.5: opposite direction only needs a short gap
 function isRepeatAlert(c, history, now = Date.now()) {
   return history.some(a => {
     if (isWatch(a)) return false;
     const age = now - Date.parse(a.alertedAt);
-    if (age < ALERT_MIN_GAP_MS) return true;
+    if (age < (a.direction === c.direction ? ALERT_MIN_GAP_MS : ALERT_OPPOSITE_GAP_MS)) return true;
     return age < ALERT_SAME_ZONE_MS && a.direction === c.direction && Math.abs(Number(a.entry) - Number(c.entry)) <= ALERT_SAME_ZONE_USD;
   });
 }
@@ -903,6 +931,8 @@ async function runBackgroundScan() {
     // Scanner uses OANDA OHLC candles. It is a separate evidence stream
     // from the AI's uploaded TradingView screenshot interpretation.
     const [m15,m30,h1,h4]=await Promise.all(['M15','M30','H1','H4'].map(tf=>loadCandles(tf,250)));
+    // V71.5: if OANDA was down and cached candles were used, keep scanning/displaying but never alert on stale data.
+    const staleFrames=[m15,m30,h1,h4].filter(x=>x.stale).map(x=>x.granularity);
     // V58: silver for SMT divergence (optional; scan continues if unavailable)
     const silverTf={};
     await Promise.all(['M15','M30','H1'].map(tf=>loadCandles(tf,250,'XAG_USD').then(r=>{silverTf[tf]=r.candles;}).catch(()=>{})));
@@ -1077,12 +1107,22 @@ async function runBackgroundScan() {
     const watchCandidatePool=uniquePool(watchCandidates);
     // V71.4.3: only setups that pass every blocker are alerted. WATCH ideas stay in the scanner pool.
     await loadAlertHistory();
-    const alertCandidate=candidates.find(c=>!isRepeatAlert(c,alertHistory))||null;
-    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastError:null,tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,candidatePool,watchCandidatePool,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics};
-    // V71: paper-trade every candidate (forward tester) and suppress alerts when the market is closed / spread is wide.
-    try { if(!marketClosedReason()) await trackForwardCandidates(alertCandidate || candidate, watchCandidate); } catch(e) { console.error('V71 forward track:',e.message); }
+    const alertCandidate=staleFrames.length?null:(candidates.find(c=>!isRepeatAlert(c,alertHistory))||null);
+    updateBlockerEvents(watchCandidates);
+    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastAttempt:new Date().toISOString(),lastError:null,consecutiveErrors:0,dataStale:staleFrames.length>0,staleFrames,blockerStats:computeBlockerStats(),tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,candidatePool,watchCandidatePool,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics};
+    // V71.5: market guard first, then paper-trade with the correct label:
+    //   ALERT   = the user is actually alerted,   REPEAT = tradable but suppressed as a repeat of a recent alert,
+    //   GUARDED = tradable but suppressed (spread / market closed),   BLOCKED / SHADOW_C = watch ideas.
     const guard=alertCandidate?await alertGuard():null;
     if(guard) backgroundState.guard=guard;
+    try {
+      if(!marketClosedReason() && !staleFrames.length) {
+        const repeated=!alertCandidate&&candidate?candidate:null;
+        await trackForwardCandidates({ alerted: alertCandidate, repeated, watch: watchCandidate, guardReason: guard&&guard.blocked?guard.reason:null });
+      }
+    } catch(e) { console.error('V71 forward track:',e.message); }
+    try { await maybePushBlocked(alertCandidate, watchCandidates, guard); } catch(e) { console.error('V71.5 blocked push:',e.message); }
+    persistScanState().catch(()=>{});
     if(alertCandidate && !(guard&&guard.blocked)) {
       const key=`${alertCandidate.scanStatus}:${alertCandidate.direction}:${alertCandidate.tradeHorizon}:${alertCandidate.candleTime}`;
       const persistedKey=await redisCommand(['GET', ALERT_KEY]).catch(()=>null);
@@ -1092,7 +1132,7 @@ async function runBackgroundScan() {
         if(subs.length) { await sendBackgroundPush(alertCandidate); await redisCommand(['SET', ALERT_KEY, key]); lastBackgroundAlertKey=key; }
       }
     }
-  } catch(e) { backgroundState={...backgroundState,enabled:true,lastScan:new Date().toISOString(),lastError:e.message}; console.error('V63 adaptive order-flow scan failed:',e.message); }
+  } catch(e) { backgroundState={...backgroundState,enabled:true,lastAttempt:new Date().toISOString(),lastError:e.message,lastErrorAt:new Date().toISOString(),consecutiveErrors:(backgroundState.consecutiveErrors||0)+1}; console.error('V63 adaptive order-flow scan failed:',e.message); }
   finally { backgroundScanBusy=false; }
 }
 
@@ -1217,20 +1257,21 @@ async function saveForward() {
   }
   try { if (redisReady()) await redisCommand(['SET', FORWARD_KEY, JSON.stringify(forwardRecords), 'EX', 90 * 86400]); } catch (_) {}
 }
-async function trackForwardCandidates(candidate, watchCandidate) {
+async function trackForwardCandidates({ alerted = null, repeated = null, watch = null, guardReason = null } = {}) {
   await loadForward();
   const items = [];
-  if (candidate) items.push({ c: candidate, kind: 'ALERT' });
-  else if (FORWARD_TRACK_SHADOW && watchCandidate) items.push({ c: watchCandidate, kind: watchCandidate.qualityScore >= GRADE_B ? 'BLOCKED' : 'SHADOW_C' });
+  if (alerted) items.push({ c: alerted, kind: guardReason ? 'GUARDED' : 'ALERT', reason: guardReason });
+  else if (repeated) items.push({ c: repeated, kind: 'REPEAT', reason: 'Repeat of a recent alert (same idea on a newer candle)' });
+  else if (FORWARD_TRACK_SHADOW && watch) items.push({ c: watch, kind: watch.qualityScore >= GRADE_B ? 'BLOCKED' : 'SHADOW_C', reason: watch.watchReason || null });
   let changed = false;
-  for (const { c, kind } of items) {
+  for (const { c, kind, reason } of items) {
     const entry = Number(c.entry), sl = Number(c.sl), tp1 = Number(c.tp1);
     if (![entry, sl, tp1].every(Number.isFinite) || entry === sl) continue;
     const sig = [c.direction, c.setupFamily, c.tradeHorizon, c.candleTime].join('|');
     const existing = forwardRecords.find(r => r.sig === sig);
-    if (existing) { if (kind === 'ALERT' && existing.kind !== 'ALERT' && existing.state === 'PENDING') { existing.kind = 'ALERT'; existing.grade = c.grade || existing.grade; existing.score = c.qualityScore; changed = true; } continue; }
+    if (existing) { if (kind === 'ALERT' && existing.kind !== 'ALERT' && existing.state === 'PENDING') { existing.kind = 'ALERT'; existing.grade = c.grade || existing.grade; existing.score = c.qualityScore; existing.reason = null; changed = true; } continue; }
     const now = Date.now();
-    forwardRecords.unshift({ id: `${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`, sig, kind, createdAt: new Date(now).toISOString(), createdMs: now,
+    forwardRecords.unshift({ id: `${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`, sig, kind, reason: reason ? String(reason).slice(0, 300) : null, createdAt: new Date(now).toISOString(), createdMs: now,
       lastT: Math.ceil(now / 300000) * 300000 - 1, expiresAt: now + (FORWARD_EXPIRY_H[c.tradeHorizon] || 6) * 3600000,
       direction: c.direction, family: c.setupFamily, horizon: c.tradeHorizon, grade: c.grade || null, score: c.qualityScore ?? null,
       entry, entryLow: Number(c.entryLow) || entry, entryHigh: Number(c.entryHigh) || entry, sl, tp1, tp2: Number.isFinite(Number(c.tp2)) ? Number(c.tp2) : null,
@@ -1388,6 +1429,112 @@ function runFamilyReplay(rawCandles, h1Raw, h4Raw, granularity = 'M15', spread =
       'A single window of ≤600 candles is a small sample. Past results do not guarantee future results.'],
     trades: trades.slice(-120) };
 }
+
+// ===== V71.5 =====================================================================
+// Reliability + visibility patch (the signal engine is NOT modified):
+//  * keep-alive so the scanner keeps running when nobody has the app open (Render free plan sleeps after 15 min)
+//  * scan snapshot + downtime tracking (UI is never blank after a restart; you can see when the server was asleep)
+//  * blocker statistics + optional push for strong BLOCKED ideas (so a Grade A idea never silently disappears)
+const SERVER_STARTED_AT = Date.now();
+const SCAN_SNAPSHOT_KEY = 'xauusd:v715:scan-snapshot';
+const LAST_SCAN_KEY = 'xauusd:v715:last-scan';
+const KEEPALIVE_URL = (process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, '');
+const KEEPALIVE_ENABLED = process.env.KEEPALIVE !== 'false' && Boolean(KEEPALIVE_URL);
+const KEEPALIVE_MS = Math.max(4, Number(process.env.KEEPALIVE_MINUTES || 9)) * 60000;
+const PUSH_BLOCKED = process.env.PUSH_BLOCKED !== 'false';
+const PUSH_BLOCKED_MIN_SCORE = Number(process.env.PUSH_BLOCKED_MIN_SCORE || GRADE_A);
+const PUSH_BLOCKED_MAX_PER_HOUR = Math.max(1, Number(process.env.PUSH_BLOCKED_MAX_PER_HOUR || 2));
+let keepAliveState = { enabled: KEEPALIVE_ENABLED, url: KEEPALIVE_URL || null, everyMinutes: Math.round(KEEPALIVE_MS / 60000), lastPingAt: null, lastOk: null, lastStatus: null, pings: 0, failures: 0 };
+let downtime = null, lastScanPersistAt = 0, lastSnapshotAt = 0;
+const blockerEvents = new Map(), blockedPushedSigs = new Set(), blockedPushTimes = [];
+
+async function pingKeepAlive() {
+  keepAliveState.lastPingAt = new Date().toISOString(); keepAliveState.pings++;
+  try { const r = await fetch(`${KEEPALIVE_URL}/health`, { headers: { 'User-Agent': 'xauusd-keepalive' }, signal: AbortSignal.timeout(20000) }); keepAliveState.lastOk = r.ok; keepAliveState.lastStatus = r.status; if (!r.ok) keepAliveState.failures++; }
+  catch (e) { keepAliveState.lastOk = false; keepAliveState.lastStatus = e.message; keepAliveState.failures++; }
+}
+function startKeepAlive() {
+  if (!KEEPALIVE_ENABLED) { console.log('V71.5 keep-alive disabled (set RENDER_EXTERNAL_URL or KEEPALIVE_URL to enable).'); return; }
+  setTimeout(pingKeepAlive, Number(process.env.KEEPALIVE_FIRST_DELAY_MS || 30000)).unref();
+  setInterval(pingKeepAlive, KEEPALIVE_MS).unref();
+  console.log(`V71.5 keep-alive: pinging ${KEEPALIVE_URL}/health every ${Math.round(KEEPALIVE_MS / 60000)} minutes.`);
+}
+
+function blockerCategory(reason) {
+  const r = String(reason || '');
+  if (/killzone/i.test(r)) return 'Outside killzone';
+  if (/rollover/i.test(r)) return 'Rollover window';
+  if (/news/i.test(r)) return 'News blackout';
+  if (/counter-trend without/i.test(r)) return 'Counter-trend: no order-flow shift';
+  if (/continuation against/i.test(r)) return 'Continuation against HTF';
+  if (/worst-case.*r:r|worst.*rr/i.test(r)) return 'Worst-case R:R below minimum';
+  if (/worst-case.*risk/i.test(r)) return 'Worst-case risk above cap';
+  if (/grade c/i.test(r)) return 'Grade C (score too low)';
+  if (/order flow not respected/i.test(r)) return 'Order flow not respected';
+  if (/confirmation pending/i.test(r)) return 'Confirmation pending';
+  if (/premium|discount/i.test(r)) return 'Wrong Premium/Discount half';
+  if (/smt/i.test(r)) return 'No SMT divergence';
+  return r.slice(0, 70) || 'Unknown';
+}
+function updateBlockerEvents(watchList = []) {
+  const now = Date.now();
+  for (const w of watchList) {
+    const sig = [w.direction, w.setupFamily, w.tradeHorizon, w.candleTime].join('|');
+    if (blockerEvents.has(sig)) continue;
+    blockerEvents.set(sig, { t: now, score: w.qualityScore ?? 0, cats: [...new Set(String(w.watchReason || '').split(/;\s*/).filter(Boolean).map(blockerCategory))] });
+  }
+  for (const [k, v] of blockerEvents) if (now - v.t > 24 * 3600000) blockerEvents.delete(k);
+}
+function computeBlockerStats() {
+  const counts = new Map(); let nearMiss = 0;
+  for (const v of blockerEvents.values()) {
+    if (v.score < GRADE_B) continue; nearMiss++;
+    for (const c of v.cats) counts.set(c, (counts.get(c) || 0) + 1);
+  }
+  return { windowHours: 24, nearMissIdeas: nearMiss, totalIdeas: blockerEvents.size, reasons: [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([reason, count]) => ({ reason, count })) };
+}
+// A strong idea (score >= PUSH_BLOCKED_MIN_SCORE) that a rule blocked is announced ONCE as a clearly labelled WATCH — never as an order.
+async function maybePushBlocked(alertCandidate, watchList, guard) {
+  if (!PUSH_BLOCKED || alertCandidate || (guard && guard.blocked) || backgroundState.dataStale || marketClosedReason() || !watchList.length) return;
+  const w = watchList.find(x => x.qualityScore >= PUSH_BLOCKED_MIN_SCORE); if (!w) return;
+  const cats = String(w.watchReason || '').split(/;\s*/).filter(Boolean).map(blockerCategory);
+  if (cats.some(c => c === 'Rollover window' || c === 'News blackout')) return;     // nothing useful to act on in these windows
+  const sig = [w.direction, w.setupFamily, w.tradeHorizon, w.candleTime].join('|');
+  if (blockedPushedSigs.has(sig)) return;
+  const now = Date.now(); while (blockedPushTimes.length && now - blockedPushTimes[0] > 3600000) blockedPushTimes.shift();
+  if (blockedPushTimes.length >= PUSH_BLOCKED_MAX_PER_HOUR) return;
+  blockedPushedSigs.add(sig); blockedPushTimes.push(now);
+  if (blockedPushedSigs.size > 200) blockedPushedSigs.delete(blockedPushedSigs.values().next().value);
+  const base = String(FRONTEND_URL_PUSH).replace(/#.*$/, '');
+  await pushToAll(`XAUUSD ${w.direction} WATCH — NOT TRADABLE YET`,
+    `${w.setupFamily} • score ${w.qualityScore} (Grade ${w.grade || '?'}). Blocked: ${[...new Set(cats)].join('; ') || 'rule'}. Zone ${w.entryLow}–${w.entryHigh} • SL ${w.sl} • TP1 ${w.tp1}. Do NOT place an order.`,
+    'xauusd-blocked-' + crypto.createHash('sha1').update(sig).digest('hex').slice(0, 16), `${base}#home`);
+}
+async function persistScanState() {
+  if (!redisReady()) return;
+  const now = Date.now();
+  if (now - lastScanPersistAt >= 120000) { lastScanPersistAt = now; await redisCommand(['SET', LAST_SCAN_KEY, new Date(now).toISOString(), 'EX', 7 * 86400]).catch(() => {}); }
+  if (now - lastSnapshotAt >= 300000) {
+    lastSnapshotAt = now;
+    const keep = ['tradeMode', 'structure', 'orderFlow', 'asianRange', 'marketRegime', 'regimeDetail', 'smtAvailable', 'lastCandidate', 'lastWatchCandidate', 'candidatePool', 'watchCandidatePool', 'blockerStats', 'checkedDirections'];
+    const snap = { snapshotAt: new Date(now).toISOString(), ...Object.fromEntries(keep.filter(k => backgroundState[k] !== undefined).map(k => [k, backgroundState[k]])) };
+    await redisCommand(['SET', SCAN_SNAPSHOT_KEY, JSON.stringify(snap), 'EX', 6 * 3600]).catch(() => {});
+  }
+}
+async function restoreScanState() {
+  if (!redisReady()) return;
+  try {
+    const last = await redisCommand(['GET', LAST_SCAN_KEY]);
+    if (last) { const gapMin = Math.round((Date.now() - Date.parse(last)) / 60000); if (gapMin >= 5) downtime = { from: last, to: new Date().toISOString(), minutes: gapMin }; }
+    const raw = await redisCommand(['GET', SCAN_SNAPSHOT_KEY]);
+    if (raw && !backgroundState.lastScan) {
+      const snap = JSON.parse(raw);
+      delete snap.lastCandidate; delete snap.candidatePool;   // a tradable setup from before the restart must never look live
+      backgroundState = { ...backgroundState, ...snap, enabled: true, restored: true };
+    }
+  } catch (_) {}
+}
+const serverInfo = () => ({ startedAt: new Date(SERVER_STARTED_AT).toISOString(), uptimeSec: Math.round((Date.now() - SERVER_STARTED_AT) / 1000) });
 
 // ===== V51 server-side trade monitor =====================================
 // The browser sends the current signal to /api/active-trade. This watcher then
@@ -1648,15 +1795,23 @@ let newsCache = { at: 0, items: [], status: { ok: false, lastFetch: null, errors
 let newsSeen = new Set();
 let newsInitialized = false;
 let newsPollBusy = false;
+let newsSourcesHealth = [];
+const newsSourceCache = new Map();
 function decodeXml(s='') { return String(s).replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n))); }
 function stripHtml(s='') { return decodeXml(String(s).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim()); }
 function xmlTag(block, tag) { const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`,'i'); const m=String(block).match(re); return m?stripHtml(m[1].replace(/<!\[CDATA\[|\]\]>/g,'')):''; }
 function classifyNewsImpact(text='') {
   const t=String(text).toLowerCase();
   // Whole-word matching prevents 'war' in forward/software/reward and 'gold' in Goldman.
-  const high=/(\bcpi\b|\bpce\b|\bnon[- ]?farm\b|\bnfp\b|\bpayrolls?\b|\bfomc\b|\bfederal reserve\b|\binterest rate\b|\bpowell\b|\binflation\b|\bunemployment\b|\bwar\b|\bsanctions?\b|\binvasion\b|\bceasefire\b|\btariffs?\b)/i.test(t);
-  const med=/(\bgold\b|\bbullion\b|\bdollar\b|\busd\b|\btreasur(y|ies)\b|\byields?\b|\bcentral bank\b|\bchina\b|\btrade deal\b|\boil\b|\bopec\b|\bgdp\b|\bretail sales\b)/i.test(t);
-  return high?'HIGH':med?'MEDIUM':'LOW';
+  // V71.5: "Federal Reserve" alone is NOT high impact (enforcement actions, bank approvals ...). Only policy / data / geopolitics are.
+  const routineFed=/(enforcement actions?|consent order|civil money penalt|approves? (the )?(application|proposal)|bank holding compan|termination of (the )?enforcement|announces? (the )?(approval|final order)|formal agreement)/i.test(t);
+  const monetary=/(\bfomc\b|federal open market committee|\bpowell\b|interest rates?\b|\bfed funds\b|federal funds|monetary policy|rate (cut|hike|decision)|\bbeige book\b|\bdot plot\b|balance sheet|\bfed (minutes|chair)\b)/i.test(t);
+  const data=/(\bcpi\b|\bpce\b|\bnon[- ]?farm\b|\bnfp\b|\bpayrolls?\b|\binflation\b|unemployment rate|jobless claims)/i.test(t);
+  const geo=/(\bwar\b|\bsanctions?\b|\binvasion\b|\bceasefire\b|\btariffs?\b|\bmissiles?\b)/i.test(t);
+  const med=/(\bgold\b|\bbullion\b|\bxau(usd)?\b|\bdollar\b|\busd\b|\bdxy\b|\btreasur(y|ies)\b|\byields?\b|\bcentral bank\b|\bfederal reserve\b|\bfed\b|\bchina\b|\btrade deal\b|\boil\b|\bopec\b|\bgdp\b|\bretail sales\b)/i.test(t);
+  if(/major economic indicators|latest numbers/i.test(t)) return 'MEDIUM';   // BLS summary page, not a release
+  if(routineFed&&!monetary) return 'LOW';
+  return (monetary||data||geo)?'HIGH':med?'MEDIUM':'LOW';
 }
 function newsSentiment(text='') {
   const t=String(text).toLowerCase();
@@ -1682,10 +1837,43 @@ async function fetchRssNews(name,url,category) {
   }).filter(Boolean);
 }
 async function fetchGdeltNews() {
-  const q=encodeURIComponent('(gold OR XAUUSD OR Federal Reserve OR inflation OR US dollar OR Treasury yields OR central bank)');
-  const url=`https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=ArtList&format=json&maxrecords=30&sort=DateDesc`;
-  const data=JSON.parse(await fetchText(url));
-  return (data.articles||[]).map(a=>{try{const u=new URL(a.url);if(!['http:','https:'].includes(u.protocol))return null;return {id:u.href,title:a.title||'',summary:'',url:u.href,source:a.domain||'GDELT',category:'MARKETS',publishedAt:a.seendate?new Date(a.seendate.slice(0,4)+'-'+a.seendate.slice(4,6)+'-'+a.seendate.slice(6,8)+'T'+a.seendate.slice(8,10)+':'+a.seendate.slice(10,12)+':'+a.seendate.slice(12,14)+'Z').toISOString():null};}catch{return null;}}).filter(x=>x&&x.title&&x.url);
+  // V71.5: quoted phrases, English only, last 2 days; surface the real error text when GDELT answers with HTML/plain text.
+  const q=encodeURIComponent('(gold OR XAUUSD OR "Federal Reserve" OR inflation OR "US dollar" OR "Treasury yields" OR "central bank") sourcelang:english');
+  const url=`https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=ArtList&format=json&maxrecords=40&sort=DateDesc&timespan=2d`;
+  const txt=await fetchText(url,12000); let data;
+  try { data=JSON.parse(txt); } catch { throw new Error('non-JSON answer: '+String(txt).replace(/\s+/g,' ').slice(0,90)); }
+  return (data.articles||[]).map(a=>{try{const u=new URL(a.url);if(!['http:','https:'].includes(u.protocol))return null;
+    const d=String(a.seendate||''); const iso=/^\d{8}T\d{6}Z$/.test(d)?`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}T${d.slice(9,11)}:${d.slice(11,13)}:${d.slice(13,15)}Z`:null;
+    return {id:u.href,title:a.title||'',summary:'',url:u.href,source:a.domain||'GDELT',category:'MARKETS',publishedAt:iso};}catch{return null;}}).filter(x=>x&&x.title);
+}
+const NEWS_RELEVANT=/(\bgold\b|\bbullion\b|\bxau|\bdollar\b|\busd\b|\bdxy\b|\bfed\b|federal reserve|\bfomc\b|powell|inflation|\bcpi\b|\bpce\b|payroll|jobs report|yields?\b|treasur|interest rates?|central bank|tariff|sanction|geopolit|\bwar\b|ceasefire|\boil\b|\bopec\b|recession|\bgdp\b)/i;
+// Google News RSS: reliable, free, fresh. <title> is "Headline - Publisher"; <source> holds the publisher.
+async function fetchGoogleNews(name,query,category) {
+  const url=`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
+  const xml=await fetchText(url,12000);
+  const blocks=[...xml.matchAll(/<item\b[\s\S]*?<\/item>/gi)].map(x=>x[0]).slice(0,25);
+  return blocks.map(b=>{
+    let title=xmlTag(b,'title'); const link=xmlTag(b,'link'); const pub=xmlTag(b,'source'); const ts=Date.parse(xmlTag(b,'pubDate'));
+    if(!title||!link) return null;
+    if(pub&&title.endsWith(' - '+pub)) title=title.slice(0,-(pub.length+3));
+    let safeUrl; try { safeUrl=new URL(link).href; if(!/^https?:/.test(safeUrl)) return null; } catch { return null; }
+    return {id:safeUrl,title,summary:'',url:safeUrl,source:pub||name,category,publishedAt:Number.isFinite(ts)?new Date(ts).toISOString():null};
+  }).filter(Boolean);
+}
+async function fetchRelevantRss(name,url,category) { return (await fetchRssNews(name,url,category)).filter(x=>NEWS_RELEVANT.test(x.title+' '+x.summary)); }
+function buildNewsJobs() {
+  return [
+    {name:'Google News · Gold',minMs:480000,fn:()=>fetchGoogleNews('Google News','gold price OR XAUUSD OR bullion when:2d','MARKETS')},
+    {name:'Google News · Fed/Rates',minMs:480000,fn:()=>fetchGoogleNews('Google News','"Federal Reserve" OR FOMC OR Powell OR "interest rate" when:2d','FED')},
+    {name:'Google News · Dollar/Yields',minMs:480000,fn:()=>fetchGoogleNews('Google News','"US dollar" OR "Treasury yields" OR DXY when:2d','MARKETS')},
+    {name:'Google News · Inflation/Jobs',minMs:480000,fn:()=>fetchGoogleNews('Google News','CPI OR PCE OR payrolls OR inflation OR "jobs report" when:2d','ECONOMIC')},
+    {name:'GDELT',minMs:300000,fn:()=>fetchGdeltNews()},
+    {name:'Federal Reserve',fn:()=>fetchRssNews('Federal Reserve','https://www.federalreserve.gov/feeds/press_all.xml','FED')},
+    {name:'BLS',fn:()=>fetchRssNews('BLS','https://www.bls.gov/feed/bls_latest.rss','ECONOMIC')},
+    {name:'BEA',fn:()=>fetchRssNews('BEA','https://www.bea.gov/news/rss.xml','ECONOMIC')},
+    {name:'FXStreet',fn:()=>fetchRelevantRss('FXStreet','https://www.fxstreet.com/rss/news','MARKETS')},
+    {name:'CNBC',fn:()=>fetchRelevantRss('CNBC','https://www.cnbc.com/id/100003114/device/rss/rss.html','MARKETS')},
+  ];
 }
 const NEWS_TRANSLATION_PREFIX = 'xauusd:v70:translation:';
 const translationMemory = new Map();
@@ -1723,16 +1911,19 @@ async function refreshNews(force=false) {
   if(!force&&Date.now()-newsCache.at<NEWS_CACHE_MS) return newsCache;
   newsPollBusy=true; const errors=[];
   try {
-    const jobs=[
-      ['GDELT',()=>fetchGdeltNews()],
-      ['Federal Reserve',()=>fetchRssNews('Federal Reserve','https://www.federalreserve.gov/feeds/press_all.xml','FED')],
-      ['BLS',()=>fetchRssNews('BLS','https://www.bls.gov/feed/bls_latest.rss','ECONOMIC')],
-      ['BEA',()=>fetchRssNews('BEA','https://www.bea.gov/news/rss.xml','ECONOMIC')]
-    ];
-    const settled=await Promise.allSettled(jobs.map(x=>x[1]())); let items=[];
-    settled.forEach((r,i)=>{if(r.status==='fulfilled')items.push(...r.value);else errors.push(`${jobs[i][0]}: ${r.reason?.message||'unavailable'}`);});
+    const jobs=buildNewsJobs().map(j=>[j.name,async()=>{
+      const hit=newsSourceCache.get(j.name);
+      if(!force&&hit&&Date.now()-hit.at<(j.minMs||0)) return hit.items;
+      const items=await j.fn(); newsSourceCache.set(j.name,{at:Date.now(),items}); return items;
+    }]);
+    const settled=await Promise.allSettled(jobs.map(x=>x[1]())); let items=[]; const sources=[];
+    settled.forEach((r,i)=>{
+      if(r.status==='fulfilled'){ items.push(...r.value); const newest=r.value.map(x=>Date.parse(x.publishedAt)||0).sort((a,b)=>b-a)[0]||0; sources.push({name:jobs[i][0],ok:true,count:r.value.length,newestAt:newest?new Date(newest).toISOString():null,error:null}); }
+      else { const msg=r.reason?.message||'unavailable'; errors.push(`${jobs[i][0]}: ${msg}`); sources.push({name:jobs[i][0],ok:false,count:0,newestAt:null,error:msg}); }
+    });
+    newsSourcesHealth=sources;
     const dedup=new Map(); for(const x of items){const k=x.url||x.title;if(!dedup.has(k))dedup.set(k,x);} 
-    items=[...dedup.values()].sort((a,b)=>(Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0)).slice(0,40);
+    items=[...dedup.values()].sort((a,b)=>(Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0)).slice(0,60);
     for(const x of items){const text=x.title+' '+x.summary;x.impact=classifyNewsImpact(text);x.sentiment=newsSentiment(text);x.timeICT=x.publishedAt?new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Phnom_Penh',dateStyle:'medium',timeStyle:'short'}).format(new Date(x.publishedAt))+' ICT':'Time unavailable';}
     await translateNewsBatch(items);
     if(!newsInitialized){
@@ -1743,7 +1934,7 @@ async function refreshNews(force=false) {
       for(const x of fresh){newsSeen.add(x.id);if(x.impact==='HIGH'&&newsPushAllowed(x)) await pushToAll(`NEWS • HIGH IMPACT`,(x.titleKm||x.title).slice(0,180)+' | Preliminary context only','xauusd-news-'+crypto.createHash('sha1').update(x.id).digest('hex').slice(0,20),`${FRONTEND_URL_PUSH.replace(/#.*$/,'')}#news`);}
     }
     if(redisReady()) await redisCommand(['SET',NEWS_SEEN_KEY,JSON.stringify([...newsSeen].slice(-500))]).catch(()=>{});
-    newsCache={at:Date.now(),items,status:{ok:items.length>0,lastFetch:new Date().toISOString(),errors,translationEnabled:Boolean(GEMINI_API_KEY),translationError:newsCache.status.translationError||null,sourceCount:new Set(items.map(x=>x.source)).size}};
+    newsCache={at:Date.now(),items,status:{ok:items.length>0,lastFetch:new Date().toISOString(),errors,sources:newsSourcesHealth,newestAt:items.map(x=>Date.parse(x.publishedAt)||0).sort((a,b)=>b-a)[0]?new Date(items.map(x=>Date.parse(x.publishedAt)||0).sort((a,b)=>b-a)[0]).toISOString():null,translationEnabled:Boolean(GEMINI_API_KEY),translationError:newsCache.status.translationError||null,sourceCount:new Set(items.map(x=>x.source)).size}};
   } catch(e){newsCache.status={...newsCache.status,ok:false,lastFetch:new Date().toISOString(),errors:[...errors,e.message]};}
   finally{newsPollBusy=false;}
   return newsCache;
@@ -1790,7 +1981,8 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       service: 'oanda-xauusd-api',
       credentialsConfigured: Boolean(TOKEN && ACCOUNT_ID),
-      environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo'
+      environment: process.env.OANDA_ENV === 'live' ? 'live' : 'demo',
+      uptimeSec: Math.round(process.uptime())
     });
   }
 
@@ -1948,7 +2140,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname === '/api/background-scanner-status' && req.method === 'GET') {
     await loadAlertHistory();
-    return sendJson(res,200,{...backgroundState,recentAlerts:alertHistory.filter(a=>!isWatch(a)).map(a=>({...a,tradeState:forwardRecords.find(r=>r.sig===[a.direction,a.setupFamily,a.tradeHorizon,a.candleTime].join('|'))?.state||null})),tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
+    return sendJson(res,200,{...backgroundState,server:serverInfo(),keepAlive:keepAliveState,downtime,recentAlerts:alertHistory.filter(a=>!isWatch(a)).map(a=>({...a,tradeState:(r=>r?(r.state==='CLOSED'?(r.result||'CLOSED'):r.state):null)(forwardRecords.find(r=>r.sig===[a.direction,a.setupFamily,a.tradeHorizon,a.candleTime].join('|')))})),tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
   }
 
   if (pathname === '/api/oanda-backtest' && req.method === 'GET') {
@@ -2008,10 +2200,10 @@ const server = http.createServer(async (req, res) => {
     if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '30' });
     await loadForward();
     const slim = r => ({ id: r.id, kind: r.kind, createdAt: r.createdAt, direction: r.direction, family: r.family, horizon: r.horizon, grade: r.grade, score: r.score, entry: r.entry, sl: r.sl, tp1: r.tp1, tp2: r.tp2,
-      rr: r.rr, counterTrend: r.counterTrend, state: r.state, result: r.result, r: r.r, filledAt: r.filledAt || null, closedAt: r.closedAt || null, expiresAt: new Date(r.expiresAt).toISOString() });
+      rr: r.rr, counterTrend: r.counterTrend, reason: r.reason || null, state: r.state, result: r.result, r: r.r, filledAt: r.filledAt || null, closedAt: r.closedAt || null, expiresAt: new Date(r.expiresAt).toISOString() });
     return sendJson(res, 200, { ok: true, asOf: new Date().toISOString(), persistent: redisReady(), eval: forwardState, guard: guardState, stats: forwardStats(forwardRecords),
       records: forwardRecords.slice(0, 80).map(slim),
-      notes: ['Paper trading of every alert: M5 candles, modelled spread, same-candle SL/TP = SL first.', 'ALERT = tradable Grade A/B. BLOCKED = score reached Grade B but a rule blocked it. SHADOW_C = Grade C.',
+      notes: ['Paper trading of every alert: M5 candles, modelled spread, same-candle SL/TP = SL first.', 'ALERT = you were alerted (Grade A/B, all rules passed). BLOCKED = score reached Grade B but a rule blocked it (reason shown). SHADOW_C = Grade C. REPEAT = same idea on a newer candle (not alerted). GUARDED = suppressed by spread/market guard.',
         redisReady() ? 'Results are stored in Redis.' : 'Redis is NOT configured: results are lost when Render restarts.', 'Fewer than 30 closed trades = LOW sample; do not trust the percentages yet.'] });
   }
   if (pathname === '/api/calendar' && req.method === 'GET') {
@@ -2069,5 +2261,6 @@ server.listen(PORT, '0.0.0.0', () => {
   refreshNews().catch(e=>console.error('V70 initial news fetch:',e.message)); setInterval(()=>refreshNews(true).catch(e=>console.error('V70 news refresh:',e.message)),NEWS_CACHE_MS).unref(); console.log('V70 Newswire scheduled every 180 seconds.');
   refreshCalendar().catch(()=>{}); setInterval(()=>refreshCalendar().catch(()=>{}),CALENDAR_REFRESH_MS).unref(); console.log(`V71 economic calendar refresh every ${Math.round(CALENDAR_REFRESH_MS/60000)} minutes; stale after ${Math.round(CALENDAR_STALE_MS/60000)} minutes.`);
   if (TOKEN) { setTimeout(()=>evaluateForward(),15000).unref(); setInterval(()=>evaluateForward(),60000).unref(); console.log('V71 forward tester evaluates every 60 seconds.'); }
-  if (TOKEN) { backgroundState.enabled=true; runBackgroundScan(); setInterval(runBackgroundScan, SCAN_INTERVAL_MS).unref(); console.log('V48 background scanner scheduled every 60 seconds.'); }
+  startKeepAlive();
+  if (TOKEN) { backgroundState.enabled=true; restoreScanState().finally(() => runBackgroundScan()); setInterval(runBackgroundScan, SCAN_INTERVAL_MS).unref(); console.log('V48 background scanner scheduled every 60 seconds.'); }
 });

@@ -4127,6 +4127,38 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
         if (target) { target.scrollIntoView({ behavior: "smooth", block: "center" }); if (target === panel) panel.classList.add("ring-2","ring-neoncyan"); }
       }
       window.addEventListener("hashchange", () => pollBackendScanner().then(focusAlertFromHash));
+      // V71.5: show WHY nothing alerted, whether the server was asleep, and keep-alive status.
+      function fmtAgo(sec) { sec = Math.max(0, Math.round(sec)); return sec < 90 ? sec + "s" : sec < 5400 ? Math.round(sec / 60) + " នាទី" : (sec / 3600).toFixed(1) + " ម៉ោង"; }
+      function renderScannerHealth(st) {
+        const ict = (iso) => new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Asia/Phnom_Penh", hour: "2-digit", minute: "2-digit" });
+        const rows = [];
+        if (st.keepAlive) {
+          rows.push(st.keepAlive.enabled
+            ? `<div>🟢 Keep-alive ON — Server ping ខ្លួនឯងរៀងរាល់ ${esc(st.keepAlive.everyMinutes)} នាទី${st.keepAlive.lastOk === false ? ' <span class="text-instamber">(ping ចុងក្រោយបរាជ័យ)</span>' : ""}</div>`
+            : `<div class="text-instamber">⚠ Keep-alive OFF — បើ Render ជា Free plan វានឹងគេងពេលគ្មានអ្នកបើក App ហើយ Auto Scan ឈប់។ សូមកំណត់ UptimeRobot ឬ GitHub Action (មើល README)។</div>`);
+        }
+        if (st.server) rows.push(`<div class="text-gray-500">Server ចាប់ផ្តើម ${fmtAgo(st.server.uptimeSec)} មុន</div>`);
+        if (st.downtime) rows.push(`<div class="text-instamber">⏸ Server ធ្លាប់ឈប់/គេង ${esc(st.downtime.minutes)} នាទី (${ict(st.downtime.from)} → ${ict(st.downtime.to)} ICT) — Setup ក្នុងចន្លោះនេះមិនត្រូវបាន Scan ទេ។</div>`);
+        if (st.restored && !st.lastScan) rows.push(`<div class="text-gray-400">ទិន្នន័យ Snapshot (ទើបចាប់ផ្តើមឡើងវិញ) — កំពុងរង់ចាំ Scan ថ្មី…</div>`);
+        if (st.dataStale) rows.push(`<div class="text-instamber">⚠ OANDA មិនឆ្លើយ — ប្រើ Candle ចាស់ (${esc((st.staleFrames || []).join(", "))}); Alert ត្រូវបានផ្អាកដរាបណា Data មិនថ្មី។</div>`);
+        const bs = st.blockerStats;
+        if (bs && bs.nearMissIdeas > 0) {
+          rows.push(`<div class="mt-1 text-white font-bold">Setup ល្អ (≥ Grade B) ដែលត្រូវ Block ក្នុង 24 ម៉ោង៖ ${esc(bs.nearMissIdeas)}</div><div class="text-gray-300">${(bs.reasons || []).map((x) => esc(x.reason) + " ×" + esc(x.count)).join(" · ") || "--"}</div>`);
+        } else if (bs) {
+          rows.push(`<div class="text-gray-500">24 ម៉ោងចុងក្រោយ៖ គ្មាន Setup ពិន្ទុ ≥ Grade B ដែលត្រូវ Block (ទីផ្សារមិនមានគំរូច្បាស់)។</div>`);
+        }
+        return rows.length ? `<div class="rounded-lg bg-obsidian p-2 text-[10px] space-y-1 text-gray-300">${rows.join("")}</div>` : "";
+      }
+      function notifyNewCandidate(st) {
+        const c = st && st.lastCandidate; if (!c || st.dataStale) return;
+        const sig = [c.direction, c.setupFamily, c.tradeHorizon, c.candleTime].join("|");
+        let seen = null; try { seen = localStorage.getItem("v715:seenSig"); } catch (_) {}
+        if (seen === sig) return;
+        try { localStorage.setItem("v715:seenSig", sig); } catch (_) {}
+        if (seen === null) return;                       // first run on this device: do not announce an old setup
+        if (typeof showToast === "function") showToast(`🔔 ${c.direction} ${c.setupFamily} Grade ${c.grade || "?"} — Entry ${fmtP(c.entryLow)}–${fmtP(c.entryHigh)} · SL ${fmtP(c.sl)} · TP1 ${fmtP(c.tp1)}`);
+        try { navigator.vibrate && navigator.vibrate([120, 80, 120]); } catch (_) {}
+      }
       async function pollBackendScanner() {
         const guidance = document.getElementById("scannerGuidance");
         const lastEl = document.getElementById("scannerLastUpdate");
@@ -4148,15 +4180,20 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           });
           const ageSec = st.lastScan ? Math.round((Date.now() - Date.parse(st.lastScan)) / 1000) : null;
           const stale = ageSec === null || ageSec > 180;
+          const lastGoodTxt = st.lastScan ? new Date(st.lastScan).toLocaleTimeString("en-GB", { timeZone: "Asia/Phnom_Penh" }) + " ICT" : (st.snapshotAt ? "snapshot " + new Date(st.snapshotAt).toLocaleTimeString("en-GB", { timeZone: "Asia/Phnom_Penh" }) + " ICT" : "--");
           if (!st.enabled && !st.lastScan) {
             setScanBadge("NOT RUNNING", "red");
             if (guidance) guidance.textContent = "Backend scanner មិនទាន់ដំណើរការ។ ពិនិត្យ OANDA_API_KEY / OANDA_ACCOUNT_ID ក្នុង Render ឬ Render កំពុងគេង (Free plan)។";
           } else if (st.lastError) {
-            setScanBadge("SCAN ERROR", "red");
-            if (guidance) guidance.textContent = "Scan error៖ " + st.lastError;
+            const n = Number(st.consecutiveErrors || 1);
+            setScanBadge(n >= 3 ? "SCAN ERROR" : "RETRYING", n >= 3 ? "red" : "amber");
+            if (guidance) guidance.textContent = `Scan error៖ ${st.lastError} — ព្យាយាមម្តងទៀតរៀងរាល់ 60 វិនាទី (បរាជ័យជាប់ ${n} ដង)។ ទិន្នន័យខាងក្រោមគឺពី Scan ជោគជ័យចុងក្រោយ (${lastGoodTxt})។`;
           } else if (st.rollover) {
             setScanBadge("ROLLOVER", "red");
             if (guidance) guidance.textContent = "ម៉ោង Rollover (16:45–18:15 NY) — Signal ត្រូវបានបិទ ព្រោះ Spread ធំ។";
+          } else if (st.restored && !st.lastScan) {
+            setScanBadge("STARTING", "gray");
+            if (guidance) guidance.textContent = "Server ទើបចាប់ផ្តើមឡើងវិញ — កំពុងធ្វើ Scan ដំបូង។ ទិន្នន័យ Structure/Order Flow ខាងក្រោមគឺពី Snapshot មុន Restart។";
           } else if (st.lastCandidate) {
             setScanBadge(`GRADE ${st.lastCandidate.grade || "?"} SETUP`, "green");
             if (guidance) guidance.textContent = "Backend រកឃើញ Setup ដែលអាច Trade បាន។ សូមពិនិត្យ Chart មុនចូល Order។";
@@ -4171,7 +4208,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           }
           if (detail) {
             const a = st.asianRange;
-            detail.innerHTML =
+            detail.innerHTML = renderScannerHealth(st) +
               renderCandidate(st.lastCandidate, "TRADABLE SETUP") +
               renderCandidate(st.lastWatchCandidate, `WATCH (មិនទាន់ Trade)${st.lastWatchCandidate?.grade ? " • Grade " + st.lastWatchCandidate.grade : ""}`) +
               ((st.candidatePool || []).filter(c => !(st.lastCandidate && c.direction===st.lastCandidate.direction && c.setupFamily===st.lastCandidate.setupFamily && c.candleTime===st.lastCandidate.candleTime)).length ? `<details class="rounded-lg bg-obsidian/70 p-2"><summary class="cursor-pointer text-[10px] font-bold text-neoncyan">OTHER VALID STRATEGY CANDIDATES (${(st.candidatePool || []).length})</summary>${(st.candidatePool || []).filter(c => !(st.lastCandidate && c.direction===st.lastCandidate.direction && c.setupFamily===st.lastCandidate.setupFamily && c.candleTime===st.lastCandidate.candleTime)).map((c,i)=>renderCandidate(c, `Candidate ${i+1} • ${c.setupFamily}`)).join("")}</details>` : "") +
@@ -4179,7 +4216,8 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
               `<div class="text-[10px] font-bold text-white pt-1">ALERT ចុងក្រោយ (Push)</div>` + renderAlertHistory(st.recentAlerts) +
               `<div class="text-[10px] text-gray-400">Mode ${esc(st.tradeMode || "--")} • Regime ${esc(st.marketRegime || "--")} • SMT ${st.smtAvailable?.length ? "ON" : "OFF"}${a ? ` • Asian ${fmtP(a.low)}–${fmtP(a.high)}${a.sweptHigh ? " (high swept)" : ""}${a.sweptLow ? " (low swept)" : ""}` : ""} • Push ${st.pushConfigured ? "ON" : "OFF"}</div>`;
           }
-          if (lastEl) lastEl.textContent = "Last backend scan: " + (st.lastScan ? new Date(st.lastScan).toLocaleTimeString("en-GB", { timeZone: "Asia/Phnom_Penh" }) + ` ICT (${ageSec}s ago)` : "--");
+          notifyNewCandidate(st);
+          if (lastEl) lastEl.textContent = "Last successful scan: " + (st.lastScan ? new Date(st.lastScan).toLocaleTimeString("en-GB", { timeZone: "Asia/Phnom_Penh" }) + ` ICT (${fmtAgo(ageSec)} ago)` : "--") + (st.lastAttempt && st.lastError ? ` · last attempt failed ${fmtAgo((Date.now() - Date.parse(st.lastAttempt)) / 1000)} ago` : "");
         } catch (err) {
           setScanBadge("BACKEND OFFLINE", "red");
           if (guidance) guidance.textContent = "មិនអាចភ្ជាប់ Backend បាន៖ " + err.message + " (Render Free plan ត្រូវការ ~1 នាទីដើម្បីភ្ញាក់)";
@@ -4302,7 +4340,15 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
   const badge=(v)=>{const c=v==='HIGH'?'border-red-500/40 bg-red-500/10 text-red-300':v==='MEDIUM'?'border-amber-500/40 bg-amber-500/10 text-amber-300':'border-white/10 bg-white/5 text-gray-400';return `<span class="px-2 py-1 rounded-lg border ${c} text-[10px] font-extrabold">${esc(v)}</span>`;};
   const sent=(label,v)=>{const up=v==='BULLISH',dn=v==='BEARISH';const c=up?'border-emerald-500/40 bg-emerald-500/10 text-emerald-400':dn?'border-rose-500/40 bg-rose-500/10 text-rose-400':'border-white/10 bg-white/5 text-gray-400';return `<span class="px-2 py-1 rounded-lg border ${c} text-[10px] font-bold">${label} ${up?'▲':dn?'▼':'•'} ${esc(v)}</span>`;};
   function render(){const host=$('newsList');if(!host)return;let a=all;if(filter==='MOVERS')a=a.filter(x=>x.impact==='HIGH');else if(filter!=='ALL')a=a.filter(x=>x.impact===filter);if(!a.length){host.innerHTML='<div class="rounded-xl border border-white/10 p-4 text-sm text-gray-400">មិនមានព័ត៌មានក្នុង Filter នេះទេ។</div>';return;}host.innerHTML=a.map(x=>`<article class="rounded-xl bg-black/25 border border-white/10 p-3 sm:p-4 space-y-2"><div class="flex flex-wrap items-center gap-2">${badge(x.impact)}<span class="text-[10px] uppercase tracking-wider text-gray-400">${esc(x.category||'MARKETS')}</span><span class="text-[10px] text-gray-500">${esc(x.timeICT||'Time unavailable')}</span></div><h3 class="font-bold text-white text-sm sm:text-base">${esc(x.titleKm||x.title)}</h3>${x.titleKm?`<p class="text-xs text-gray-500">${esc(x.title)}</p>`:''}<p class="text-xs sm:text-sm text-gray-400">${esc(x.summaryKm||x.summary||'មិនមានសេចក្ដីសង្ខេបពីប្រភព។')}</p><div class="flex flex-wrap gap-2">${sent('Gold',x.sentiment?.gold||'NEUTRAL')}${sent('USD',x.sentiment?.usd||'NEUTRAL')}</div><div class="flex items-center justify-between gap-2 pt-2 border-t border-white/5"><span class="text-[10px] text-gray-500">${esc(x.source||'News source')}</span>${/^https?:\/\//i.test(String(x.url||''))?`<a class="text-xs text-instamber font-bold underline" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Original Source ↗</a>`:''}</div></article>`).join('');}
-  async function load(force=false){if(busy)return;busy=true;const status=$('newsLiveStatus');try{const url=api()+(force?'/api/news-refresh':'/api/news');const r=await fetch(url,force?{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}:{cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.error||`HTTP ${r.status}`);all=Array.isArray(d.items)?d.items:[];render();if(status)status.textContent=`● LIVE · ${all.length} headlines · Updated ${new Date(d.updatedAt||Date.now()).toLocaleTimeString('en-GB',{timeZone:'Asia/Phnom_Penh'})} ICT`;const ts=$('newsTranslationStatus');if(ts)ts.textContent=d.translationEnabled?'Khmer AI translation enabled':'Khmer AI translation: GEMINI_API_KEY មិនទាន់កំណត់';}catch(e){if(status)status.textContent='FEED ERROR · '+e.message;if(!$('newsList').children.length)$('newsList').innerHTML='<div class="rounded-xl border border-rose-500/20 p-4 text-sm text-rose-300">មិនអាចទាញ News Feed បាន។ សូមពិនិត្យ Backend/Internet។</div>';}finally{busy=false;}}
+  function renderNewsSources(st){
+    let host=$('newsSources'); if(!host){const ref=$('newsTranslationStatus')||$('newsLiveStatus'); if(!ref)return; host=document.createElement('div'); host.id='newsSources'; host.className='mt-2 text-[10px] text-gray-400 space-y-1'; ref.insertAdjacentElement('afterend',host);}
+    const src=Array.isArray(st.sources)?st.sources:[];
+    const line=src.map(x=>x.ok?'<span class="text-emerald-400">✓ '+esc(x.name)+' '+x.count+'</span>':'<span class="text-rose-400" title="'+esc(x.error||'')+'">✗ '+esc(x.name)+'</span>').join(' · ');
+    const newest=st.newestAt?Date.parse(st.newestAt):0, ageH=newest?(Date.now()-newest)/3600000:null;
+    const warn=ageH!==null&&ageH>12?'<div class="text-amber-300">⚠ ព័ត៌មានថ្មីបំផុតចាស់ '+Math.round(ageH)+' ម៉ោង — ប្រភពខ្លះប្រហែលមិនឆ្លើយតប (មើល ✗ ខាងលើ)។ ចុងសប្តាហ៍ព័ត៌មានតិចជាធម្មតា។</div>':'';
+    host.innerHTML=(line?'<div>ប្រភព៖ '+line+'</div>':'')+warn;
+  }
+  async function load(force=false){if(busy)return;busy=true;const status=$('newsLiveStatus');try{const url=api()+(force?'/api/news-refresh':'/api/news');const r=await fetch(url,force?{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}:{cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.error||`HTTP ${r.status}`);all=Array.isArray(d.items)?d.items:[];render();if(status)status.textContent=`● LIVE · ${all.length} headlines · Updated ${new Date(d.updatedAt||Date.now()).toLocaleTimeString('en-GB',{timeZone:'Asia/Phnom_Penh'})} ICT`;const ts=$('newsTranslationStatus');if(ts)ts.textContent=d.translationEnabled?'Khmer AI translation enabled':'Khmer AI translation: GEMINI_API_KEY មិនទាន់កំណត់';renderNewsSources(d.status||{});}catch(e){if(status)status.textContent='FEED ERROR · '+e.message;if(!$('newsList').children.length)$('newsList').innerHTML='<div class="rounded-xl border border-rose-500/20 p-4 text-sm text-rose-300">មិនអាចទាញ News Feed បាន។ សូមពិនិត្យ Backend/Internet។</div>';}finally{busy=false;}}
   $('newsFilters')?.addEventListener('click',e=>{const b=e.target.closest('button[data-filter]');if(!b)return;filter=b.dataset.filter;document.querySelectorAll('.news-filter').forEach(x=>{x.classList.toggle('active',x===b);x.classList.toggle('border-instamber/50',x===b);x.classList.toggle('text-instamber',x===b);x.classList.toggle('text-gray-400',x!==b);});render();});
   $('newsRefresh')?.addEventListener('click',()=>load(true));
   $('newsEnablePush')?.addEventListener('click',async()=>{if(typeof enableTradeNotifications==='function')await enableTradeNotifications();else alert('Push Notification function is unavailable.');});
@@ -4360,7 +4406,8 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
     const st=r.state==='CLOSED'?(r.result==='WIN'?'<span class="text-instgreen">WIN +'+fmt(r.r)+'R</span>':r.result==='LOSS'?'<span class="text-instred">LOSS −1R</span>':'<span class="text-instamber">TIMEOUT '+fmt(r.r)+'R</span>'):
       r.state==='FILLED'?'<span class="text-neoncyan">OPEN</span>':r.state==='PENDING'?'<span class="text-instamber">PENDING</span>':'<span class="text-gray-400">'+esc(r.state)+'</span>';
     const t=new Date(r.createdAt).toLocaleString('en-GB',{timeZone:'Asia/Phnom_Penh',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
-    return '<div class="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-obsidian px-2 py-1 text-[10px]"><span><span class="text-gray-500">'+esc(t)+'</span> <b class="'+dir+'">'+esc(r.direction)+'</b> '+esc(r.family)+' <span class="text-gray-500">'+esc(r.kind)+(r.grade?' · '+esc(r.grade):'')+'</span></span><span>'+st+'</span></div>';
+    const why = r.reason && r.kind !== 'ALERT' ? '<div class="w-full text-[9px] text-gray-500">⛔ '+esc(r.reason)+'</div>' : '';
+    return '<div class="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-obsidian px-2 py-1 text-[10px]"><span><span class="text-gray-500">'+esc(t)+'</span> <b class="'+dir+'">'+esc(r.direction)+'</b> '+esc(r.family)+' <span class="text-gray-500">'+esc(r.kind)+(r.grade?' · '+esc(r.grade):'')+'</span></span><span>'+st+'</span>'+why+'</div>';
   }
   async function loadForward(){
     try{
@@ -4368,12 +4415,13 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
       const g=j.guard||{};
       $('v71Guard').innerHTML=(g.blocked?'<span class="text-instred font-bold">⛔ Alert ត្រូវបានផ្អាក៖ '+esc(g.reason)+'</span>':'<span class="text-instgreen font-bold">✅ Market Guard OK</span>')+(g.spread!=null?' · Spread $'+fmt(g.spread):'')+' · Forward eval: '+(j.eval&&j.eval.lastEval?new Date(j.eval.lastEval).toLocaleTimeString('en-GB',{timeZone:'Asia/Phnom_Penh'})+' ICT':'--')+(j.eval&&j.eval.error?' <span class="text-instred">('+esc(j.eval.error)+')</span>':'')+(j.persistent?'':' · <span class="text-instamber">Redis មិនទាន់កំណត់ — លទ្ធផលបាត់ពេល Render restart</span>');
       const a=j.stats.alerts;
-      $('v71Fwd').innerHTML='<div class="grid grid-cols-2 md:grid-cols-5 gap-2">'+
+      const noAlertHint=a.tracked===0?'<div class="mb-2 rounded-lg border border-instamber/30 bg-instamber/10 p-2 text-[10px] text-instamber">ALERTS TRACKED = 0 មានន័យថាមិនទាន់មាន Setup ណាដែលបានជូនដំណឹងអ្នកទេ — Setup ដែលរកឃើញទាំងអស់ត្រូវ <b>BLOCKED</b> (មើលហេតុផល ⛔ ក្នុងបញ្ជីខាងក្រោម និងក្នុង Scanner)។ BLOCKED មិនមែនជា Order ទេ ប៉ុន្តែ Grade A នឹងមាន Push "WATCH — NOT TRADABLE YET" មួយដង។</div>':'';
+      $('v71Fwd').innerHTML=noAlertHint+'<div class="grid grid-cols-2 md:grid-cols-5 gap-2">'+
         [['ALERTS TRACKED',a.tracked],['CLOSED',a.closed],['WIN RATE',pct(a.winRate)],['AVG R',fmt(a.avgR)],['TOTAL R',fmt(a.totalR)]].map(x=>'<div class="rounded-lg bg-obsidian p-2"><div class="text-[9px] text-gray-400">'+x[0]+'</div><div class="text-xs font-bold text-white">'+x[1]+'</div></div>').join('')+'</div>'+
         statsTable('តាម Strategy (Alerts)',j.stats.byFamily)+statsTable('តាម Grade (Alerts)',j.stats.byGrade)+statsTable('Trend vs Counter-trend',j.stats.byTrendRelation)+statsTable('តាមទិស',j.stats.byDirection)+
-        statsTable('ប្រៀបធៀបតម្រង (ALERT = Grade A/B · BLOCKED = ពិន្ទុល្អតែត្រូវរារាំង · SHADOW_C = Grade C)',j.stats.byKind)+
+        statsTable('ប្រៀបធៀបប្រភេទ (ALERT = បានជូនដំណឹង · BLOCKED = ពិន្ទុល្អតែត្រូវរារាំង · SHADOW_C = Grade C · REPEAT = ដដែលលើ Candle ថ្មី · GUARDED = Spread/ទីផ្សារបិទ)',j.stats.byKind)+
         '<div class="mt-2 text-[10px] text-gray-500">'+(j.notes||[]).map(esc).join(' · ')+'</div>';
-      $('v71FwdRecords').innerHTML=(j.records||[]).slice(0,12).map(recRow).join('')||'<div class="text-[11px] text-gray-500">មិនទាន់មាន Alert ត្រូវបានតាមដានទេ។</div>';
+      $('v71FwdRecords').innerHTML=(j.records||[]).slice(0,15).map(recRow).join('')||'<div class="text-[11px] text-gray-500">មិនទាន់មាន Alert ត្រូវបានតាមដានទេ។</div>';
     }catch(e){ $('v71Fwd').textContent='Forward Test មិនទាន់ដំណើរការ៖ '+e.message; $('v71Guard').textContent='Backend មិនឆ្លើយតប៖ '+e.message; }
   }
 

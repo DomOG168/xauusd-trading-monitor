@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test tests/engine.test.js tests/smoke.test.js"
+    "test": "node --test tests/engine.test.js tests/smoke.test.js tests/oanda-retry.test.js"
   },
   "engines": {
     "node": ">=18"

@@ -1,3 +1,18 @@
+# V71.5 RELIABILITY + VISIBILITY PATCH (based on V71.4.3 — Signal Engine មិនត្រូវបានកែប្រែ: Scan 200 ដងលើទិន្នន័យដូចគ្នា លទ្ធផលដូចគ្នា 200/200)
+
+បញ្ហាដែលអ្នកឃើញ → ដំណោះស្រាយ
+- "SCAN ERROR — OANDA candles returned HTTP 504" + Structure UNKNOWN: OANDA ឆ្លើយ 429/5xx ជាបណ្តោះអាសន្ន។ ឥឡូវ Retry 3 ដង (0.5s/1.5s/3.5s) ហើយបើ OANDA ដាច់យូរ ប្រើ Candle ចុងក្រោយ (≤ 10 នាទី) ដោយដាក់ស្លាក stale — Scan នៅដំណើរការ តែ **មិនផ្ញើ Alert លើ Data ចាស់**។ ទិន្នន័យ Scan ចុងក្រោយ (Structure/Order Flow/Candidates) ត្រូវរក្សាទុកក្នុង Redis ហើយ restore ពេល Server ចាប់ផ្តើម → UI មិនទទេទៀត។
+- "Last backend scan: 17s ago" ទាំងដែល Scan Error: Bug — ពេល Scan បរាជ័យ Code ធ្លាប់ដាក់ម៉ោង "ជោគជ័យ" ថ្មី។ ឥឡូវ lastScan = ជោគជ័យពិត; lastAttempt/lastErrorAt/consecutiveErrors ដាច់ដោយឡែក។
+- Auto Scan ស្កេនតែពេលបើក App: Render Free ដេកក្រោយ 15 នាទីគ្មាន traffic។ ឥឡូវ (1) Server ping ខ្លួនឯង /health រៀងរាល់ 9 នាទី (RENDER_EXTERNAL_URL), (2) GitHub Action .github/workflows/keepalive.yml (កំណត់ Variable BACKEND_URL), (3) សូមបន្ថែម UptimeRobot ឥតគិតថ្លៃ (ដែលអាចដាស់ Server ដែលដេករួច)។ UI បង្ហាញ Keep-alive ON/OFF, Server ចាប់ផ្តើមកាលណា, និង "Server ធ្លាប់ដេក N នាទី (ម៉ោង→ម៉ោង)" ដើម្បីដឹងថា Setup ក្នុងចន្លោះនោះមិនត្រូវបាន Scan។
+- Paper Trading រកឃើញ BUY តែមិនលោតជូនដំណឹង: Setup នោះ Grade A/B តែ **ត្រូវ BLOCKED** (ឧ. ក្រៅ Killzone / Counter-trend គ្មាន Order-flow Shift / R:R អាក្រក់បំផុតក្នុង Zone < 1.5)។ V71.4.3 មិន Push Setup ដែលត្រូវ Block (ដើម្បីកុំរំខាន) ហើយ Forward record មិនបង្ហាញហេតុផល។ ឥឡូវ: (1) Forward record រក្សា **ហេតុផល ⛔** និងបង្ហាញក្នុង Tools, (2) Scanner បង្ហាញ "Setup ល្អដែលត្រូវ Block ក្នុង 24 ម៉ោង + ហេតុផលញឹកញាប់", (3) Setup Score ≥ GRADE_A ដែលត្រូវ Block នឹង Push **មួយដង** ជា "WATCH — NOT TRADABLE YET" (អតិបរមា 2/ម៉ោង; PUSH_BLOCKED=false ដើម្បីបិទ; មិន Push ពេល Rollover/News), (4) ពេល App បើក មាន Toast + rung ពេលមាន Setup ថ្មី។
+- Bug ក្នុងស្ថិតិ Forward Test: Setup ដែលត្រូវកាត់ចោលជា "Repeat" ឬ "Spread/ទីផ្សារបិទ" ធ្លាប់ត្រូវរាប់ជា ALERT (បំប៉ោងស្ថិតិ និងស្ទួន Trade ដដែល)។ ឥឡូវមាន Kind ថ្មី REPEAT និង GUARDED ដាច់ដោយឡែក; ALERT = Setup ដែលអ្នកទទួលបានជូនដំណឹងពិតប៉ុណ្ណោះ។
+- Badge លទ្ធផលក្នុង Alert history: Server ផ្ញើ state=CLOSED ហើយ UI មិនស្គាល់ → Trade បិទមិនមាន badge។ ឥឡូវផ្ញើ WIN/LOSS/TIMEOUT។
+- Bug គ្រោះថ្នាក់: Cooldown 60 នាទីរារាំង Alert **គ្រប់ទិស** — ឧ. មាន BUY Alert រួច Reversal SELL ក្នុង 1 ម៉ោងត្រូវលាក់ ខណៈអ្នកកំពុងកាន់ BUY។ ឥឡូវ Cooldown 60 នាទីសម្រាប់ទិសដដែល; ទិសផ្ទុយរង់ចាំត្រឹម 10 នាទី (ALERT_OPPOSITE_GAP_MINUTES)។
+- News "មិនមានអីថ្មី": ប្រភពភាគច្រើនគឺ Fed/BLS/BEA (ចេញយឺត) ហើយ GDELT ប្រហែលមិនឆ្លើយ (Query គ្មានសញ្ញាសម្រង់ + Error ត្រូវលាក់)។ ឥឡូវបន្ថែម Google News RSS ×4 (Gold, Fed/Rates, Dollar/Yields, Inflation/Jobs), FXStreet, CNBC, កែ GDELT (phrase, 2 ថ្ងៃ, បង្ហាញ error ពិត), កំណត់ចន្លោះ Refresh ក្នុងមួយប្រភព, ហើយ UI បង្ហាញ **ប្រភពនីមួយៗ ✓/✗** + ព្រមានបើព័ត៌មានថ្មីបំផុតចាស់ > 12 ម៉ោង។ ⚠ ប្រភពថ្មីមិនទាន់សាកល្បងជាមួយអ៊ីនធឺណិតពិត (sandbox គ្មាន) — ពិនិត្យ ✓/✗ ក្រោយ Deploy។
+- ការចាត់ថ្នាក់ HIGH ខុស: "Federal Reserve Board issues enforcement actions…" ជា HIGH → ឥឡូវ LOW (HIGH តែ FOMC/Rate/Powell/CPI/Payrolls/Tariff/War ជាដើម); "Major Economic Indicators Latest Numbers" = MEDIUM។
+
+Tests: 29 (បន្ថែម: OANDA 504 retry, stale-cache, keep-alive, alert cooldown, blocked push, news classification, Google News parser, forward kinds)។
+
 # V71.3.2 — UI / Data Consistency Patch (2026-12-14)
 
 - កែ Header Navigation ឱ្យមានកម្ពស់ និងទីតាំងស្មើគ្នានៅ Home/News/Tools/Lesson លើ Mobile។

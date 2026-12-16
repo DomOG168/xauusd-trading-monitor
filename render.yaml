@@ -48,6 +48,18 @@ services:
         value: "false"
       - key: NEWS_EVENTS
         sync: false
+      - key: KEEPALIVE
+        value: "true"
+      - key: KEEPALIVE_MINUTES
+        value: "9"
+      - key: PUSH_BLOCKED
+        value: "true"
+      - key: PUSH_BLOCKED_MAX_PER_HOUR
+        value: "2"
+      - key: CANDLE_STALE_MAX_MINUTES
+        value: "10"
+      - key: ALERT_OPPOSITE_GAP_MINUTES
+        value: "10"
       - key: MAX_SPREAD
         value: "1.0"
       - key: MARKET_HOLIDAYS

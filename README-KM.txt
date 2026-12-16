@@ -134,3 +134,12 @@ PATCH V71 — មើល CHANGELOG-KM.md (Forward Test, Risk Manager, Calendar, R
 1) កំណត់ Redis (Upstash) ក្នុង Render ដើម្បីរក្សា Forward Test/Alert history។
 2) កំណត់ API_SECRET ក្នុង Render (ស្រេចចិត្ត) ហើយ ALLOWED_ORIGIN ត្រូវមាន GitHub Pages របស់អ្នក។
 3) Trade Demo 4–6 សប្តាហ៍ ហើយមើល Forward Test: Strategy/Grade ណាមាន Avg R > 0 ជាមួយ ≥ 30 Trade។
+
+
+PATCH V71.5 — KEEP-ALIVE (សំខាន់បំផុតសម្រាប់ Auto Scan 24/7)
+Render Free ដេកក្រោយ 15 នាទីគ្មាន traffic ហើយនឹងមិនអាចភ្ញាក់ដោយខ្លួនឯងបានទេ។ ធ្វើទាំង 2 ជំហាន៖
+1) UptimeRobot (ឥតគិតថ្លៃ): uptimerobot.com → Add New Monitor → HTTP(s) → URL = https://<service>.onrender.com/health → Interval 5 minutes។
+2) GitHub Action (បម្រុង): GitHub repo → Settings → Secrets and variables → Actions → Variables → New repository variable: BACKEND_URL = https://<service>.onrender.com (គ្មាន / ចុងក្រោយ)។ Workflow "keepalive" ដំណើរការរៀងរាល់ 10 នាទី។
+3) Server ping ខ្លួនឯងរៀងរាល់ 9 នាទី (បើក default) — ចាំបាច់ប៉ុន្តែមិនគ្រប់គ្រាន់ម្នាក់ឯងទេ។
+ចំណាំ៖ Render Free មាន 750 ម៉ោង/ខែ — Service មួយដំណើរការ 24/7 = 744 ម៉ោង (ល្មម) ប៉ុន្តែបើមាន Free Service ច្រើននឹងអស់។ ពិនិត្យក្នុង App: Home → Auto Market Scanner → "Keep-alive ON" និង "Server ធ្លាប់ដេក".
+ពិនិត្យ News: App → NEWS → បន្ទាត់ "ប្រភព: ✓/✗"។
