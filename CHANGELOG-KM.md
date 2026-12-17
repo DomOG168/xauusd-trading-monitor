@@ -1,13 +1,3 @@
-# V71.5.1 — Gemini Analysis Reliability Fix
-
-- កែ Gemini Model សម្រាប់ Chart Analysis ឱ្យប្រើ `gemini-2.5-flash` ជា Primary និង `gemini-2.5-flash-lite` ជា Fallback។ មុននេះ Frontend hardcode `gemini-3.5-flash-lite` មួយគត់ ខណៈ Render កំណត់ `GEMINI_MODEL=gemini-2.5-flash` សម្រាប់ News ប៉ុណ្ណោះ។
-- បន្ថែម Retry មានកំណត់ 1 ដងក្នុងមួយ Model សម្រាប់ Rate Limit/Overload/Network/Timeout ដែលអាចសាកម្ដងទៀតបាន។ មិនបន្ថែម AI call បន្ទាប់ពីទទួលបានចម្លើយជោគជ័យទេ។
-- បើ Model ទាំងពីរបរាជ័យ ការវិភាគនៅតែបង្ហាញ `ANALYSIS FAILED` និងព័ត៌មានបច្ចេកទេស; មិនបម្លែងទៅជា `NO SETUP` និងមិនបង្កើត Signal ក្លែងក្លាយ។
-- មិនកែ Strategy detectors, BUY/SELL rules, Entry/SL/TP, Risk cap ឬ OANDA execution validation ទេ។
-- Verification: `node --check server.js` PASS; inline JavaScript 8 blocks PASS; engine tests 19/19 PASS។ Integration tests មិនអាចចាប់ Server បានក្នុង sandbox ព្រោះ `web-push` dependency មិនទាន់អាចដំឡើងបាន (npm install timeout)។ មិនបាន Live-test Gemini API ឬ Render Production។
-
----
-
 # V71.5 RELIABILITY + VISIBILITY PATCH (based on V71.4.3 — Signal Engine មិនត្រូវបានកែប្រែ: Scan 200 ដងលើទិន្នន័យដូចគ្នា លទ្ធផលដូចគ្នា 200/200)
 
 បញ្ហាដែលអ្នកឃើញ → ដំណោះស្រាយ

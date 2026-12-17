@@ -3397,7 +3397,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         modelName,
         parts,
         responseSchema,
-        maxRetries = 1,
+        maxRetries = 0,
       ) {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
         const loadingText = document.getElementById("visionLoadingText");
@@ -3447,7 +3447,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
               /high demand|overloaded|unavailable|quota|rate/i.test(errMsg);
 
             if (isHighDemand && attempt < maxRetries) {
-              await sleep(1200 * (attempt + 1));
+              await sleep(600 * (attempt + 1));
               continue;
             }
             throw new Error(errMsg);
@@ -3463,7 +3463,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
               throw new Error(`${modelName} មិនបានឆ្លើយតបក្នុងរយៈពេល 45 វិនាទី (Timeout)។`);
             }
             if (attempt < maxRetries && (err instanceof TypeError || /network|fetch failed|temporar/i.test(String(err?.message || "")))) {
-              await sleep(1200 * (attempt + 1));
+              await sleep(700);
               continue;
             }
             throw err;
@@ -3957,10 +3957,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
           })),
         ];
 
-        // V71.5.1: use the same stable primary model configured in Render for News,
-        // then try the lighter Flash model if the primary model is unavailable/quota-limited.
-        // A transient failure gets one bounded retry per model; no extra AI call is made on success.
-        const modelsToTry = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+        const modelsToTry = ["gemini-3.5-flash-lite"]; // single primary model; avoid exhausted Gemini 3.8 daily quota
         // Start candle context fetch while Gemini analyses the uploaded charts; never wait for it to finish.
         const oandaPrefetchPromise = currentAnalysisMode === "keylevels" ? Promise.resolve() : ensureOandaCandles(true);
 
@@ -3977,7 +3974,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
                 modelName,
                 parts,
                 responseSchema,
-                1,
+                0,
               );
               selectedModelName = modelName;
               break;
