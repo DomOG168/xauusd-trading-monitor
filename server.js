@@ -231,6 +231,14 @@ function calcAtr(candles, period = 14) {
 }
 // V59 SMC structure. Swing pivots (5/5) are VALID only after a pullback that trades through the pivot
 // candle's opposite extreme. BOS = break with the trend, CHoCH = first break against it (candle CLOSE).
+// V72.1: structural stop clearance accounts for normal spread and volatility.
+// This is a buffer only; it never overrides MAX_RISK_PRICE (oversized risk is rejected).
+function structuralStopBuffer(candles) {
+  const atr=calcAtr(candles,14);
+  const spread=Math.max(0,Number(process.env.MAX_SPREAD||1));
+  return Number.isFinite(atr)&&atr>0 ? Math.max(0.05,spread*0.75,atr*0.08) : Math.max(0.05,spread*0.75);
+}
+
 function marketStructure(candles, swing=5) {
   const a=confirmedCandles(candles).slice(-200); if(a.length<40) return {trend:'UNKNOWN',lastEvent:null,swingHigh:null,swingLow:null};
   const n=a.length, pivots=[];
@@ -613,10 +621,20 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
   }
   // TP1 = nearest opposing liquidity. TP2 is optional and must be realistically reachable;
   // never use a remote H4 pivot merely because it is the farthest available swing.
-  const target=pools.length?(direction==='BUY'?Math.min(...pools):Math.max(...pools)):null;
-  const farthest=pools.length?(direction==='BUY'?Math.max(...pools):Math.min(...pools)):null;
+  const ordered=[...new Set(pools)].sort((x,y)=>direction==='BUY'?x-y:y-x);
+  // Ignore liquidity already taken after its pivot formed. Walk outward until the
+  // first reachable opposing pool satisfies minimum R:R; never invent a remote TP.
+  const eligible=ordered.filter(level=>{
+    const sourceSets=[a,...opposingCandles].map(confirmedCandles);
+    const matches=sourceSets.flatMap(cs=>pivotLevels(cs,direction==='BUY'?'high':'low',2,2)
+      .filter(p=>Math.abs(p.price-level)<0.001)
+      .map(p=>({cs,p}))); 
+    return matches.length>0 && matches.every(({cs,p})=>!cs.slice(p.index+1).some(c=>direction==='BUY'?c.high>=level:c.low<=level));
+  });
+  const target=eligible.find(level=>Math.abs(level-entry)/risk>=MIN_RR);
+  const farthest=eligible.length?(direction==='BUY'?Math.max(...eligible):Math.min(...eligible)):null;
   if(!Number.isFinite(target)) return null;
-  const rr=Math.abs(target-entry)/risk; if(rr<MIN_RR) return null;
+  const rr=Math.abs(target-entry)/risk;
   const atr=calcAtr(a,14); if(!Number.isFinite(atr)||atr<=0) return null;
   const tp1Distance=Math.abs(target-entry);
   const tp1TooFar=tp1Distance>4*atr || rr>6;
@@ -672,7 +690,8 @@ function detectSetup(candles, direction, opposingCandles=[]) {
   if(mssIndex<0) return null;
   const poi=findFreshPoi(a,direction,Math.max(2,displacementIndex),n-1,displacementIndex);
   if(!poi) return null;
-  const sl=direction==='BUY'?Math.min(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.low))-0.05:Math.max(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.high))+0.05;
+  const slBuf=structuralStopBuffer(a);
+  const sl=direction==='BUY'?Math.min(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.low))-slBuf:Math.max(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.high))+slBuf;
   const candidate=buildCandidate(a,direction,poi,sl,opposingCandles,['LIQUIDITY_REVERSAL','Liquidity wick sweep','Post-sweep displacement','MSS candle close']);
   if(!candidate) return null;
   candidate.dispTickVolRatio=tickVolumeRatio(a,displacementIndex); candidate.sweepBarsAgo=n-1-sweepIndex; candidate.mssBarsAgo=n-1-mssIndex; candidate.sweepTime=sweep.time; candidate.candleTime=a[mssIndex].time;
@@ -811,7 +830,8 @@ function detectContinuationSetup(candles, direction, opposingCandles=[]) {
   if(impulse<0) return null;
   const poi=findFreshPoi(a,direction,Math.max(2,impulse),n-1,impulse); if(!poi) return null;
   const structure=a.slice(Math.max(0,impulse-30),impulse+1);
-  const sl=direction==='BUY'?Math.min(...structure.map(c=>c.low))-0.05:Math.max(...structure.map(c=>c.high))+0.05;
+  const slBuf=structuralStopBuffer(a);
+  const sl=direction==='BUY'?Math.min(...structure.map(c=>c.low))-slBuf:Math.max(...structure.map(c=>c.high))+slBuf;
   const candidate=buildCandidate(a,direction,poi,sl,opposingCandles,['TREND_CONTINUATION','Trend structure + directional BOS','Displacement close beyond confirmed swing']);
   if(!candidate) return null;
   candidate.dispTickVolRatio=tickVolumeRatio(a,impulse); candidate.bosLevel=Number(brokenLevel.toFixed(3)); candidate.mssBarsAgo=n-1-impulse; candidate.candleTime=a[impulse].time;
@@ -1065,9 +1085,11 @@ async function runBackgroundScan() {
           if(primary.poiBarsAgo>18) blockers.push(`POI aging (${primary.poiBarsAgo} bars) — WATCH until a fresher POI forms`);
           if(primary.entryGap>1.25*primary.atr) blockers.push(`POI is ${primary.entryGap.toFixed(2)} away (${(primary.entryGap/primary.atr).toFixed(2)} ATR) — WATCH, do not chase`);
           if(primary.tp1TooFar) blockers.push(`TP1 liquidity is too distant (${(primary.tp1Distance/primary.atr).toFixed(2)} ATR / ${primary.rr.toFixed(1)}R) — WATCH until a nearer realistic objective forms`);
+          // V72.1: Premium/Discount is mandatory for executable entries in both modes.
+          // Discovery remains adaptive: an otherwise valid candidate is retained as WATCH.
+          if(pdOk===false) blockers.push(primary.direction==='BUY'?'BUY entry is in Premium':'SELL entry is in Discount');
           if(TRADE_MODE==='STRICT') {
             if(opposingHtf&&!ALLOW_COUNTERTREND) blockers.push('Counter-trend vs H4/H1 bias');
-            if(pdOk===false) blockers.push(primary.direction==='BUY'?'BUY entry is in Premium':'SELL entry is in Discount');
             if(REQUIRE_KILLZONE&&!(killzone==='LONDON_KILLZONE'||killzone==='NEW_YORK_KILLZONE')) blockers.push('Outside London/New York killzone');
             if(poiFailedAfterMss) blockers.push('Order flow not respected after MSS');
             if(REQUIRE_SMT&&fam==='LIQUIDITY_REVERSAL'&&!smt?.divergence) blockers.push('No XAU/XAG SMT divergence');
@@ -1114,7 +1136,7 @@ async function runBackgroundScan() {
     // V71.5: market guard first, then paper-trade with the correct label:
     //   ALERT   = the user is actually alerted,   REPEAT = tradable but suppressed as a repeat of a recent alert,
     //   GUARDED = tradable but suppressed (spread / market closed),   BLOCKED / SHADOW_C = watch ideas.
-    const guard=alertCandidate?await alertGuard():null;
+    const guard=alertCandidate?await alertGuard(alertCandidate):null;
     if(guard) backgroundState.guard=guard;
     try {
       if(!marketClosedReason() && !staleFrames.length) {
@@ -1175,15 +1197,27 @@ function marketClosedReason(date = new Date()) {
   if (p.weekday === 'Fri' && p.hour >= 17) return 'Weekend — market closed';
   return null;
 }
-async function alertGuard() {
-  let reason = marketClosedReason(), spread = null;
+async function alertGuard(candidate=null) {
+  let reason = marketClosedReason(), spread = null, bid=null, ask=null;
   if (!reason) {
     try {
-      const q = await getPrice(); spread = Number((Number(q.ask) - Number(q.bid)).toFixed(3));
-      if (Number.isFinite(spread) && spread > MAX_SPREAD) reason = `Spread too wide (${spread} > ${MAX_SPREAD})`;
-    } catch (_) { /* never suppress alerts only because the quote failed */ }
+      // Force a fresh OANDA quote for execution checks; candle close is not an executable price.
+      cache={at:0,payload:null};
+      const q = await loadPrice(); bid=Number(q.bid); ask=Number(q.ask);
+      spread = Number((ask-bid).toFixed(3));
+      if (!Number.isFinite(spread)||spread<0) reason='Invalid live OANDA spread';
+      else if (spread > MAX_SPREAD) reason = `Spread too wide (${spread} > ${MAX_SPREAD})`;
+      if (!reason && candidate) {
+        const entry=Number(candidate.entry), low=Number(candidate.entryLow), high=Number(candidate.entryHigh);
+        if (![entry,low,high].every(Number.isFinite) || low>high || entry<low || entry>high) reason='Invalid POI entry zone';
+        else if (candidate.direction==='BUY' && !(entry<ask)) reason='BUY LIMIT is not below live Ask';
+        else if (candidate.direction==='SELL' && !(entry>bid)) reason='SELL LIMIT is not above live Bid';
+        else if (candidate.direction==='BUY' && !(Number(candidate.sl)<low && Number(candidate.tp1)>entry)) reason='BUY SL/TP structure invalid';
+        else if (candidate.direction==='SELL' && !(Number(candidate.sl)>high && Number(candidate.tp1)<entry)) reason='SELL SL/TP structure invalid';
+      }
+    } catch (e) { reason=`Live OANDA quote unavailable — push suppressed (${e.message})`; }
   }
-  guardState = { blocked: Boolean(reason), reason, spread, at: new Date().toISOString() };
+  guardState = { blocked: Boolean(reason), reason, spread, bid, ask, at: new Date().toISOString() };
   return guardState;
 }
 function newsPushAllowed(item) {
@@ -1785,6 +1819,19 @@ async function entryTouchedSince(t, isBuy) {
   const side = isBuy ? 'ask' : 'bid';
   return (body.candles || []).some(c => { const x = c[side]; if (!x) return false; return isBuy ? Number(x.l) <= t.entry : Number(x.h) >= t.entry; });
 }
+async function tradeExitWicksSince(t, isBuy) {
+  const from=encodeURIComponent(t.filledAt||t.updatedAt||t.createdAt||new Date(Date.now()-6*3600000).toISOString());
+  const comp=isBuy?'B':'A'; // long exits on Bid; short exits on Ask
+  const r=await fetch(`${HOST}/v3/instruments/XAU_USD/candles?granularity=M5&price=${comp}&count=500&from=${from}`,{headers:{Authorization:`Bearer ${TOKEN}`,Accept:'application/json'},signal:AbortSignal.timeout(10000)});
+  const body=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(body.errorMessage||`OANDA M5 exit-wick HTTP ${r.status}`);
+  const side=isBuy?'bid':'ask';
+  let hitSL=false,hitTP=false;
+  for(const c of body.candles||[]){const x=c[side];if(!x)continue;const lo=Number(x.l),hi=Number(x.h);if(!Number.isFinite(lo)||!Number.isFinite(hi))continue;
+    if(isBuy){if(lo<=t.sl)hitSL=true;if(hi>=t.tp)hitTP=true;}else{if(hi>=t.sl)hitSL=true;if(lo<=t.tp)hitTP=true;}
+  }
+  return {hitSL,hitTP};
+}
 async function watchActiveTrade() {
   const t = serverTrade;
   if (tradeWatchBusy || !t || !TOKEN || !ACCOUNT_ID) return;
@@ -1808,7 +1855,7 @@ async function watchActiveTrade() {
         // Ticks are 15 s apart, so a quick wick through Entry could be missed. Check M5 candles since the signal.
         const filledEarlier = await entryTouchedSince(t, isBuy).catch(() => false);
         if (filledEarlier) {
-          t.state = 'ACTIVE';
+          t.state = 'ACTIVE'; t.filledAt=t.filledAt||new Date().toISOString();
           if (!t.flags.entry) { t.flags.entry = true; events.push(['entry', 'XAUUSD ENTRY HIT', `${t.direction} LIMIT ${t.entry.toFixed(2)} was touched earlier (wick). Trade is ACTIVE — check your broker.`]); }
         } else {
           t.state = 'EXPIRED';
@@ -1820,19 +1867,23 @@ async function watchActiveTrade() {
       }
     }
     if (t.state === 'WAITING' && !isMarket && (isBuy ? entryTrigger <= t.entry : entryTrigger >= t.entry)) {
-      t.state = 'ACTIVE';
+      t.state = 'ACTIVE'; t.filledAt=t.filledAt||new Date().toISOString();
       if (!t.flags.entry) { t.flags.entry = true; events.push(['entry', 'XAUUSD ENTRY HIT', `${t.direction} Entry ${t.entry.toFixed(2)} hit at ${entryTrigger.toFixed(2)}. Trade is now ACTIVE.`]); }
     }
     if (t.state === 'ACTIVE') {
       const pnl = (isBuy ? closePrice - t.entry : t.entry - closePrice) * t.lot * t.contract;
-      const hitSL = isBuy ? closePrice <= t.sl : closePrice >= t.sl;
-      const hitTP = isBuy ? closePrice >= t.tp : closePrice <= t.tp;
+      let hitSL = isBuy ? closePrice <= t.sl : closePrice >= t.sl;
+      let hitTP = isBuy ? closePrice >= t.tp : closePrice <= t.tp;
+      // Tick polling can miss intrabar touches. Check OANDA M5 Bid/Ask wicks too.
+      // If both levels occur in the same candle, resolve conservatively as SL-first.
+      try { const wick=await tradeExitWicksSince(t,isBuy); hitSL=hitSL||wick.hitSL; hitTP=hitTP||wick.hitTP; }
+      catch(e) { tradeWatchState.lastWickCheckError=e.message; }
       if (hitSL) {
         t.state = 'STOPPED'; t.finalPnl = pnl;
-        if (!t.flags.sl) { t.flags.sl = true; events.push(['sl', 'XAUUSD STOP LOSS', `SL touched at ${closePrice.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`]); }
+        if (!t.flags.sl) { t.flags.sl = true; events.push(['sl', 'XAUUSD STOP LOSS', `SL touched (live quote/M5 wick; conservative if intrabar order is ambiguous) near ${t.sl.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`]); }
       } else if (hitTP) {
         t.state = 'TARGET'; t.finalPnl = pnl;
-        if (!t.flags.tp) { t.flags.tp = true; events.push(['tp', 'XAUUSD TAKE PROFIT', `TP touched at ${closePrice.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`]); }
+        if (!t.flags.tp) { t.flags.tp = true; events.push(['tp', 'XAUUSD TAKE PROFIT', `TP touched (live quote/M5 wick) near ${t.tp.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`]); }
       } else if (!t.flags.be && (isBuy ? closePrice - t.entry : t.entry - closePrice) >= Math.abs(t.entry - t.sl)) {
         t.flags.be = true;
         events.push(['be', 'XAUUSD MOVE TO BE', `Price reached 1R. Consider moving SL to breakeven (${t.entry.toFixed(2)}).`]);
