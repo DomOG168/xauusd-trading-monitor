@@ -374,7 +374,16 @@ function asianRange(candles, now=Date.now()) {
     sweptHigh:after.some(c=>c.high>high)&&last.close<high,            // raided BSL and back below = bearish Judas
     sweptLow:after.some(c=>c.low<low)&&last.close>low};               // raided SSL and back above = bullish Judas
 }
-function newsBlackout(now=Date.now()) { const fetchedAt=calendarState?.fetchedAt ? Date.parse(calendarState.fetchedAt) : NaN; const calendarFresh=Number.isFinite(fetchedAt) && now-fetchedAt>=0 && now-fetchedAt<=CALENDAR_STALE_MS; const automatic=calendarFresh?(calendarState.events||[]).map(e=>e.t):[]; return SERVER_NEWS_EVENTS.concat(automatic).some(t => now>=t-30*60000 && now<=t+15*60000); }
+function newsBlackoutStatus(now=Date.now()) {
+  const fetchedAt=calendarState?.fetchedAt ? Date.parse(calendarState.fetchedAt) : NaN;
+  const calendarFresh=Number.isFinite(fetchedAt) && now-fetchedAt>=0 && now-fetchedAt<=CALENDAR_STALE_MS && !calendarState?.error;
+  const automatic=calendarFresh?(calendarState.events||[]).map(e=>Number(e.t)).filter(Number.isFinite):[];
+  const configured=SERVER_NEWS_EVENTS.filter(Number.isFinite);
+  const inWindow=[...configured,...automatic].some(t=>now>=t-30*60000 && now<=t+15*60000);
+  if(inWindow) return 'BLACKOUT';
+  return calendarFresh ? 'CLEAR' : 'UNKNOWN';
+}
+function newsBlackout(now=Date.now()) { return newsBlackoutStatus(now)!=='CLEAR'; }
 // V57: Premium/Discount from the latest confirmed swing high/low dealing range.
 function dealingRange(candles) {
   const a=confirmedCandles(candles).slice(-60); if(a.length<20) return null;
@@ -1032,7 +1041,7 @@ async function runBackgroundScan() {
           const ote=calculateOteConfluence(primary,h.a);
           const ms=structureByTf[h.exec];
           const choch=ms?.lastEvent&&ms.lastEvent.type===(primary.direction==='BUY'?'CHOCH_BULL':'CHOCH_BEAR')&&ms.lastEvent.barsAgo<=30;
-          const killzone=nyKillzone(), blackout=newsBlackout(), rollover=rolloverWindow();
+          const killzone=nyKillzone(), newsStatus=newsBlackoutStatus(), blackout=newsStatus!=='CLEAR', rollover=rolloverWindow();
           // V60 order-flow shift toward the trade: an opposite (with-HTF) FVG failed recently.
           const shiftOn=(fl,maxBars)=>{const z=primary.direction==='SELL'?fl?.lastBullFailure:fl?.lastBearFailure; return z&&z.barsAgo<=maxBars?z:null;};
           const shiftH1=shiftOn(flowByTf.H1,10), shiftExec=shiftOn(flowByTf[h.exec],20)||shiftOn(flowByTf[h.confirm],15);
@@ -1069,10 +1078,11 @@ async function runBackgroundScan() {
           let qualityScore=Math.max(0,Math.min(100,parts.reduce((x,p)=>x+p[1],0)));
           // Breakout continuation in the wrong Premium/Discount half may remain a WATCH,
           // but cannot be promoted to Grade A on the strength of its own strategy tags.
-          if(fam==='BREAKOUT_RETEST'&&pdOk===false) qualityScore=Math.min(qualityScore,69);
+          if(TRADE_MODE==='STRICT'&&fam==='BREAKOUT_RETEST'&&pdOk===false) qualityScore=Math.min(qualityScore,69);
           const grade=qualityScore>=GRADE_A?'A':qualityScore>=GRADE_B?'B':'C';
           const blockers=[];
-          if(blackout) blockers.push('High-impact news blackout');
+          if(newsStatus==='BLACKOUT') blockers.push('High-impact news blackout');
+          else if(newsStatus==='UNKNOWN') blockers.push('News calendar UNKNOWN / stale — executable entry blocked until a fresh calendar is verified');
           if(rollover) blockers.push('Daily rollover window (16:45–18:15 NY) — spread too wide');
           if(!Number.isFinite(rrWorst)||rrWorst<MIN_RR) blockers.push(`Worst-case entry-zone R:R is only 1:${Number.isFinite(rrWorst)?rrWorst.toFixed(2):'--'} (minimum 1:${MIN_RR.toFixed(1)})`);
           if(!(zoneRisk>0)||zoneRisk>=MAX_RISK_PRICE) blockers.push(`Worst-case entry-zone risk is ${zoneRisk.toFixed(2)} price units (must be < ${MAX_RISK_PRICE})`);
@@ -1085,9 +1095,8 @@ async function runBackgroundScan() {
           if(primary.poiBarsAgo>18) blockers.push(`POI aging (${primary.poiBarsAgo} bars) — WATCH until a fresher POI forms`);
           if(primary.entryGap>1.25*primary.atr) blockers.push(`POI is ${primary.entryGap.toFixed(2)} away (${(primary.entryGap/primary.atr).toFixed(2)} ATR) — WATCH, do not chase`);
           if(primary.tp1TooFar) blockers.push(`TP1 liquidity is too distant (${(primary.tp1Distance/primary.atr).toFixed(2)} ATR / ${primary.rr.toFixed(1)}R) — WATCH until a nearer realistic objective forms`);
-          // V72.1: Premium/Discount is mandatory for executable entries in both modes.
-          // Discovery remains adaptive: an otherwise valid candidate is retained as WATCH.
-          if(pdOk===false) blockers.push(primary.direction==='BUY'?'BUY entry is in Premium':'SELL entry is in Discount');
+          // Premium/Discount is a weighted confluence in ADAPTIVE mode; only STRICT makes it a hard gate.
+          if(TRADE_MODE==='STRICT'&&pdOk===false) blockers.push(primary.direction==='BUY'?'BUY entry is in Premium':'SELL entry is in Discount');
           if(TRADE_MODE==='STRICT') {
             if(opposingHtf&&!ALLOW_COUNTERTREND) blockers.push('Counter-trend vs H4/H1 bias');
             if(REQUIRE_KILLZONE&&!(killzone==='LONDON_KILLZONE'||killzone==='NEW_YORK_KILLZONE')) blockers.push('Outside London/New York killzone');
@@ -1130,13 +1139,24 @@ async function runBackgroundScan() {
     await loadAlertHistory();
     await loadForward();
     const activeRec=SIGNAL_LOCK?activeAlertRecord():null;                      // V72: one signal at a time
-    const alertCandidate=(staleFrames.length||activeRec)?null:(candidates.find(c=>!isRepeatAlert(c,alertHistory))||null);
+    let alertCandidate=null, guard=null;
+    if(!staleFrames.length&&!activeRec) {
+      const eligible=candidates.filter(c=>!isRepeatAlert(c,alertHistory));
+      if(eligible.length) {
+        let quote=null, quoteError=null;
+        try { cache={at:0,payload:null}; quote=await loadPrice(); } catch(e) { quoteError=e; }
+        for(const c of eligible) {
+          const g=quote ? await alertGuard(c,quote) : {blocked:true,reason:`Live OANDA quote unavailable — push suppressed (${quoteError?.message||'unknown error'})`,spread:null,bid:null,ask:null,at:new Date().toISOString()};
+          if(!alertCandidate || !g.blocked) { alertCandidate=c; guard=g; }
+          if(!g.blocked) break;
+        }
+      }
+    }
     updateBlockerEvents(watchCandidates);
     backgroundState={enabled:true,lastScan:new Date().toISOString(),lastAttempt:new Date().toISOString(),lastError:null,consecutiveErrors:0,dataStale:staleFrames.length>0,staleFrames,blockerStats:computeBlockerStats(),tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,candidatePool,watchCandidatePool,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics};
     // V71.5: market guard first, then paper-trade with the correct label:
     //   ALERT   = the user is actually alerted,   REPEAT = tradable but suppressed as a repeat of a recent alert,
     //   GUARDED = tradable but suppressed (spread / market closed),   BLOCKED / SHADOW_C = watch ideas.
-    const guard=alertCandidate?await alertGuard(alertCandidate):null;
     if(guard) backgroundState.guard=guard;
     try {
       if(!marketClosedReason() && !staleFrames.length) {
@@ -1197,13 +1217,12 @@ function marketClosedReason(date = new Date()) {
   if (p.weekday === 'Fri' && p.hour >= 17) return 'Weekend — market closed';
   return null;
 }
-async function alertGuard(candidate=null) {
+async function alertGuard(candidate=null, quote=null) {
   let reason = marketClosedReason(), spread = null, bid=null, ask=null;
   if (!reason) {
     try {
       // Force a fresh OANDA quote for execution checks; candle close is not an executable price.
-      cache={at:0,payload:null};
-      const q = await loadPrice(); bid=Number(q.bid); ask=Number(q.ask);
+      const q = quote || (cache={at:0,payload:null}, await loadPrice()); bid=Number(q.bid); ask=Number(q.ask);
       spread = Number((ask-bid).toFixed(3));
       if (!Number.isFinite(spread)||spread<0) reason='Invalid live OANDA spread';
       else if (spread > MAX_SPREAD) reason = `Spread too wide (${spread} > ${MAX_SPREAD})`;
@@ -1326,6 +1345,22 @@ async function trackForwardCandidates({ alerted = null, repeated = null, repeatK
 }
 function closeForward(rec, state, result, r, atMs, reason = null) { rec.state = state; rec.result = result; rec.r = r === null ? null : Number(r.toFixed(2)); rec.closedAt = new Date(atMs).toISOString(); if (reason) rec.deadReason = reason; }
 // Candle-by-candle state machine (M5 mid candles + modelled spread). Same-candle SL/TP = SL first.
+function estimateTradePnlAtExit(trade, exitPrice) {
+  const isBuy = trade.direction === 'BUY';
+  const pnl = (isBuy ? exitPrice - trade.entry : trade.entry - exitPrice) * trade.lot * trade.contract;
+  return Number(pnl.toFixed(2));
+}
+function resolveExitWickOutcome(candles, trade, isBuy) {
+  const side=isBuy?'bid':'ask';
+  for(const c of candles||[]){const x=c[side];if(!x)continue;const lo=Number(x.l),hi=Number(x.h);if(!Number.isFinite(lo)||!Number.isFinite(hi))continue;
+    const hitSL=isBuy?lo<=trade.sl:hi>=trade.sl;
+    const hitTP=isBuy?hi>=trade.tp:lo<=trade.tp;
+    if(hitSL&&hitTP) return {hitSL:true,hitTP:false,outcome:'SL_FIRST',ambiguous:true,candleTime:c.time||null};
+    if(hitSL) return {hitSL:true,hitTP:false,outcome:'SL',ambiguous:false,candleTime:c.time||null};
+    if(hitTP) return {hitSL:false,hitTP:true,outcome:'TP',ambiguous:false,candleTime:c.time||null};
+  }
+  return {hitSL:false,hitTP:false,outcome:null,ambiguous:false,candleTime:null};
+}
 function stepForwardRecord(rec, candles, half, nowMs) {
   if (rec.state !== 'PENDING' && rec.state !== 'FILLED') return false;
   const buy = rec.direction === 'BUY', risk = Math.abs(rec.entry - rec.sl) || 1e-9; let changed = false;
@@ -1767,13 +1802,16 @@ function sanitizeTrade(t) {
   if (isBuy ? !(sl < entry && tp > entry) : !(sl > entry && tp < entry)) return null;
   const state = Object.hasOwn(STATE_RANK, t.state) ? t.state : 'WAITING';
   const f = t.flags || {};
+  const validIso = value => { const ms=Date.parse(value); return Number.isFinite(ms) ? new Date(ms).toISOString() : null; };
+  const nowIso=new Date().toISOString();
   return {
     id: String(t.id || `${direction}|${entry}|${sl}|${tp}`).slice(0, 200),
     direction, setupType: String(t.setupType || '').toUpperCase().slice(0, 20),
     entry, sl, tp, lot, contract, state: state === 'NONE' ? 'WAITING' : state,
     finalPnl: Number.isFinite(Number(t.finalPnl)) ? Number(t.finalPnl) : null,
     flags: { entry: !!f.entry, sl: !!f.sl, tp: !!f.tp, be: !!f.be, inv: !!f.inv },
-    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    createdAt: validIso(t.createdAt) || nowIso, updatedAt: validIso(t.updatedAt) || nowIso,
+    filledAt: validIso(t.filledAt), closedAt: validIso(t.closedAt)
   };
 }
 function mergeTrade(incoming) {
@@ -1785,6 +1823,9 @@ function mergeTrade(incoming) {
       state: keepServer ? serverTrade.state : incoming.state,
       finalPnl: keepServer ? serverTrade.finalPnl : (incoming.finalPnl ?? serverTrade.finalPnl),
       createdAt: serverTrade.createdAt || incoming.createdAt,
+      updatedAt: incoming.updatedAt || serverTrade.updatedAt,
+      filledAt: serverTrade.filledAt || incoming.filledAt || null,
+      closedAt: serverTrade.closedAt || incoming.closedAt || null,
       flags: {
         entry: serverTrade.flags.entry || incoming.flags.entry, sl: serverTrade.flags.sl || incoming.flags.sl,
         tp: serverTrade.flags.tp || incoming.flags.tp, be: serverTrade.flags.be || incoming.flags.be,
@@ -1826,11 +1867,8 @@ async function tradeExitWicksSince(t, isBuy) {
   const body=await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(body.errorMessage||`OANDA M5 exit-wick HTTP ${r.status}`);
   const side=isBuy?'bid':'ask';
-  let hitSL=false,hitTP=false;
-  for(const c of body.candles||[]){const x=c[side];if(!x)continue;const lo=Number(x.l),hi=Number(x.h);if(!Number.isFinite(lo)||!Number.isFinite(hi))continue;
-    if(isBuy){if(lo<=t.sl)hitSL=true;if(hi>=t.tp)hitTP=true;}else{if(hi>=t.sl)hitSL=true;if(lo<=t.tp)hitTP=true;}
-  }
-  return {hitSL,hitTP};
+  // Chronological first touch; same-candle dual touch is conservatively SL-first.
+  return resolveExitWickOutcome(body.candles||[],t,isBuy);
 }
 async function watchActiveTrade() {
   const t = serverTrade;
@@ -1871,19 +1909,23 @@ async function watchActiveTrade() {
       if (!t.flags.entry) { t.flags.entry = true; events.push(['entry', 'XAUUSD ENTRY HIT', `${t.direction} Entry ${t.entry.toFixed(2)} hit at ${entryTrigger.toFixed(2)}. Trade is now ACTIVE.`]); }
     }
     if (t.state === 'ACTIVE') {
-      const pnl = (isBuy ? closePrice - t.entry : t.entry - closePrice) * t.lot * t.contract;
       let hitSL = isBuy ? closePrice <= t.sl : closePrice >= t.sl;
       let hitTP = isBuy ? closePrice >= t.tp : closePrice <= t.tp;
       // Tick polling can miss intrabar touches. Check OANDA M5 Bid/Ask wicks too.
       // If both levels occur in the same candle, resolve conservatively as SL-first.
-      try { const wick=await tradeExitWicksSince(t,isBuy); hitSL=hitSL||wick.hitSL; hitTP=hitTP||wick.hitTP; }
-      catch(e) { tradeWatchState.lastWickCheckError=e.message; }
+      try {
+        const wick=await tradeExitWicksSince(t,isBuy);
+        if(wick.outcome==='SL'||wick.outcome==='SL_FIRST'){hitSL=true;hitTP=false;}
+        else if(wick.outcome==='TP'){hitSL=false;hitTP=true;}
+      } catch(e) { tradeWatchState.lastWickCheckError=e.message; }
       if (hitSL) {
-        t.state = 'STOPPED'; t.finalPnl = pnl;
-        if (!t.flags.sl) { t.flags.sl = true; events.push(['sl', 'XAUUSD STOP LOSS', `SL touched (live quote/M5 wick; conservative if intrabar order is ambiguous) near ${t.sl.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`]); }
+        const exitPnl = estimateTradePnlAtExit(t, t.sl);
+        t.state = 'STOPPED'; t.finalPnl = exitPnl;
+        if (!t.flags.sl) { t.flags.sl = true; events.push(['sl', 'XAUUSD STOP LOSS', `SL touched (live quote/M5 wick; conservative if intrabar order is ambiguous) near ${t.sl.toFixed(2)}. Estimated P/L at SL: ${exitPnl.toFixed(2)} USD (before slippage/fees).`]); }
       } else if (hitTP) {
-        t.state = 'TARGET'; t.finalPnl = pnl;
-        if (!t.flags.tp) { t.flags.tp = true; events.push(['tp', 'XAUUSD TAKE PROFIT', `TP touched (live quote/M5 wick) near ${t.tp.toFixed(2)}. Estimated P/L ${pnl.toFixed(2)} USD.`]); }
+        const exitPnl = estimateTradePnlAtExit(t, t.tp);
+        t.state = 'TARGET'; t.finalPnl = exitPnl;
+        if (!t.flags.tp) { t.flags.tp = true; events.push(['tp', 'XAUUSD TAKE PROFIT', `TP touched (live quote/M5 wick) near ${t.tp.toFixed(2)}. Estimated P/L at TP: ${exitPnl.toFixed(2)} USD (before slippage/fees).`]); }
       } else if (!t.flags.be && (isBuy ? closePrice - t.entry : t.entry - closePrice) >= Math.abs(t.entry - t.sl)) {
         t.flags.be = true;
         events.push(['be', 'XAUUSD MOVE TO BE', `Price reached 1R. Consider moving SL to breakeven (${t.entry.toFixed(2)}).`]);
@@ -2387,7 +2429,7 @@ const server = http.createServer(async (req, res) => {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
     if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '10' });
     await loadForward(); await loadAlertHistory();
-    let q = null; try { q = await getPrice(); } catch (_) {}
+    let q = null; if(TOKEN&&ACCOUNT_ID) { try { q = await getPrice(); } catch (_) {} }
     const now = Date.now(), active = activeAlertRecord(now), alerts = forwardRecords.filter(r => r.kind === 'ALERT');
     const histOf = r => alertHistory.find(a => [a.direction, a.setupFamily, a.tradeHorizon, a.candleTime].join('|') === r.sig) || null;
     const finished = alerts.filter(r => !r.stub && r.state === 'CLOSED').sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).slice(0, 12).map(slimFinished);

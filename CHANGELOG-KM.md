@@ -1,3 +1,26 @@
+# V73 — ACTIVE ORDER FLOW / EXECUTION / LIFECYCLE STABILITY PATCH (based on supplied V72.1)
+
+បានកែចំណុចដែលអាចផ្ទៀងផ្ទាត់ពី Source Code ដោយរក្សា `index.html` UI និងមុខងារចាស់។
+
+1. **Adaptive Premium/Discount** — P/D នៅតែជាពិន្ទុ Confluence ក្នុង ADAPTIVE ហើយមិន Block setup តែមួយមុខទៀតទេ។ STRICT នៅតែអាចប្រើ P/D ជា Hard Gate។
+2. **News Calendar State** — បំបែកជា `CLEAR`, `BLACKOUT`, `UNKNOWN`។ Calendar ថ្មី និងគ្មាន Event = CLEAR; Event ក្នុង Window = BLACKOUT; Calendar ចាស់/បរាជ័យ/មិនទាន់ Fetch = UNKNOWN ហើយ Scanner មិនអនុញ្ញាត Executable Signal រហូតដល់មាន Calendar Fresh។
+3. **Candidate Guard Fallback** — ពិនិត្យ Candidate ដែលមិនមែន Repeat តាមលំដាប់ Quality រហូតដល់រកឃើញ Candidate ដែល Live OANDA Bid/Ask និង Spread Guard អនុញ្ញាត។ Candidate ដំបូងដែល Block នៅតែរក្សាទុកសម្រាប់ GUARD/diagnostic ប្រសិនបើគ្មាន Candidate ណាមួយឆ្លង។ Quote ត្រូវបានយកម្តងក្នុង Scan ហើយប្រើសម្រាប់ Guard ទាំងអស់។
+4. **Trade Lifecycle Sync** — `sanitizeTrade()` រក្សា `createdAt`, `updatedAt`, `filledAt`, `closedAt`; `mergeTrade()` មិនបាត់ `filledAt` ពេល Browser Sync ផ្ញើទិន្នន័យដែលគ្មាន timestamp នោះទេ។
+5. **M5 Exit Ordering** — ពិនិត្យ M5 candles តាមលំដាប់ពេលវេលា; Event ដំបូងជាអ្នកកំណត់លទ្ធផល។ បើ SL និង TP ប៉ះក្នុង M5 candle តែមួយដែលមិនអាចដឹងលំដាប់ Tick បាន នឹងប្រើ SL-first ជាការប៉ាន់ប្រមាណ Conservative។
+6. **No-credential API behavior** — `/api/signals` មិនព្យាយាមហៅ OANDA Price Endpoint ពេលមិនមាន OANDA Token/Account ID ទេ ដើម្បីកុំឱ្យ Health/Smoke Test រង់ចាំ Retry មិនចាំបាច់។
+7. **Tests** — បន្ថែម Tests សម្រាប់ Calendar State, chronological M5 exits, same-candle SL-first និង `filledAt` preservation។
+
+**Verification ក្នុង Environment នេះ:**
+- `node --check server.js` — PASS
+- Inline JavaScript ក្នុង `index.html` — 11/11 blocks PASS
+- `node --test tests/engine.test.js tests/smoke.test.js tests/oanda-retry.test.js` — 40/40 PASS នៅពេលប្រើ temporary local `web-push` test stub ដើម្បីអនុញ្ញាតឱ្យ Test Server ចាប់ផ្តើម។ Stub មិនត្រូវបានដាក់ក្នុង ZIP។
+- ការដំឡើង Dependency ពិតតាម `npm ci` មិនបានបញ្ចប់ក្នុង Sandbox ដោយសារ Timeout។ ដូច្នេះ `web-push` dependency ពិត និង Production Push Delivery មិនត្រូវបានផ្ទៀងផ្ទាត់នៅទីនេះទេ។ Render ត្រូវប្រើ `npm install` តាម `package-lock.json`។
+- មិនបាន Live-test OANDA / Render / Redis / Gemini / Push ពី Production ទេ។
+
+**ចំណុចដែលនៅមិនទាន់អះអាងថាបានដោះស្រាយពេញលេញ:** Screenshot POI របស់ Gemini មិនទាន់មាន Candle-by-candle independent proof ពី OANDA សម្រាប់ FVG/OB ទាំងអស់; P/D dealing range នៅតែជា Pivot-based approximation មិនមែន impulse-leg model ពេញលេញ។ M5 same-candle ordering នៅតែជា Conservative assumption ព្រោះ M5 OHLC មិនបង្ហាញ Tick sequence។
+
+---
+
 # V72 AUTO SIGNAL PAGE + ONE-SIGNAL-AT-A-TIME (based on V71.5 — Signal Engine មិនត្រូវបានកែប្រែ: Scan 200 ដងលើទិន្នន័យដូចគ្នា លទ្ធផលដូចគ្នា 200/200)
 
 សំណើ → ការអនុវត្ត
@@ -1384,3 +1407,8 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - Updated the backend Gemini news translation default and auto-migration for retired Gemini 2.5 / 3.1 Flash-Lite model settings.
 - No SMC/ICT setup conditions, scoring, SL/TP, RR, lot, or risk gates intentionally changed.
 - News push: HIGH-impact items from all sources are eligible by default (rate-limited to 3/hour); NEWS_PUSH_ALL_HIGH=false restores official-only behavior. Market-closed state now shows a clear paused message instead of leaving the ticker at Loading.
+
+## V73.1 — Trade P/L exit-price correction
+- កែ Paper Trade Watcher ឱ្យគណនា `finalPnl` តាមតម្លៃ SL ឬ TP ដែលបានប៉ះ មិនមែនតាម Live Quote ពេល Polling ក្រោយមកទេ។
+- សារ Push បញ្ជាក់ថា P/L ជាការប៉ាន់ស្មានតាមកម្រិត SL/TP មុន Slippage និង Fees។
+- បន្ថែម Engine Test សម្រាប់ BUY និង SELL ទាំង SL និង TP។
