@@ -82,6 +82,8 @@ services:
         value: "90"
       - key: NEWS_PUSH_GDELT
         value: "false"
+      - key: NEWS_PUSH_ALL_HIGH
+        value: "true"
       - key: FORWARD_TRACK_SHADOW
         value: "true"
       - key: API_SECRET
@@ -89,6 +91,6 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash-lite
       - key: FRONTEND_URL
         value: https://domog168.github.io/xauusd-trading-monitor/

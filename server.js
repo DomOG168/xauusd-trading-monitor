@@ -24,7 +24,6 @@ const HOST = process.env.OANDA_HOST || (process.env.OANDA_ENV === 'live'
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
-  '/lessons.html': ['lessons.html', 'text/html; charset=utf-8'],
   '/config.js': ['config.js', 'application/javascript; charset=utf-8'],
   '/icon.png': ['icon.png', 'image/png']
 };
@@ -1158,7 +1157,8 @@ const FORWARD_MAX_RECORDS = 400;
 const NEWS_PUSH_MAX_PER_HOUR = Math.max(1, Number(process.env.NEWS_PUSH_MAX_PER_HOUR || 3));
 const CALENDAR_REFRESH_MS = Math.max(5, Number(process.env.CALENDAR_REFRESH_MINUTES || 30)) * 60000;
 const CALENDAR_STALE_MS = Math.max(15, Number(process.env.CALENDAR_STALE_MINUTES || 90)) * 60000;
-const NEWS_PUSH_GDELT = process.env.NEWS_PUSH_GDELT === 'true';                  // default: push only official sources
+const NEWS_PUSH_GDELT = process.env.NEWS_PUSH_GDELT === 'true';
+const NEWS_PUSH_ALL_HIGH = process.env.NEWS_PUSH_ALL_HIGH !== 'false'; // default: high-impact headlines from all sources, capped per hour
 const OFFICIAL_NEWS_SOURCES = new Set(['Federal Reserve', 'BLS', 'BEA']);
 let forwardRecords = [], forwardLoaded = false, forwardBusy = false, forwardState = { lastEval: null, error: null };
 let calendarState = { events: [], fetchedAt: null, error: null, partialErrors: [], source: 'https://nfs.faireconomy.media/ff_calendar_thisweek.json' };
@@ -1187,7 +1187,7 @@ async function alertGuard() {
   return guardState;
 }
 function newsPushAllowed(item) {
-  if (!OFFICIAL_NEWS_SOURCES.has(item.source) && !NEWS_PUSH_GDELT) return false;
+  if (!NEWS_PUSH_ALL_HIGH && !OFFICIAL_NEWS_SOURCES.has(item.source) && !NEWS_PUSH_GDELT) return false;
   const now = Date.now();
   while (newsPushTimes.length && now - newsPushTimes[0] > 3600000) newsPushTimes.shift();
   if (newsPushTimes.length >= NEWS_PUSH_MAX_PER_HOUR) return false;
@@ -1913,7 +1913,10 @@ async function watchLevel() {
 const NEWS_CACHE_MS = 180000;
 const NEWS_SEEN_KEY = 'xauusd:v70:news-seen';
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const REQUESTED_GEMINI_MODEL = String(process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+const GEMINI_MODEL = /^(?:gemini-2\.5-|gemini-3\.1-flash-lite$)/i.test(REQUESTED_GEMINI_MODEL)
+  ? 'gemini-3.5-flash-lite'
+  : REQUESTED_GEMINI_MODEL; // retired 2.5 / 3.1 Flash-Lite settings auto-migrate to supported 3.5 Flash-Lite
 let newsCache = { at: 0, items: [], status: { ok: false, lastFetch: null, errors: [] } };
 let newsSeen = new Set();
 let newsInitialized = false;

@@ -75,3 +75,8 @@ V68 WATCH POI PRICE DISPLAY PATCH
 3. If exact POI bounds cannot be verified from the chart, the card explicitly says so instead of fabricating a price. No SL/TP or order levels are created for WATCH.
 4. Existing signal engine, execution validation, risk cap, and unrelated UI are retained.
 5. Syntax/archive checks only; no live broker test or backtest is claimed.
+
+V72 UI update:
+- Upload the updated index.html, config.js, icon.png to GitHub Pages; lessons are embedded in index.html.
+- Deploy server.js, package.json, package-lock.json and render.yaml to Render as usual.
+- Render model default is gemini-3.5-flash-lite. HIGH-impact News Push is enabled for all sources by default, capped at NEWS_PUSH_MAX_PER_HOUR; requires VAPID + Upstash Redis.

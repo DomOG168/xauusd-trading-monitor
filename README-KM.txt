@@ -2,7 +2,7 @@ OANDA XAUUSD ACTIVE MONITOR — FIXED CORS + API URL
 =================================================
 
 1) GitHub Pages frontend
-- Upload index.html, lessons.html, config.js and icon.png to the repository root.
+- Upload index.html, config.js and icon.png to the repository root. (Lessons are built into index.html; no separate lessons.html is needed.)
 - config.js is already set to: https://oanda-xauusd-api.onrender.com
 - Your website: https://domog168.github.io/xauusd-trading-monitor/
 
@@ -150,3 +150,14 @@ PATCH V72 — AUTO SIGNAL PAGE
 - Render env ថ្មី (មានតម្លៃ default ក្នុង render.yaml): SIGNAL_LOCK, MISSED_PROGRESS, DEAD_KEEP_HOURS, PUSH_SIGNAL_EVENTS, PUSH_REVERSAL_WARNING។
 - ត្រូវការ Redis ដើម្បីរក្សា Signal ពេល Render restart (បើគ្មាន Signal live បាត់ ហើយ Lock ត្រូវរំសាយ)។
 - មិនទាន់ធ្វើ: Auth (secret), ផ្ទេរ Gemini ទៅ Backend, បំបែក server.js ជា module។
+
+
+V72 — MOBILE APP UI / SINGLE-FILE LESSONS
+- Mobile navigation uses a compact three-line menu; Home, AUTO, NEWS, TOOLS and Lessons stay inside index.html.
+- Lessons are embedded in index.html; lessons.html is no longer required.
+- Auto Scanner panel is moved to AUTO; local Trade Journal is moved to TOOLS. Home no longer repeats those panels.
+- AUTO page focuses on the current active signal; finished-signal lists are hidden from the user view while existing tracking remains intact.
+- Tools sections are collapsible; the clear-view button only collapses panels and does not erase saved paper-trade records.
+- Gemini news translation defaults to gemini-3.5-flash-lite. Retired Gemini 2.5 / 3.1 Flash-Lite values in Render GEMINI_MODEL are automatically redirected to gemini-3.5-flash-lite.
+- Background News Push sends HIGH-impact headlines from all sources by default (maximum 3/hour); set NEWS_PUSH_ALL_HIGH=false to restrict to official sources. It requires browser notification permission, a saved push subscription, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and Upstash Redis settings on Render. iPhone web push requires the app to be added to the Home Screen and notifications allowed.
+- Market closed is a real exchange-hours state. The scanner/market guard is not bypassed to force a signal when the market is closed.

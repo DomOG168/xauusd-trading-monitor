@@ -1374,3 +1374,13 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - News blackout now uses the timestamp of the last successful calendar fetch and does not disable still-fresh events solely because a later refresh attempt failed.
 - Calendar feed failures (including HTTP 429) retain the last successful in-memory snapshot and use exponential retry backoff (5–60 minutes). This patch does not change frontend `loadCalendar()` or make it load on Home.
 - No strategy, entry, SL, TP, risk, OANDA, or environment-variable rules changed.
+
+## V72 — Mobile UI + Single-file Lessons
+- Responsive three-line mobile menu; page navigation includes AUTO and Lessons.
+- Embedded the complete SMC/ICT lesson content into index.html and removed the separate lessons.html requirement.
+- Moved the existing Auto Market Scanner panel from Home to AUTO and the local Trade Journal to TOOLS.
+- AUTO user view focuses on the active signal; completed/expired history remains tracked but is hidden from that page.
+- Tools panels are collapsible; the clear-view control collapses panels only and does not delete saved records.
+- Updated the backend Gemini news translation default and auto-migration for retired Gemini 2.5 / 3.1 Flash-Lite model settings.
+- No SMC/ICT setup conditions, scoring, SL/TP, RR, lot, or risk gates intentionally changed.
+- News push: HIGH-impact items from all sources are eligible by default (rate-limited to 3/hour); NEWS_PUSH_ALL_HIGH=false restores official-only behavior. Market-closed state now shows a clear paused message instead of leaving the ticker at Loading.
