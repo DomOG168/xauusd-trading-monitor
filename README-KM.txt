@@ -143,3 +143,10 @@ Render Free ដេកក្រោយ 15 នាទីគ្មាន traffic ហ�
 3) Server ping ខ្លួនឯងរៀងរាល់ 9 នាទី (បើក default) — ចាំបាច់ប៉ុន្តែមិនគ្រប់គ្រាន់ម្នាក់ឯងទេ។
 ចំណាំ៖ Render Free មាន 750 ម៉ោង/ខែ — Service មួយដំណើរការ 24/7 = 744 ម៉ោង (ល្មម) ប៉ុន្តែបើមាន Free Service ច្រើននឹងអស់។ ពិនិត្យក្នុង App: Home → Auto Market Scanner → "Keep-alive ON" និង "Server ធ្លាប់ដេក".
 ពិនិត្យ News: App → NEWS → បន្ទាត់ "ប្រភព: ✓/✗"។
+
+
+PATCH V72 — AUTO SIGNAL PAGE
+- ប៊ូតុង AUTO ក្នុង Header → Signal សកម្មតែមួយ + ស្ថានភាព + Live P/L + Signal ដែលបានចប់។ មើល CHANGELOG-KM.md។
+- Render env ថ្មី (មានតម្លៃ default ក្នុង render.yaml): SIGNAL_LOCK, MISSED_PROGRESS, DEAD_KEEP_HOURS, PUSH_SIGNAL_EVENTS, PUSH_REVERSAL_WARNING។
+- ត្រូវការ Redis ដើម្បីរក្សា Signal ពេល Render restart (បើគ្មាន Signal live បាត់ ហើយ Lock ត្រូវរំសាយ)។
+- មិនទាន់ធ្វើ: Auth (secret), ផ្ទេរ Gemini ទៅ Backend, បំបែក server.js ជា module។

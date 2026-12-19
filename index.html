@@ -199,7 +199,7 @@
         <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
           <nav
             aria-label="Page Navigation"
-            class="page-navigation flex items-center gap-1.5 bg-void p-1 rounded-xl border border-white/10"
+            class="page-navigation flex items-center gap-1 sm:gap-1.5 bg-void p-1 rounded-xl border border-white/10 overflow-x-auto max-w-full"
           >
             <a
               href="#home"
@@ -208,6 +208,13 @@
               class="app-page-link px-3 py-1.5 rounded-lg text-xs font-extrabold bg-neoncyan text-void transition flex items-center gap-1"
             >
               <span>Home Page</span>
+            </a>
+            <a
+              href="#auto"
+              data-app-page="auto"
+              class="app-page-link px-3 py-1.5 rounded-lg text-xs font-extrabold text-gray-300 hover:text-white hover:bg-white/5 transition flex items-center gap-1.5"
+            >
+              <span>AUTO</span><span id="autoNavDot" class="hidden w-2 h-2 rounded-full"></span>
             </a>
             <a
               href="#news"
@@ -299,7 +306,45 @@
 
     <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-4 space-y-3 sm:space-y-5">
       <!-- V71.2 NEWS PAGE: isolated from the Home dashboard. -->
-      <div id="newsPage" class="hidden space-y-3 sm:space-y-5" hidden>
+      <div id="autoPage" class="hidden space-y-3 sm:space-y-5" hidden>
+  <!-- V72 AUTO SIGNAL PAGE: one live signal at a time, tracked until it finishes -->
+  <section class="glass-panel rounded-2xl p-4 sm:p-5 border border-instgreen/25 space-y-2">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <div class="text-[10px] font-bold tracking-widest text-instgreen">AUTO SIGNAL · PAPER TRACKING</div>
+        <h2 class="text-xl sm:text-2xl font-extrabold text-white">Signal សកម្ម (ម្តងមួយ)</h2>
+      </div>
+      <span id="autoEngineBadge" class="px-2.5 py-1 rounded-lg bg-white/10 text-[10px] font-bold text-gray-300">កំពុងភ្ជាប់…</span>
+    </div>
+    <div id="autoEngineLine" class="text-[11px] text-gray-400"></div>
+  </section>
+
+  <div id="autoBanners" class="space-y-2"></div>
+  <section id="autoActive"></section>
+
+  <section class="glass-panel rounded-2xl p-4 sm:p-5 border border-white/10 space-y-3">
+    <div class="flex items-center justify-between gap-2">
+      <h3 class="font-extrabold text-white text-base">Signal ដែលបានចប់</h3>
+      <span id="autoStatsChip" class="px-2 py-1 rounded-lg bg-white/10 text-[10px] font-bold text-gray-300">--</span>
+    </div>
+    <div id="autoStats" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+    <div id="autoFinished" class="space-y-1.5"></div>
+    <details class="rounded-xl bg-black/20 border border-white/5 p-2.5">
+      <summary id="autoArchiveTitle" class="cursor-pointer text-[11px] font-bold text-gray-400">🗑 Signal ហួសសុពលភាព (លុបស្វ័យប្រវត្តិ)</summary>
+      <div id="autoArchive" class="mt-2 space-y-1 text-[11px] text-gray-400"></div>
+    </details>
+  </section>
+
+  <section class="rounded-2xl border border-white/10 bg-black/20 p-4 text-[11px] text-gray-400 space-y-1">
+    <div class="font-bold text-gray-300">របៀបដំណើរការ</div>
+    <div>① Scanner (Render) ស្កេនរៀងរាល់ 60 វិនាទី ហើយចេញ Signal តែ <b class="text-gray-200">ម្តងមួយ</b> ដែលជា Grade A/B ហើយឆ្លងកាត់ក្បួនទាំងអស់។</div>
+    <div>② Signal ត្រូវតាមដានលើតម្លៃពិត (M5) រហូតដល់ <b class="text-gray-200">TP1 / SL / ហួសសុពលភាព / បាត់ឱកាស / បោះបង់</b> — មុននឹងមាន Signal ថ្មី។</div>
+    <div>③ Signal ដែលបាត់ឱកាស ឬផុតកំណត់ ត្រូវលុបចេញពីបញ្ជីស្វ័យប្រវត្តិ (ទុកតែស្ថិតិ)។</div>
+    <div class="text-gray-500">⚠ នេះជា Paper tracking — មិនបញ្ជា Order ក្នុង Broker ទេ។ ឆែក Chart និង Spread មុនដាក់ Order ជានិច្ច។ លទ្ធផលអតីតកាលមិនធានាអនាគតទេ។</div>
+  </section>
+</div>
+
+    <div id="newsPage" class="hidden space-y-3 sm:space-y-5" hidden>
       <section id="newswire" class="glass-panel rounded-2xl p-4 sm:p-5 space-y-4 border border-instamber/20">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="space-y-1">
@@ -842,11 +887,12 @@
     (() => {
       const pages = {
         home: document.getElementById('homePage'),
+        auto: document.getElementById('autoPage'),
         news: document.getElementById('newsPage'),
         tools: document.getElementById('toolsPage')
       };
       const links = Array.from(document.querySelectorAll('[data-app-page]'));
-      if (!pages.home || !pages.news || !pages.tools || !links.length) return;
+      if (!pages.home || !pages.auto || !pages.news || !pages.tools || !links.length) return;
       const allowed = new Set(Object.keys(pages));
       function showPage(page, updateHash = true) {
         const target = allowed.has(page) ? page : 'home';
@@ -860,6 +906,8 @@
           const active = link.dataset.appPage === target;
           link.classList.toggle('bg-neoncyan', active && target === 'home');
           link.classList.toggle('text-void', active && target === 'home');
+          link.classList.toggle('bg-instgreen/15', active && target === 'auto');
+          link.classList.toggle('text-instgreen', active && target === 'auto');
           link.classList.toggle('bg-instamber/15', active && target === 'news');
           link.classList.toggle('text-instamber', active && target === 'news');
           link.classList.toggle('bg-white/10', active && target === 'tools');
@@ -879,6 +927,161 @@
       showPage(location.hash.slice(1) || 'home', false);
     })();
     </script>
+
+<script id="v72AutoSignal">
+(function(){
+  const $=id=>document.getElementById(id);
+  const api=()=>String(window.OANDA_API_BASE||'').replace(/\/$/,'');
+  const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const f2=(v,d=2)=>Number.isFinite(Number(v))?Number(v).toFixed(d):'--';
+  const hdr=()=>window.API_SECRET?{'X-Api-Secret':window.API_SECRET}:{};
+  const FAMILY={RANGE_SWEEP:'Range Sweep',LIQUIDITY_REVERSAL:'Liquidity Reversal',TREND_CONTINUATION:'Trend Continuation',COUNTER_TREND_REVERSAL:'Counter-trend Reversal',BREAKOUT_RETEST:'Breakout Retest',AMD_DISTRIBUTION:'AMD'};
+  const famName=f=>FAMILY[f]||String(f||'').replace(/_/g,' ');
+  const ict=(iso,opt)=>iso?new Date(iso).toLocaleString('en-GB',Object.assign({timeZone:'Asia/Phnom_Penh',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'},opt||{}))+'':'--';
+  const ago=min=>{min=Math.max(0,Math.round(min));return min<90?min+' នាទី':(min/60).toFixed(1)+' ម៉ោង';};
+  let timer=null, lastData=null, confirmCancel=false, busy=false;
+
+  async function jget(path,ms=15000){
+    if(!api()) throw new Error('Backend URL មិនទាន់កំណត់ក្នុង config.js');
+    const r=await fetch(api()+path,{headers:hdr(),signal:AbortSignal.timeout(ms)});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+    return j;
+  }
+
+  // ---------- pieces ----------
+  function stepper(card){
+    const labels=['Signal ចេញ','Entry Fill','TP / SL'];
+    const dead=['MISSED','EXPIRED','CANCELLED'].includes(card.state);
+    const inProgress=card.state==='PENDING'?1:card.state==='FILLED'?2:-1;
+    return '<div class="flex items-center">'+labels.map((t,i)=>{
+      const done=card.steps[i].done, failed=dead&&i===1;
+      const cls=failed?'border-instred bg-instred/15 text-instred':done?'border-instgreen bg-instgreen/15 text-instgreen':i===inProgress?'border-instamber bg-instamber/10 text-instamber animate-pulse':'border-white/15 text-gray-500';
+      const line=i<2?'<div class="flex-1 h-px mx-1.5 '+(done?'bg-instgreen/60':'bg-white/10')+'"></div>':'';
+      return '<div class="flex flex-col items-center gap-1 min-w-[64px]"><div class="w-7 h-7 rounded-full border flex items-center justify-center text-[11px] font-extrabold '+cls+'">'+(failed?'✕':done?'✓':(i+1))+'</div><div class="text-[9px] text-center text-gray-400 leading-tight">'+esc(t)+'</div></div>'+line;
+    }).join('')+'</div>';
+  }
+  function levelBox(label,value,tone,sub){
+    return '<div class="rounded-xl bg-obsidian border border-white/5 p-2.5"><div class="text-[9px] tracking-wider text-gray-500">'+esc(label)+'</div><div class="font-mono text-base font-extrabold '+tone+'">'+value+'</div>'+(sub?'<div class="text-[9px] text-gray-500">'+sub+'</div>':'')+'</div>';
+  }
+  function liveBar(card){
+    const L=card.livePrice, lv=card.levels; if(!L) return '';
+    if(card.state==='FILLED'){
+      const col=L.rNow>=0?'bg-instgreen':'bg-instred', txt=L.rNow>=0?'text-instgreen':'text-instred';
+      return '<div class="rounded-xl bg-black/25 border border-white/5 p-3 space-y-2">'+
+        '<div class="flex items-end justify-between"><div><div class="text-[9px] tracking-wider text-gray-500">LIVE P/L (PAPER)</div><div class="text-3xl font-extrabold '+txt+'">'+(L.rNow>0?'+':'')+f2(L.rNow)+'R</div></div>'+
+        '<div class="text-right text-[11px] text-gray-400">'+(L.pnlPrice>0?'+':'')+f2(L.pnlPrice)+' pts<br><span class="text-gray-500">≈ $'+f2(L.pnlPrice)+' ក្នុង 0.01 lot</span></div></div>'+
+        '<div class="relative h-2.5 rounded-full bg-gradient-to-r from-instred/50 via-white/10 to-instgreen/50"><div class="absolute top-1/2 -translate-y-1/2 w-0.5 h-4 bg-white/60" style="left:'+L.entryPct+'%"></div><div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-void '+col+'" style="left:'+L.pctSlToTp+'%"></div></div>'+
+        '<div class="flex justify-between text-[9px] text-gray-500"><span>SL '+f2(lv.sl)+'</span><span>Entry '+f2(lv.entry)+'</span><span>TP1 '+f2(lv.tp1)+'</span></div>'+
+        '<div class="flex justify-between text-[10px]"><span class="text-instred">ដល់ SL៖ '+f2(L.toSl)+'</span><span class="text-instgreen">ដល់ TP1៖ '+f2(L.toTp1)+'</span></div></div>';
+    }
+    // waiting for the entry
+    const dir=card.direction==='SELL'?'ឡើង':'ចុះ', reached=L.toEntry<=0;
+    return '<div class="rounded-xl bg-black/25 border border-white/5 p-3 space-y-1.5"><div class="text-[9px] tracking-wider text-gray-500">កំពុងរង់ចាំ ENTRY</div>'+
+      (reached?'<div class="text-sm font-bold text-instamber">តម្លៃបានប៉ះតំបន់ Entry ហើយ — កំពុងរង់ចាំបញ្ជាក់ Fill (Paper)</div>':
+      '<div class="text-sm text-gray-200">តម្លៃត្រូវ<b class="text-instamber">'+dir+'មក '+f2(L.toEntry)+' pts</b> ដើម្បីដល់ Entry '+f2(lv.entry)+'</div>')+
+      '<div class="text-[11px] text-gray-400">🚫 បាត់ឱកាស (លុប Limit) បើតម្លៃទៅដល់ <b class="text-gray-200">'+f2(lv.cancelLevel)+'</b> មុនពេល Fill'+(L.toCancel>0?' (នៅសល់ '+f2(L.toCancel)+' pts)':'')+'</div>'+
+      '<div class="text-[11px] text-gray-400">⏱ ផុតកំណត់ក្នុង <b class="text-gray-200">'+(card.expiresInMin>0?ago(card.expiresInMin):'ឥឡូវ')+'</b></div></div>';
+  }
+  function instruction(card){
+    const lv=card.levels, dir=card.direction, half=card.counterTrend?' ប្រើ <b>Risk ពាក់កណ្តាល</b> (Counter-trend)។':'';
+    let body, tone='border-neoncyan/30 bg-neoncyan/5';
+    if(card.state==='PENDING') body='ដាក់ <b>'+esc(dir)+' LIMIT</b> នៅ <b class="font-mono">'+f2(lv.entryLow)+' – '+f2(lv.entryHigh)+'</b> · SL <b class="font-mono text-instred">'+f2(lv.sl)+'</b> · TP1 <b class="font-mono text-instgreen">'+f2(lv.tp1)+'</b>'+(lv.tp2?' · TP2 <b class="font-mono">'+f2(lv.tp2)+'</b>':'')+'។'+half+' កុំដេញតម្លៃ។ បើ Signal ត្រូវបាត់ឱកាស/បោះបង់ សូមលុប Limit ក្នុង Broker។';
+    else if(card.state==='FILLED'){ body='កំពុង<b>ក្នុង Trade (Paper)</b>។ SL <b class="font-mono text-instred">'+f2(lv.sl)+'</b> · TP1 <b class="font-mono text-instgreen">'+f2(lv.tp1)+'</b>។ '+(card.livePrice&&card.livePrice.beReached?'✅ ដល់ +1R ហើយ — <b>រំកិល SL ទៅ Break-even '+f2(lv.breakEven)+'</b>។':'ពេលដល់ +1R ('+f2(lv.breakEven)+') រំកិល SL ទៅ Break-even។')+half; tone='border-instgreen/30 bg-instgreen/5'; }
+    else if(card.state==='CLOSED'){ const w=card.result==='WIN'; body=w?'🏁 TP1 ជោគជ័យ '+(card.r>0?'+':'')+f2(card.r)+'R។ Signal ថ្មីអាចចេញបានឥឡូវ។':card.result==='LOSS'?'🛑 SL ត្រូវ −1R។ Signal ថ្មីអាចចេញបានឥឡូវ។':'Trade ត្រូវបានបិទ ('+esc(card.result)+') '+f2(card.r)+'R។'; tone=w?'border-instgreen/30 bg-instgreen/5':'border-instred/30 bg-instred/5'; }
+    else { body='⛔ '+esc(card.deadReason||card.state)+'។ Signal នេះលែងមានសុពលភាព — លុប Limit បើបានដាក់។'; tone='border-instamber/30 bg-instamber/5'; }
+    return '<div class="rounded-xl border '+tone+' p-3 text-[12px] leading-relaxed text-gray-200"><div class="text-[9px] font-bold tracking-widest text-gray-400 mb-1">អ្វីដែលត្រូវធ្វើ</div>'+body+'</div>';
+  }
+  function statusChip(card){
+    if(card.state==='PENDING') return '<span class="px-2 py-1 rounded-lg bg-instamber/15 text-instamber text-[10px] font-extrabold">⏳ រង់ចាំ Entry</span>';
+    if(card.state==='FILLED') return '<span class="px-2 py-1 rounded-lg bg-instgreen/15 text-instgreen text-[10px] font-extrabold">● ក្នុង Trade</span>';
+    if(card.state==='CLOSED') return card.result==='WIN'?'<span class="px-2 py-1 rounded-lg bg-instgreen/15 text-instgreen text-[10px] font-extrabold">🏁 TP1 +'+f2(card.r)+'R</span>':card.result==='LOSS'?'<span class="px-2 py-1 rounded-lg bg-instred/15 text-instred text-[10px] font-extrabold">🛑 SL −1R</span>':'<span class="px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-extrabold">'+esc(card.result)+' '+f2(card.r)+'R</span>';
+    return '<span class="px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-[10px] font-extrabold">⛔ '+esc(card.state)+'</span>';
+  }
+  function renderActive(d){
+    const host=$('autoActive'), c=d.active;
+    if(!c){
+      const eng=d.engine||{}, nx=d.next, rs=(eng.blockerStats&&eng.blockerStats.reasons)||[];
+      host.innerHTML='<div class="glass-panel rounded-2xl p-5 border border-white/10 text-center space-y-3">'+
+        '<div class="text-4xl">🔎</div><div class="text-lg font-extrabold text-white">គ្មាន Signal សកម្ម</div>'+
+        '<div class="text-[12px] text-gray-400">Scanner កំពុងស្វែងរក។ Signal ថ្មីនឹងចេញតែពេលមាន Setup Grade A/B ដែលឆ្លងកាត់ក្បួនទាំងអស់ — គ្មានអ្វីត្រូវធ្វើឥឡូវ។</div>'+
+        (eng.guard&&eng.guard.blocked?'<div class="rounded-lg bg-instamber/10 border border-instamber/30 p-2 text-[11px] text-instamber">⏸ '+esc(eng.guard.reason)+'</div>':'')+
+        (nx?'<div class="text-left rounded-xl bg-obsidian border border-white/5 p-3 space-y-1"><div class="text-[9px] tracking-widest text-gray-500">IDEA ល្អបំផុតឥឡូវ (មិនទាន់ Trade)</div><div class="text-sm font-bold"><span class="'+(nx.direction==='BUY'?'text-instgreen':'text-instred')+'">'+esc(nx.direction)+'</span> '+esc(famName(nx.setupFamily))+' · ពិន្ទុ '+esc(nx.qualityScore)+'</div>'+(nx.watchReason?'<div class="text-[10px] text-gray-500">⛔ '+esc(nx.watchReason)+'</div>':'')+'</div>':'')+
+        (rs.length?'<div class="text-left text-[10px] text-gray-500">ហេតុផលដែល Idea ល្អត្រូវ Block (24ម៉ោង)៖ '+rs.slice(0,4).map(x=>esc(x.reason)+' ×'+esc(x.count)).join(' · ')+'</div>':'')+'</div>';
+      return;
+    }
+    const lv=c.levels, dirTone=c.direction==='BUY'?'bg-instgreen text-void':'bg-instred text-white', live=c.live;
+    const canAct=c.state==='PENDING'||c.state==='FILLED';
+    host.innerHTML='<div class="glass-panel rounded-2xl p-4 sm:p-5 border '+(c.state==='FILLED'?'border-instgreen/40':'border-neoncyan/30')+' space-y-3.5">'+
+      '<div class="flex flex-wrap items-center justify-between gap-2"><div class="flex items-center gap-2"><span class="px-3 py-1.5 rounded-xl text-base font-extrabold '+dirTone+'">'+esc(c.direction)+'</span><div><div class="text-base font-extrabold text-white leading-tight">XAUUSD · '+esc(famName(c.family))+'</div><div class="text-[10px] text-gray-500">'+esc(c.horizon)+' · ចេញ '+esc(ict(c.createdAt))+' ICT ('+ago(c.ageMin)+' មុន)</div></div></div>'+
+      '<div class="flex flex-wrap items-center gap-1.5"><span class="px-2 py-1 rounded-lg bg-neoncyan/15 text-neoncyan text-[10px] font-extrabold">Grade '+esc(c.grade||'?')+(c.score!=null?' ('+esc(c.score)+')':'')+'</span>'+(c.counterTrend?'<span class="px-2 py-1 rounded-lg bg-instamber/15 text-instamber text-[10px] font-extrabold">COUNTER-TREND ½ risk</span>':'')+statusChip(c)+'</div></div>'+
+      stepper(c)+
+      '<div class="grid grid-cols-2 sm:grid-cols-3 gap-2">'+levelBox('ENTRY',f2(lv.entryLow)+'–'+f2(lv.entryHigh),'text-neoncyan','CE '+f2(lv.entry))+levelBox('STOP LOSS',f2(lv.sl),'text-instred','Risk '+f2(lv.risk)+' pts')+levelBox('TP1',f2(lv.tp1),'text-instgreen','R:R 1:'+f2(lv.rr))+levelBox('TP2',lv.tp2?f2(lv.tp2):'--','text-instgreen/80','')+levelBox('BREAK-EVEN',f2(lv.breakEven),'text-gray-200','ពេលដល់ +1R')+levelBox('តម្លៃឥឡូវ',c.price?f2(c.price.mid):'--','text-white',c.price?'Spread '+f2(c.price.spread):'')+'</div>'+
+      (live||c.state==='FILLED'||c.state==='PENDING'?liveBar(c):'')+instruction(c)+
+      ((c.why&&c.why.length)?'<details class="rounded-xl bg-black/20 border border-white/5 p-2.5"><summary class="cursor-pointer text-[11px] font-bold text-gray-300">ហេតុអ្វីបាន Signal នេះ?</summary><div class="mt-2 flex flex-wrap gap-1.5">'+c.why.map(w=>'<span class="px-2 py-1 rounded-lg bg-instgreen/10 text-instgreen text-[10px]">+'+esc(w.points)+' '+esc(w.label)+'</span>').join('')+'</div>'+((c.missing&&c.missing.length)?'<div class="mt-2 text-[10px] text-gray-500">ខ្វះ៖ '+c.missing.map(esc).join(', ')+'</div>':'')+'</details>':'')+
+      (canAct?'<div class="flex justify-end"><button id="autoCancelBtn" class="px-3 py-2 rounded-xl border '+(confirmCancel?'border-instred/60 bg-instred/20 text-instred':'border-white/10 bg-white/5 text-gray-300')+' text-xs font-bold">'+(confirmCancel?'ប្រាកដទេ? ចុចម្តងទៀតដើម្បី'+(c.state==='PENDING'?'បោះបង់':'បិទ'):(c.state==='PENDING'?'បោះបង់ Signal':'បិទ Trade ដោយដៃ'))+'</button></div>':'')+
+      '</div>';
+    const btn=$('autoCancelBtn'); if(btn) btn.onclick=onCancel;
+  }
+  async function onCancel(){
+    if(!confirmCancel){ confirmCancel=true; if(lastData) renderActive(lastData); setTimeout(()=>{ if(confirmCancel){ confirmCancel=false; if(lastData) renderActive(lastData);} },5000); return; }
+    confirmCancel=false; if(busy||!lastData||!lastData.active) return; busy=true;
+    try{
+      const r=await fetch(api()+'/api/signals/cancel',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},hdr()),body:JSON.stringify({id:lastData.active.id})});
+      const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+      if(typeof showToast==='function') showToast(j.state==='CANCELLED'?'Signal ត្រូវបានបោះបង់ — Signal ថ្មីអាចចេញបាន':'Trade ត្រូវបានបិទ '+(j.r>0?'+':'')+j.r+'R');
+    }catch(e){ if(typeof showToast==='function') showToast('មិនអាចបោះបង់៖ '+e.message); }
+    finally{ busy=false; load(); }
+  }
+  function renderBanners(d){
+    const out=[];
+    if(d.active&&d.held) out.push('<div class="rounded-xl border border-neoncyan/25 bg-neoncyan/5 p-3 text-[11px] text-gray-300">⏸ Setup ថ្មី <b>'+esc(d.held.direction)+' '+esc(famName(d.held.setupFamily))+'</b> (Grade '+esc(d.held.grade||'?')+') កំពុងរង់ចាំ — នឹង<b>មិនចេញ</b>រហូតដល់ Signal បច្ចុប្បន្នចប់។</div>');
+    if(d.reversalWarning) out.push('<div class="rounded-xl border border-instamber/40 bg-instamber/10 p-3 text-[11px] text-instamber">⚠ <b>Reversal Warning</b>៖ មាន Setup ទិសផ្ទុយ ('+esc(d.reversalWarning.direction)+' '+esc(famName(d.reversalWarning.setupFamily))+' Grade '+esc(d.reversalWarning.grade||'?')+') ពេល Signal របស់អ្នកនៅបើក។ នេះ<b>មិនមែន</b> Signal ថ្មីទេ — សូមពិចារណារំកិល SL ទៅ BE ឬបិទមុន។</div>');
+    const e=d.engine||{};
+    if(e.dataStale) out.push('<div class="rounded-xl border border-instamber/30 bg-instamber/5 p-3 text-[11px] text-instamber">⚠ OANDA មិនឆ្លើយ — ប្រើ Data ចាស់។ Signal ថ្មីត្រូវបានផ្អាកដរាបណា Data មិនថ្មី។</div>');
+    $('autoBanners').innerHTML=out.join('');
+  }
+  function renderEngine(d){
+    const e=d.engine||{}, age=e.lastScan?(Date.now()-Date.parse(e.lastScan))/60000:null, badge=$('autoEngineBadge');
+    let txt='RUNNING', cls='bg-instgreen/15 text-instgreen';
+    if(e.lastError&&e.consecutiveErrors>=3){txt='ERROR';cls='bg-instred/15 text-instred';}
+    else if(age===null||age>3){txt=age===null?'STARTING':'STALE';cls='bg-instamber/15 text-instamber';}
+    else if(e.guard&&e.guard.blocked){txt='PAUSED';cls='bg-instamber/15 text-instamber';}
+    badge.textContent=txt; badge.className='px-2.5 py-1 rounded-lg text-[10px] font-bold '+cls;
+    $('autoEngineLine').innerHTML='Scan ចុងក្រោយ៖ '+(e.lastScan?ago(age)+' មុន':'--')+' · Mode '+esc(e.tradeMode||'--')+' · Regime '+esc(e.marketRegime||'--')+' · '+(e.keepAlive?'<span class="text-instgreen">Keep-alive ON</span>':'<span class="text-instamber">Keep-alive OFF</span>')+(d.price?' · XAUUSD <b class="text-white font-mono">'+f2((d.price.bid+d.price.ask)/2)+'</b>':'')+(e.persistent?'':' · <span class="text-instamber">Redis OFF (លទ្ធផលបាត់ពេល restart)</span>');
+  }
+  function renderFinished(d){
+    const s=d.stats||{};
+    $('autoStatsChip').textContent=s.closed>=30?'ទិន្នន័យគ្រប់គ្រាន់':'ទិន្នន័យតិច ('+(s.closed||0)+'/30)';
+    $('autoStatsChip').className='px-2 py-1 rounded-lg text-[10px] font-bold '+(s.closed>=30?'bg-instgreen/15 text-instgreen':'bg-instamber/15 text-instamber');
+    const box=(l,v,t)=>'<div class="rounded-xl bg-obsidian border border-white/5 p-2.5"><div class="text-[9px] tracking-wider text-gray-500">'+l+'</div><div class="text-base font-extrabold '+(t||'text-white')+'">'+v+'</div></div>';
+    $('autoStats').innerHTML=box('CLOSED',s.closed||0)+box('WIN RATE',s.winRate==null?'--':s.winRate+'%')+box('AVG R',s.avgR==null?'--':f2(s.avgR),s.avgR>0?'text-instgreen':s.avgR<0?'text-instred':'text-white')+box('TOTAL R',f2(s.totalR||0),(s.totalR||0)>0?'text-instgreen':(s.totalR||0)<0?'text-instred':'text-white');
+    $('autoFinished').innerHTML=(d.finished||[]).length?(d.finished||[]).map(r=>{
+      const win=r.result==='WIN', loss=r.result==='LOSS', chip=win?'<span class="text-instgreen font-extrabold">WIN +'+f2(r.r)+'R</span>':loss?'<span class="text-instred font-extrabold">LOSS −1R</span>':'<span class="text-gray-300 font-extrabold">'+esc(r.result)+' '+f2(r.r)+'R</span>';
+      return '<div class="flex items-center justify-between gap-2 rounded-lg bg-obsidian px-3 py-2 text-[11px]"><span><span class="text-gray-500">'+esc(ict(r.closedAt))+'</span> <b class="'+(r.direction==='BUY'?'text-instgreen':'text-instred')+'">'+esc(r.direction)+'</b> '+esc(famName(r.family))+(r.grade?' <span class="text-gray-500">· '+esc(r.grade)+'</span>':'')+'</span>'+chip+'</div>';
+    }).join(''):'<div class="text-[11px] text-gray-500">មិនទាន់មាន Signal ដែលបានចប់ទេ។</div>';
+    const n=d.deadCount24||0;
+    $('autoArchiveTitle').textContent='🗑 Signal ហួសសុពលភាព (លុបស្វ័យប្រវត្តិ) · '+n+' ក្នុង 24 ម៉ោង';
+    $('autoArchive').innerHTML=(d.deadRecent||[]).length?(d.deadRecent||[]).map(r=>'<div>'+esc(ict(r.createdAt))+' · <b class="'+(r.direction==='BUY'?'text-instgreen':'text-instred')+'">'+esc(r.direction)+'</b> '+esc(famName(r.family))+' — <span class="text-gray-500">'+esc(r.deadReason||r.state)+'</span></div>').join(''):'<div>គ្មាន។ Signal ដែលបាត់ឱកាស/ផុតកំណត់ ត្រូវលុបចេញពីបញ្ជីភ្លាមៗ ហើយរាប់តែក្នុងស្ថិតិ។</div>';
+  }
+  function updateNav(d){
+    const dot=$('autoNavDot'); if(!dot) return;
+    const live=d&&d.active&&d.active.live;
+    dot.className='w-2 h-2 rounded-full '+(live?(d.active.state==='FILLED'?'bg-instgreen':'bg-instamber')+' animate-pulse':'hidden');
+  }
+  function render(d){ lastData=d; renderEngine(d); renderBanners(d); renderActive(d); renderFinished(d); updateNav(d); }
+  async function load(){
+    try{ render(await jget('/api/signals')); }
+    catch(e){ $('autoEngineBadge').textContent='OFFLINE'; $('autoEngineBadge').className='px-2.5 py-1 rounded-lg text-[10px] font-bold bg-instred/15 text-instred'; $('autoEngineLine').textContent='មិនអាចភ្ជាប់ Backend៖ '+e.message+' (Render Free ត្រូវការ ~1 នាទីដើម្បីភ្ញាក់)'; }
+  }
+  const onPage=()=>{ const p=$('autoPage'); return p&&!p.hidden; };
+  function schedule(){ clearTimeout(timer); timer=setTimeout(async()=>{ if(document.visibilityState==='visible') await load(); schedule(); }, onPage()?8000:45000); }
+  window.addEventListener('app-page-change',e=>{ if(e.detail&&e.detail.page==='auto'){ load(); } schedule(); });
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') load(); });
+  load(); schedule();
+  window.__v72Auto={render,renderActive,renderFinished,renderBanners,renderEngine,famName};
+})();
+</script>
 
     <!-- Toast -->
     <div
@@ -4213,7 +4416,8 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
               renderCandidate(st.lastWatchCandidate, `WATCH (មិនទាន់ Trade)${st.lastWatchCandidate?.grade ? " • Grade " + st.lastWatchCandidate.grade : ""}`) +
               ((st.candidatePool || []).filter(c => !(st.lastCandidate && c.direction===st.lastCandidate.direction && c.setupFamily===st.lastCandidate.setupFamily && c.candleTime===st.lastCandidate.candleTime)).length ? `<details class="rounded-lg bg-obsidian/70 p-2"><summary class="cursor-pointer text-[10px] font-bold text-neoncyan">OTHER VALID STRATEGY CANDIDATES (${(st.candidatePool || []).length})</summary>${(st.candidatePool || []).filter(c => !(st.lastCandidate && c.direction===st.lastCandidate.direction && c.setupFamily===st.lastCandidate.setupFamily && c.candleTime===st.lastCandidate.candleTime)).map((c,i)=>renderCandidate(c, `Candidate ${i+1} • ${c.setupFamily}`)).join("")}</details>` : "") +
               ((st.watchCandidatePool || []).length > 1 ? `<details class="rounded-lg bg-obsidian/70 p-2"><summary class="cursor-pointer text-[10px] font-bold text-instamber">OTHER WATCH CANDIDATES (${(st.watchCandidatePool || []).length})</summary>${(st.watchCandidatePool || []).slice(1).map((c,i)=>renderCandidate(c, `WATCH ${i+2} • ${c.setupFamily}`)).join("")}</details>` : "") +
-              `<div class="text-[10px] font-bold text-white pt-1">ALERT ចុងក្រោយ (Push)</div>` + renderAlertHistory(st.recentAlerts) +
+              `<div class="flex items-center justify-between pt-1"><div class="text-[10px] font-bold text-white">ALERT ចុងក្រោយ (Push)</div><a href="#auto" class="text-[10px] font-bold text-instgreen">មើល Signal សកម្ម → AUTO</a></div>` + renderAlertHistory(st.recentAlerts) +
+              (st.hiddenDeadAlerts ? `<div class="text-[10px] text-gray-500">🗑 ${esc(st.hiddenDeadAlerts)} Signal ហួសសុពលភាព (បាត់ឱកាស/ផុតកំណត់/បោះបង់) ត្រូវបានលុបចេញស្វ័យប្រវត្តិ</div>` : "") +
               `<div class="text-[10px] text-gray-400">Mode ${esc(st.tradeMode || "--")} • Regime ${esc(st.marketRegime || "--")} • SMT ${st.smtAvailable?.length ? "ON" : "OFF"}${a ? ` • Asian ${fmtP(a.low)}–${fmtP(a.high)}${a.sweptHigh ? " (high swept)" : ""}${a.sweptLow ? " (low swept)" : ""}` : ""} • Push ${st.pushConfigured ? "ON" : "OFF"}</div>`;
           }
           notifyNewCandidate(st);
@@ -4421,7 +4625,9 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
         statsTable('តាម Strategy (Alerts)',j.stats.byFamily)+statsTable('តាម Grade (Alerts)',j.stats.byGrade)+statsTable('Trend vs Counter-trend',j.stats.byTrendRelation)+statsTable('តាមទិស',j.stats.byDirection)+
         statsTable('ប្រៀបធៀបប្រភេទ (ALERT = បានជូនដំណឹង · BLOCKED = ពិន្ទុល្អតែត្រូវរារាំង · SHADOW_C = Grade C · REPEAT = ដដែលលើ Candle ថ្មី · GUARDED = Spread/ទីផ្សារបិទ)',j.stats.byKind)+
         '<div class="mt-2 text-[10px] text-gray-500">'+(j.notes||[]).map(esc).join(' · ')+'</div>';
-      $('v71FwdRecords').innerHTML=(j.records||[]).slice(0,15).map(recRow).join('')||'<div class="text-[11px] text-gray-500">មិនទាន់មាន Alert ត្រូវបានតាមដានទេ។</div>';
+      const mine=(j.records||[]).filter(r=>r.kind==='ALERT'), others=(j.records||[]).filter(r=>r.kind!=='ALERT');
+      $('v71FwdRecords').innerHTML=(mine.slice(0,10).map(recRow).join('')||'<div class="text-[11px] text-gray-500">មិនទាន់មាន Signal ដែលបានជូនដំណឹង — មើលទំព័រ <a href="#auto" class="text-instgreen font-bold">AUTO</a>។</div>')+
+        (others.length?'<details class="rounded-lg bg-black/20 border border-white/5 p-2"><summary class="cursor-pointer text-[10px] font-bold text-gray-400">Ideas ដែលមិនបាន Alert (BLOCKED/Shadow) · '+others.length+(j.hiddenDead?' · ហួសសុពលភាព '+j.hiddenDead+' ត្រូវបានលុប':'')+'</summary><div class="mt-2 space-y-1">'+others.slice(0,12).map(recRow).join('')+'</div></details>':'');
     }catch(e){ $('v71Fwd').textContent='Forward Test មិនទាន់ដំណើរការ៖ '+e.message; $('v71Guard').textContent='Backend មិនឆ្លើយតប៖ '+e.message; }
   }
 

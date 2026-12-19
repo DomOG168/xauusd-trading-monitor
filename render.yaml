@@ -48,6 +48,16 @@ services:
         value: "false"
       - key: NEWS_EVENTS
         sync: false
+      - key: SIGNAL_LOCK
+        value: "true"
+      - key: MISSED_PROGRESS
+        value: "0.6"
+      - key: DEAD_KEEP_HOURS
+        value: "6"
+      - key: PUSH_SIGNAL_EVENTS
+        value: "true"
+      - key: PUSH_REVERSAL_WARNING
+        value: "true"
       - key: KEEPALIVE
         value: "true"
       - key: KEEPALIVE_MINUTES

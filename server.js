@@ -893,7 +893,7 @@ async function loadAlertHistory() {
   return alertHistory;
 }
 // V71.4.3: a new M15 candle is not a new signal. Suppress repeats of the same idea.
-const ALERT_MIN_GAP_MS = Number(process.env.ALERT_MIN_GAP_MINUTES || 60) * 60000;    // any direction
+const ALERT_MIN_GAP_MS = Number(process.env.ALERT_MIN_GAP_MINUTES || (process.env.SIGNAL_LOCK === 'false' ? 60 : 15)) * 60000;    // any direction
 const ALERT_SAME_ZONE_MS = Number(process.env.ALERT_SAME_ZONE_HOURS || 4) * 3600000; // same direction, nearby entry
 const ALERT_SAME_ZONE_USD = Number(process.env.ALERT_SAME_ZONE_USD || 5);
 const isWatch = a => a.scanStatus === 'WATCH_CONFIRMATION_PENDING';
@@ -1107,7 +1107,9 @@ async function runBackgroundScan() {
     const watchCandidatePool=uniquePool(watchCandidates);
     // V71.4.3: only setups that pass every blocker are alerted. WATCH ideas stay in the scanner pool.
     await loadAlertHistory();
-    const alertCandidate=staleFrames.length?null:(candidates.find(c=>!isRepeatAlert(c,alertHistory))||null);
+    await loadForward();
+    const activeRec=SIGNAL_LOCK?activeAlertRecord():null;                      // V72: one signal at a time
+    const alertCandidate=(staleFrames.length||activeRec)?null:(candidates.find(c=>!isRepeatAlert(c,alertHistory))||null);
     updateBlockerEvents(watchCandidates);
     backgroundState={enabled:true,lastScan:new Date().toISOString(),lastAttempt:new Date().toISOString(),lastError:null,consecutiveErrors:0,dataStale:staleFrames.length>0,staleFrames,blockerStats:computeBlockerStats(),tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,candidatePool,watchCandidatePool,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics};
     // V71.5: market guard first, then paper-trade with the correct label:
@@ -1118,10 +1120,16 @@ async function runBackgroundScan() {
     try {
       if(!marketClosedReason() && !staleFrames.length) {
         const repeated=!alertCandidate&&candidate?candidate:null;
-        await trackForwardCandidates({ alerted: alertCandidate, repeated, watch: watchCandidate, guardReason: guard&&guard.blocked?guard.reason:null });
+        await trackForwardCandidates({ alerted: alertCandidate, repeated, repeatKind: activeRec?'HELD':'REPEAT',
+          repeatReason: activeRec?`Held — another signal is still active (${activeRec.direction} ${activeRec.family})`:null, watch: watchCandidate, guardReason: guard&&guard.blocked?guard.reason:null });
       }
     } catch(e) { console.error('V71 forward track:',e.message); }
-    try { await maybePushBlocked(alertCandidate, watchCandidates, guard); } catch(e) { console.error('V71.5 blocked push:',e.message); }
+    try { await maybePushBlocked(alertCandidate||activeRec, watchCandidates, guard); } catch(e) { console.error('V71.5 blocked push:',e.message); }
+    try {
+      backgroundState.activeSignalId=activeRec?activeRec.id:null;
+      backgroundState.heldCandidate=activeRec&&candidate?slimCandidate(candidate):null;
+      backgroundState.reversalWarning=await checkReversalWarning(activeRec,candidates,watchCandidates);
+    } catch(e) { console.error('V72 lock bookkeeping:',e.message); }
     persistScanState().catch(()=>{});
     if(alertCandidate && !(guard&&guard.blocked)) {
       const key=`${alertCandidate.scanStatus}:${alertCandidate.direction}:${alertCandidate.tradeHorizon}:${alertCandidate.candleTime}`;
@@ -1248,20 +1256,21 @@ const FORWARD_EXPIRY_H = { SHORT_TERM: 6, INTRADAY: 12, SWING: 36 };
 async function loadForward() {
   if (forwardLoaded) return; forwardLoaded = true;
   try { if (redisReady()) { const raw = await redisCommand(['GET', FORWARD_KEY]); if (raw) forwardRecords = JSON.parse(raw); } } catch (_) {}
+  pruneForward();
 }
 async function saveForward() {
-  if (forwardRecords.length > FORWARD_MAX_RECORDS) {
-    const open = forwardRecords.filter(r => r.state === 'PENDING' || r.state === 'FILLED');
-    const done = forwardRecords.filter(r => !(r.state === 'PENDING' || r.state === 'FILLED')).slice(0, Math.max(0, FORWARD_MAX_RECORDS - open.length));
-    forwardRecords = [...open, ...done].sort((a, b) => b.createdMs - a.createdMs);
-  }
+  pruneForward();
+  const full = forwardRecords.filter(r => !r.stub), stubs = forwardRecords.filter(r => r.stub).slice(0, FORWARD_STUB_MAX);
+  const open = full.filter(r => r.state === 'PENDING' || r.state === 'FILLED');
+  const done = full.filter(r => !(r.state === 'PENDING' || r.state === 'FILLED')).slice(0, Math.max(0, FORWARD_MAX_RECORDS - open.length));
+  forwardRecords = [...open, ...done, ...stubs].sort((a, b) => b.createdMs - a.createdMs);
   try { if (redisReady()) await redisCommand(['SET', FORWARD_KEY, JSON.stringify(forwardRecords), 'EX', 90 * 86400]); } catch (_) {}
 }
-async function trackForwardCandidates({ alerted = null, repeated = null, watch = null, guardReason = null } = {}) {
+async function trackForwardCandidates({ alerted = null, repeated = null, repeatKind = 'REPEAT', repeatReason = null, watch = null, guardReason = null } = {}) {
   await loadForward();
   const items = [];
   if (alerted) items.push({ c: alerted, kind: guardReason ? 'GUARDED' : 'ALERT', reason: guardReason });
-  else if (repeated) items.push({ c: repeated, kind: 'REPEAT', reason: 'Repeat of a recent alert (same idea on a newer candle)' });
+  else if (repeated) items.push({ c: repeated, kind: repeatKind, reason: repeatReason || 'Repeat of a recent alert (same idea on a newer candle)' });
   else if (FORWARD_TRACK_SHADOW && watch) items.push({ c: watch, kind: watch.qualityScore >= GRADE_B ? 'BLOCKED' : 'SHADOW_C', reason: watch.watchReason || null });
   let changed = false;
   for (const { c, kind, reason } of items) {
@@ -1281,7 +1290,7 @@ async function trackForwardCandidates({ alerted = null, repeated = null, watch =
   }
   if (changed) await saveForward();
 }
-function closeForward(rec, state, result, r, atMs) { rec.state = state; rec.result = result; rec.r = r === null ? null : Number(r.toFixed(2)); rec.closedAt = new Date(atMs).toISOString(); }
+function closeForward(rec, state, result, r, atMs, reason = null) { rec.state = state; rec.result = result; rec.r = r === null ? null : Number(r.toFixed(2)); rec.closedAt = new Date(atMs).toISOString(); if (reason) rec.deadReason = reason; }
 // Candle-by-candle state machine (M5 mid candles + modelled spread). Same-candle SL/TP = SL first.
 function stepForwardRecord(rec, candles, half, nowMs) {
   if (rec.state !== 'PENDING' && rec.state !== 'FILLED') return false;
@@ -1295,14 +1304,17 @@ function stepForwardRecord(rec, candles, half, nowMs) {
     if (rec.state === 'PENDING') {
       const filled = buy ? c.low + half <= rec.entry : c.high - half >= rec.entry;
       if (filled) { rec.state = 'FILLED'; rec.filledAt = new Date(c.t).toISOString(); if (slHit) { closeForward(rec, 'CLOSED', 'LOSS', -1, end); break; } continue; }
-      if (tpHit) { closeForward(rec, 'MISSED', 'MISSED', null, end); break; }
-      if (end >= rec.expiresAt) { closeForward(rec, 'EXPIRED', 'EXPIRED', null, end); break; }
+      // V72: the entry is "missed" as soon as price has travelled MISSED_PROGRESS of the way to TP1 without coming back (a late fill would have a bad R:R).
+      const trigger = missedTriggerPrice(rec);
+      const runaway = buy ? c.high - half >= trigger : c.low + half <= trigger;
+      if (tpHit || runaway) { closeForward(rec, 'MISSED', 'MISSED', null, end, tpHit ? 'TP1 was reached before the entry filled' : `Price travelled ${Math.round(MISSED_PROGRESS * 100)}% toward TP1 without filling the entry`); break; }
+      if (end >= rec.expiresAt) { closeForward(rec, 'EXPIRED', 'EXPIRED', null, end, 'Entry did not fill before the signal expired'); break; }
     } else {
       if (slHit) { closeForward(rec, 'CLOSED', 'LOSS', -1, end); break; }
       if (tpHit) { closeForward(rec, 'CLOSED', 'WIN', Math.abs(rec.tp1 - rec.entry) / risk, end); break; }
     }
   }
-  if (rec.state === 'PENDING' && nowMs >= rec.expiresAt) { closeForward(rec, 'EXPIRED', 'EXPIRED', null, nowMs); changed = true; }
+  if (rec.state === 'PENDING' && nowMs >= rec.expiresAt) { closeForward(rec, 'EXPIRED', 'EXPIRED', null, nowMs, 'Entry did not fill before the signal expired'); changed = true; }
   if (rec.state === 'FILLED' && nowMs >= rec.createdMs + FORWARD_MAX_LIFE_MS) {
     const last = Number.isFinite(rec.lastClose) ? rec.lastClose : rec.entry;
     closeForward(rec, 'CLOSED', 'TIMEOUT', (buy ? last - rec.entry : rec.entry - last) / risk, nowMs); changed = true;
@@ -1327,9 +1339,10 @@ async function evaluateForward() {
       for (const rec of open) {
         const before = rec.state;
         if (stepForwardRecord(rec, candles, half, Date.now())) changed = true;
+        if (rec.kind === 'ALERT') notifySignalEvent(rec, before);
         if (before === 'PENDING' && (rec.state === 'MISSED' || rec.state === 'EXPIRED') && rec.kind === 'ALERT' && !rec.cancelNotified) {
           rec.cancelNotified = true; changed = true;
-          pushToAll(`XAUUSD ${rec.direction} LIMIT — CANCEL`, rec.state === 'MISSED' ? `Price reached TP1 without filling ${rec.entryLow}–${rec.entryHigh}. Cancel the unfilled LIMIT (${rec.family}).` : `Setup expired unfilled (${rec.family}, ${rec.horizon}). Cancel the LIMIT at ${rec.entry}.`, `cancel-${rec.id}`).catch(() => {});
+          pushToAll(`XAUUSD ${rec.direction} LIMIT — CANCEL`, rec.state === 'MISSED' ? `Price reached TP1 without filling ${rec.entryLow}–${rec.entryHigh}. Cancel the unfilled LIMIT (${rec.family}).` : `Setup expired unfilled (${rec.family}, ${rec.horizon}). Cancel the LIMIT at ${rec.entry}.`, `cancel-${rec.id}`, autoUrl()).catch(() => {});
         }
       }
       const pending = forwardRecords.filter(r => r.state === 'PENDING' && r.kind === 'ALERT' && !r.nearNotified);
@@ -1338,11 +1351,12 @@ async function evaluateForward() {
           const q = await getPrice(), mid = (Number(q.bid) + Number(q.ask)) / 2;
           for (const rec of pending) {
             const dist = Math.abs(mid - rec.entry), near = Math.max(0.6 * (rec.atr || 2), 1.0);
-            if (dist <= near) { rec.nearNotified = true; changed = true; pushToAll(`XAUUSD ${rec.direction} LIMIT — price near entry`, `Price ${mid.toFixed(2)} is ${dist.toFixed(2)} from ${rec.entry}. ${rec.family} Grade ${rec.grade || '?'} • SL ${rec.sl} • TP1 ${rec.tp1}. Verify the chart before relying on the LIMIT.`, `near-${rec.id}`).catch(() => {}); }
+            if (dist <= near) { rec.nearNotified = true; changed = true; pushToAll(`XAUUSD ${rec.direction} LIMIT — price near entry`, `Price ${mid.toFixed(2)} is ${dist.toFixed(2)} from ${rec.entry}. ${rec.family} Grade ${rec.grade || '?'} • SL ${rec.sl} • TP1 ${rec.tp1}. Verify the chart before relying on the LIMIT.`, `near-${rec.id}`, autoUrl()).catch(() => {}); }
           }
         } catch (_) {}
       }
     }
+    if (pruneForward()) changed = true;
     if (changed) await saveForward();
     forwardState = { lastEval: new Date().toISOString(), error: null, open: forwardRecords.filter(r => r.state === 'PENDING' || r.state === 'FILLED').length };
   } catch (e) { forwardState = { ...forwardState, lastEval: new Date().toISOString(), error: e.message }; }
@@ -1352,7 +1366,7 @@ function groupStats(list) {
   const closed = list.filter(r => r.state === 'CLOSED'), rs = closed.map(r => Number(r.r) || 0);
   const wins = closed.filter(r => r.result === 'WIN').length, losses = closed.filter(r => r.result === 'LOSS').length, timeouts = closed.filter(r => r.result === 'TIMEOUT').length;
   const pos = rs.filter(x => x > 0).reduce((a, b) => a + b, 0), neg = Math.abs(rs.filter(x => x < 0).reduce((a, b) => a + b, 0)), total = rs.reduce((a, b) => a + b, 0);
-  const filled = closed.length + list.filter(r => r.state === 'FILLED').length, missed = list.filter(r => r.state === 'MISSED').length, expired = list.filter(r => r.state === 'EXPIRED').length;
+  const filled = closed.length + list.filter(r => r.state === 'FILLED').length, missed = list.filter(r => r.state === 'MISSED').length, expired = list.filter(r => r.state === 'EXPIRED' || r.state === 'CANCELLED').length;
   return { tracked: list.length, pending: list.filter(r => r.state === 'PENDING').length, open: list.filter(r => r.state === 'FILLED').length, closed: closed.length, missed, expired, wins, losses, timeouts,
     fillRate: filled + missed + expired ? Number((filled / (filled + missed + expired) * 100).toFixed(1)) : null,
     winRate: wins + losses ? Number((wins / (wins + losses) * 100).toFixed(1)) : null,
@@ -1535,6 +1549,115 @@ async function restoreScanState() {
   } catch (_) {}
 }
 const serverInfo = () => ({ startedAt: new Date(SERVER_STARTED_AT).toISOString(), uptimeSec: Math.round((Date.now() - SERVER_STARTED_AT) / 1000) });
+
+// ===== V72 =======================================================================
+// ONE signal at a time, tracked until it is finished, plus the data behind the new "AUTO" page.
+// The signal engine is NOT modified. A signal is "live" while its paper record is PENDING (waiting for the entry) or FILLED (in trade).
+// No new signal is issued until it finishes (TP1 / SL / timeout / missed entry / expired / cancelled by you). Dead signals are hidden and archived.
+const SIGNAL_LOCK = process.env.SIGNAL_LOCK !== 'false';
+const MISSED_PROGRESS = Math.min(1, Math.max(0.3, Number(process.env.MISSED_PROGRESS || 0.6)));
+const DEAD_KEEP_MS = Number(process.env.DEAD_KEEP_HOURS || 6) * 3600000;
+const FORWARD_STUB_MAX = 1500;
+const PUSH_SIGNAL_EVENTS = process.env.PUSH_SIGNAL_EVENTS !== 'false';
+const PUSH_REVERSAL_WARNING = process.env.PUSH_REVERSAL_WARNING !== 'false';
+const DEAD_STATES = new Set(['MISSED', 'EXPIRED', 'CANCELLED']);
+const reversalPushedSigs = new Set(), reversalPushTimes = [];
+const autoUrl = () => `${String(FRONTEND_URL_PUSH).replace(/#.*$/, '')}#auto`;
+
+// Price at which an unfilled limit is declared "entry missed" (price already ran MISSED_PROGRESS of the way to TP1).
+function missedTriggerPrice(rec) {
+  return rec.direction === 'BUY' ? rec.entry + MISSED_PROGRESS * (rec.tp1 - rec.entry) : rec.entry - MISSED_PROGRESS * (rec.entry - rec.tp1);
+}
+// Live = still waiting for the entry (before it expires) or in trade (before the time-out). Time-based, so a failed evaluator can never leave a signal stuck.
+function isLive(rec, now = Date.now()) {
+  if (!rec || rec.stub) return false;
+  if (rec.state === 'PENDING') return now < rec.expiresAt;
+  if (rec.state === 'FILLED') return now < rec.createdMs + FORWARD_MAX_LIFE_MS;
+  return false;
+}
+function activeAlertRecord(now = Date.now()) { return forwardRecords.find(r => r.kind === 'ALERT' && isLive(r, now)) || null; }
+// Dead signals (missed / expired / cancelled) are not kept as full records for long: they become tiny stubs that still count in the statistics.
+function pruneForward(now = Date.now()) {
+  let changed = false;
+  for (let i = 0; i < forwardRecords.length; i++) {
+    const r = forwardRecords[i];
+    if (r.stub || !DEAD_STATES.has(r.state)) continue;
+    if (now - (Date.parse(r.closedAt) || now) <= DEAD_KEEP_MS) continue;
+    forwardRecords[i] = { id: r.id, sig: r.sig, stub: true, kind: r.kind, family: r.family, grade: r.grade, direction: r.direction, horizon: r.horizon, counterTrend: r.counterTrend,
+      state: r.state, result: r.result, deadReason: r.deadReason || null, createdAt: r.createdAt, createdMs: r.createdMs, closedAt: r.closedAt };
+    changed = true;
+  }
+  return changed;
+}
+function notifySignalEvent(rec, before) {
+  if (!PUSH_SIGNAL_EVENTS) return;
+  const risk = Math.abs(rec.entry - rec.sl) || 0, be = rec.direction === 'BUY' ? rec.entry + risk : rec.entry - risk, url = autoUrl();
+  if (rec.state === 'CLOSED' && before !== 'CLOSED' && !rec.closedNotified) {
+    rec.closedNotified = true;
+    const title = rec.result === 'WIN' ? `🏁 XAUUSD ${rec.direction} — TP1 HIT +${rec.r}R` : rec.result === 'LOSS' ? `🛑 XAUUSD ${rec.direction} — SL HIT −1R` : `⌛ XAUUSD ${rec.direction} — closed (${rec.result}) ${rec.r}R`;
+    pushToAll(title, `${rec.family} Grade ${rec.grade || '?'} • entry ${rec.entry} • SL ${rec.sl} • TP1 ${rec.tp1}. Paper result — the next signal can now be issued.`, `sig-closed-${rec.id}`, url).catch(() => {});
+  } else if (rec.state === 'FILLED' && before === 'PENDING' && !rec.filledNotified) {
+    rec.filledNotified = true;
+    pushToAll(`✅ XAUUSD ${rec.direction} — ENTRY FILLED (paper)`, `${rec.family} • entry ${rec.entry} • SL ${rec.sl} • TP1 ${rec.tp1}. After +1R move SL to break-even (${be.toFixed(2)}).`, `sig-filled-${rec.id}`, url).catch(() => {});
+  }
+}
+async function cancelSignalById(id) {
+  await loadForward();
+  const rec = forwardRecords.find(r => r.id === id && !r.stub && r.kind === 'ALERT');
+  if (!rec) return { ok: false, status: 404, error: 'Signal not found' };
+  const now = Date.now();
+  if (rec.state === 'PENDING') { closeForward(rec, 'CANCELLED', 'CANCELLED', null, now, 'Cancelled by you'); rec.cancelNotified = true; }
+  else if (rec.state === 'FILLED') {
+    let px = Number.isFinite(rec.lastClose) ? rec.lastClose : rec.entry;
+    try { const q = await getPrice(); px = rec.direction === 'BUY' ? Number(q.bid) : Number(q.ask); } catch (_) {}
+    const risk = Math.abs(rec.entry - rec.sl) || 1e-9;
+    closeForward(rec, 'CLOSED', 'MANUAL', (rec.direction === 'BUY' ? px - rec.entry : rec.entry - px) / risk, now, 'Closed manually'); rec.closedNotified = true;
+  } else return { ok: false, status: 409, error: 'This signal has already finished' };
+  await saveForward();
+  return { ok: true, record: rec };
+}
+const slimCandidate = c => c ? { direction: c.direction, setupFamily: c.setupFamily, tradeHorizon: c.tradeHorizon, grade: c.grade, qualityScore: c.qualityScore, entryLow: c.entryLow, entryHigh: c.entryHigh, entry: c.entry, sl: c.sl, tp1: c.tp1, rr: c.rr, counterTrend: Boolean(c.counterTrend), candleTime: c.candleTime, watchReason: c.watchReason || null } : null;
+// While a signal is live, an opposite-direction strong setup is only a WARNING (never a second signal).
+async function checkReversalWarning(active, candidates, watchList) {
+  if (!active) return null;
+  const opp = [...candidates, ...watchList.filter(w => w.qualityScore >= GRADE_A)].find(c => c.direction !== active.direction);
+  if (!opp) return null;
+  const warn = { ...slimCandidate(opp), at: new Date().toISOString(), against: active.id };
+  const sig = [opp.direction, opp.setupFamily, opp.tradeHorizon, opp.candleTime].join('|'), now = Date.now();
+  while (reversalPushTimes.length && now - reversalPushTimes[0] > 3600000) reversalPushTimes.shift();
+  if (PUSH_REVERSAL_WARNING && active.state === 'FILLED' && !reversalPushedSigs.has(sig) && reversalPushTimes.length < 1) {
+    reversalPushedSigs.add(sig); reversalPushTimes.push(now);
+    if (reversalPushedSigs.size > 100) reversalPushedSigs.delete(reversalPushedSigs.values().next().value);
+    await pushToAll(`⚠ XAUUSD opposite ${opp.direction} setup while your ${active.direction} is open`,
+      `${opp.setupFamily} Grade ${opp.grade || '?'} (${opp.qualityScore}). This is NOT a new signal. Consider moving SL to break-even or closing early. Your signal: entry ${active.entry} • SL ${active.sl} • TP1 ${active.tp1}.`, 'xauusd-reversal-' + crypto.createHash('sha1').update(sig).digest('hex').slice(0, 12), autoUrl());
+  }
+  return warn;
+}
+// Everything the AUTO page needs for the live card (levels, live distances, progress, steps, why).
+function buildSignalCard(rec, q, hist = null) {
+  const buy = rec.direction === 'BUY', risk = Math.abs(rec.entry - rec.sl) || 1e-9, now = Date.now();
+  const bid = q ? Number(q.bid) : NaN, ask = q ? Number(q.ask) : NaN, have = Number.isFinite(bid) && Number.isFinite(ask), mid = have ? (bid + ask) / 2 : null;   // (Number(null) is 0 — never treat a missing quote as a price)
+  const exitPx = have ? (buy ? bid : ask) : null, trigger = missedTriggerPrice(rec), be = buy ? rec.entry + risk : rec.entry - risk;
+  const clamp = (x, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, x)), f2 = x => Number(Number(x).toFixed(2));
+  const card = { id: rec.id, direction: rec.direction, family: rec.family, horizon: rec.horizon, grade: rec.grade, score: rec.score, counterTrend: Boolean(rec.counterTrend), riskAdvice: rec.counterTrend ? 'HALF_RISK' : 'NORMAL',
+    state: rec.state, result: rec.result, r: rec.r, live: isLive(rec, now), createdAt: rec.createdAt, filledAt: rec.filledAt || null, closedAt: rec.closedAt || null,
+    expiresAt: new Date(rec.expiresAt).toISOString(), expiresInMin: Math.round((rec.expiresAt - now) / 60000), ageMin: Math.round((now - rec.createdMs) / 60000), deadReason: rec.deadReason || null,
+    levels: { entry: rec.entry, entryLow: rec.entryLow, entryHigh: rec.entryHigh, sl: rec.sl, tp1: rec.tp1, tp2: rec.tp2, rr: rec.rr, risk: f2(risk), breakEven: f2(be), cancelLevel: f2(trigger) },
+    price: have ? { bid, ask, mid: f2(mid), spread: f2(ask - bid) } : null,
+    steps: [{ key: 'signal', done: true }, { key: 'entry', done: rec.state === 'FILLED' || rec.state === 'CLOSED' }, { key: 'exit', done: rec.state === 'CLOSED' }],
+    why: hist && Array.isArray(hist.scoreBreakdown) ? hist.scoreBreakdown.filter(p => p.points > 0).sort((a, b) => b.points - a.points).slice(0, 6) : [],
+    missing: hist && Array.isArray(hist.missingConfluence) ? hist.missingConfluence.slice(0, 5) : [], livePrice: null };
+  if (have && rec.state === 'PENDING') {
+    const toEntry = buy ? mid - rec.entry : rec.entry - mid;                       // > 0: price still has to come back to the entry
+    card.livePrice = { toEntry: f2(toEntry), toCancel: f2(buy ? trigger - mid : mid - trigger), progressToTp1: f2(clamp(((buy ? mid - rec.entry : rec.entry - mid) / Math.abs(rec.tp1 - rec.entry)) * 100, -100, 200)) };
+  } else if (have && rec.state === 'FILLED') {
+    const pnl = buy ? exitPx - rec.entry : rec.entry - exitPx, span = Math.abs(rec.tp1 - rec.sl) || 1e-9;
+    card.livePrice = { rNow: f2(pnl / risk), pnlPrice: f2(pnl), pctSlToTp: f2(clamp(((buy ? exitPx - rec.sl : rec.sl - exitPx) / span) * 100)), entryPct: f2(clamp((Math.abs(rec.entry - rec.sl) / span) * 100)),
+      toTp1: f2(buy ? rec.tp1 - exitPx : exitPx - rec.tp1), toSl: f2(buy ? exitPx - rec.sl : rec.sl - exitPx), beReached: pnl >= risk };
+  }
+  return card;
+}
+const slimFinished = r => ({ id: r.id, createdAt: r.createdAt, closedAt: r.closedAt, direction: r.direction, family: r.family, grade: r.grade, result: r.result, r: r.r, entry: r.entry, sl: r.sl, tp1: r.tp1 });
 
 // ===== V51 server-side trade monitor =====================================
 // The browser sends the current signal to /api/active-trade. This watcher then
@@ -2140,7 +2263,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname === '/api/background-scanner-status' && req.method === 'GET') {
     await loadAlertHistory();
-    return sendJson(res,200,{...backgroundState,server:serverInfo(),keepAlive:keepAliveState,downtime,recentAlerts:alertHistory.filter(a=>!isWatch(a)).map(a=>({...a,tradeState:(r=>r?(r.state==='CLOSED'?(r.result||'CLOSED'):r.state):null)(forwardRecords.find(r=>r.sig===[a.direction,a.setupFamily,a.tradeHorizon,a.candleTime].join('|')))})),tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
+    return sendJson(res,200,{...backgroundState,server:serverInfo(),keepAlive:keepAliveState,downtime,recentAlerts:alertHistory.filter(a=>!isWatch(a)).map(a=>({...a,tradeState:(r=>r?(r.state==='CLOSED'?(r.result||'CLOSED'):r.state):null)(forwardRecords.find(r=>r.sig===[a.direction,a.setupFamily,a.tradeHorizon,a.candleTime].join('|')))})).filter(a=>!DEAD_STATES.has(a.tradeState)),hiddenDeadAlerts:alertHistory.filter(a=>!isWatch(a)&&DEAD_STATES.has((forwardRecords.find(r=>r.sig===[a.direction,a.setupFamily,a.tradeHorizon,a.candleTime].join('|'))||{}).state)).length,tradeWatcher:tradeWatchState,hasActiveTrade:Boolean(serverTrade),hasWatch:Boolean(serverWatch),subscriptionsConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN),pushConfigured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE),redisConfigured:Boolean(REDIS_URL&&REDIS_TOKEN),scanIntervalMs:SCAN_INTERVAL_MS});
   }
 
   if (pathname === '/api/oanda-backtest' && req.method === 'GET') {
@@ -2202,9 +2325,35 @@ const server = http.createServer(async (req, res) => {
     const slim = r => ({ id: r.id, kind: r.kind, createdAt: r.createdAt, direction: r.direction, family: r.family, horizon: r.horizon, grade: r.grade, score: r.score, entry: r.entry, sl: r.sl, tp1: r.tp1, tp2: r.tp2,
       rr: r.rr, counterTrend: r.counterTrend, reason: r.reason || null, state: r.state, result: r.result, r: r.r, filledAt: r.filledAt || null, closedAt: r.closedAt || null, expiresAt: new Date(r.expiresAt).toISOString() });
     return sendJson(res, 200, { ok: true, asOf: new Date().toISOString(), persistent: redisReady(), eval: forwardState, guard: guardState, stats: forwardStats(forwardRecords),
-      records: forwardRecords.slice(0, 80).map(slim),
+      records: forwardRecords.filter(r => !r.stub && !DEAD_STATES.has(r.state)).slice(0, 80).map(slim), hiddenDead: forwardRecords.filter(r => r.stub || DEAD_STATES.has(r.state)).length,
       notes: ['Paper trading of every alert: M5 candles, modelled spread, same-candle SL/TP = SL first.', 'ALERT = you were alerted (Grade A/B, all rules passed). BLOCKED = score reached Grade B but a rule blocked it (reason shown). SHADOW_C = Grade C. REPEAT = same idea on a newer candle (not alerted). GUARDED = suppressed by spread/market guard.',
         redisReady() ? 'Results are stored in Redis.' : 'Redis is NOT configured: results are lost when Render restarts.', 'Fewer than 30 closed trades = LOW sample; do not trust the percentages yet.'] });
+  }
+  if (pathname === '/api/signals' && req.method === 'GET') {
+    if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
+    if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '10' });
+    await loadForward(); await loadAlertHistory();
+    let q = null; try { q = await getPrice(); } catch (_) {}
+    const now = Date.now(), active = activeAlertRecord(now), alerts = forwardRecords.filter(r => r.kind === 'ALERT');
+    const histOf = r => alertHistory.find(a => [a.direction, a.setupFamily, a.tradeHorizon, a.candleTime].join('|') === r.sig) || null;
+    const finished = alerts.filter(r => !r.stub && r.state === 'CLOSED').sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).slice(0, 12).map(slimFinished);
+    const dead = alerts.filter(r => DEAD_STATES.has(r.state) && now - (Date.parse(r.closedAt) || 0) < 86400000);
+    return sendJson(res, 200, { ok: true, asOf: new Date(now).toISOString(), lock: { enabled: SIGNAL_LOCK, missedProgress: MISSED_PROGRESS },
+      price: q ? { bid: Number(q.bid), ask: Number(q.ask) } : null,
+      active: active ? buildSignalCard(active, q, histOf(active)) : null,
+      held: active ? (backgroundState.heldCandidate || null) : null, next: !active ? (backgroundState.lastWatchCandidate ? slimCandidate(backgroundState.lastWatchCandidate) : null) : null,
+      reversalWarning: active ? (backgroundState.reversalWarning || null) : null,
+      finished, deadRecent: dead.filter(r => !r.stub).slice(0, 8).map(r => ({ id: r.id, createdAt: r.createdAt, direction: r.direction, family: r.family, state: r.state, deadReason: r.deadReason || null })), deadCount24: dead.length,
+      stats: groupStats(alerts.filter(r => !r.stub || DEAD_STATES.has(r.state))),
+      engine: { lastScan: backgroundState.lastScan || null, lastError: backgroundState.lastError || null, consecutiveErrors: backgroundState.consecutiveErrors || 0, dataStale: Boolean(backgroundState.dataStale), tradeMode: TRADE_MODE,
+        marketRegime: backgroundState.marketRegime || null, keepAlive: keepAliveState.enabled, uptimeSec: Math.round((now - SERVER_STARTED_AT) / 1000), guard: guardState, blockerStats: backgroundState.blockerStats || null, persistent: redisReady() } });
+  }
+  if (pathname === '/api/signals/cancel' && req.method === 'POST') {
+    if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '10' });
+    let body; try { body = await jsonBody(req, 2000); } catch (_) { return sendJson(res, 400, { error: 'Invalid JSON' }); }
+    const out = await cancelSignalById(String((body && body.id) || ''));
+    if (!out.ok) return sendJson(res, out.status, { error: out.error });
+    return sendJson(res, 200, { ok: true, signal: slimFinished(out.record), state: out.record.state, result: out.record.result, r: out.record.r });
   }
   if (pathname === '/api/calendar' && req.method === 'GET') {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });

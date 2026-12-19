@@ -1,3 +1,20 @@
+# V72 AUTO SIGNAL PAGE + ONE-SIGNAL-AT-A-TIME (based on V71.5 — Signal Engine មិនត្រូវបានកែប្រែ: Scan 200 ដងលើទិន្នន័យដូចគ្នា លទ្ធផលដូចគ្នា 200/200)
+
+សំណើ → ការអនុវត្ត
+- "Signal ម្តងមួយ រង់ចាំចប់សិនទើបចេញថ្មី": Signal ដែលជូនដំណឹង (ALERT) មានស្ថានភាព PENDING (រង់ចាំ Entry) → FILLED (ក្នុង Trade) → ចប់ (TP1 / SL / Time-out / បាត់ឱកាស / ផុតកំណត់ / បោះបង់)។ ដរាបណា Signal មួយ **live** Scanner មិនចេញ Alert ថ្មីទេ (Setup ថ្មីត្រូវកត់ជា HELD)។ Lock ផ្អែកលើម៉ោងផងដែរ (expiresAt) ដូច្នេះមិនអាចជាប់គាំងបើ Evaluator បរាជ័យ។ បិទបានដោយ SIGNAL_LOCK=false។
+- Reversal Warning: ពេល Signal live ហើយមាន Setup ទិសផ្ទុយខ្លាំង (Grade A) → បង្ហាញព្រមានក្នុងកាត + Push មួយដង (តែពេលក្នុង Trade) — **មិនមែន Signal ថ្មីទេ**។
+- Page ថ្មី "AUTO" (ប៊ូតុងក្នុង Header, មានចំណុចបៀតពេលមាន Signal live): កាត Signal តែមួយ — ទិស/Strategy/Grade, Stepper (Signal → Entry → TP/SL), Entry/SL/TP1/TP2/BE, តម្លៃ Live + ចម្ងាយដល់ Entry/ដល់ SL/ដល់ TP1, **Live P/L (R)** + Progress bar SL→TP1, "អ្វីដែលត្រូវធ្វើ", ហេតុអ្វីបាន Signal (ពិន្ទុ), ប៊ូតុង បោះបង់/បិទដោយដៃ (ចុច 2 ដង), រាប់ថយក្រោយផុតកំណត់។ ក្រោមមាន Signal ដែលបានចប់ + ស្ថិតិ (បើ < 30 ឃើញ "ទិន្នន័យតិច")។
+- Push ថ្មី: Entry Fill (Paper), TP1 HIT / SL HIT, Cancel, Near-entry — ចុចបើកទំព័រ AUTO ផ្ទាល់ (#auto)។
+- "លុប Signal ដែលហួស Miss Entry / TP / SL": Signal ដែល **បាត់ឱកាស** (តម្លៃរត់ 60% ទៅ TP1 មិនទាន់ Fill ឬប៉ះ TP1 មុន Fill — MISSED_PROGRESS), **ផុតកំណត់**, ឬ **បោះបង់** ត្រូវលុបចេញពីគ្រប់បញ្ជី (Home Alert history, Tools Paper trading, AUTO) ហើយរក្សាត្រឹមកំណត់ត្រាតូច (stub) សម្រាប់ស្ថិតិ Fill% ក្រោយ 6 ម៉ោង (DEAD_KEEP_HOURS)។ ហេតុផលត្រូវបង្ហាញក្នុង Archive 24 ម៉ោង។
+- Tools → Paper trading: បញ្ជីមេបង្ហាញតែ Signal របស់អ្នក (ALERT); Ideas BLOCKED/Shadow ដាក់ក្នុង "details" បិទជាមុន; Signal ស្លាប់មិនបង្ហាញទេ។
+- Cooldown Alert ទិសដដែលពី 60 → 15 នាទី (Lock ធានាលំដាប់ហើយ); ទិសផ្ទុយ 10 នាទី; Zone ដដែល 4 ម៉ោងនៅរក្សា។
+
+Bug ដែលរកឃើញពេលសរសេរ Test: buildSignalCard ចាត់ទុក Quote ដែលបាត់ (null) ជាតម្លៃ 0 (Number(null)=0) → បង្ហាញតម្លៃ 0 និងចម្ងាយខុស។ កែរួច + មាន Test។
+
+Tests: 37 (បន្ថែម: Missed-progress, Lock/Expiry, Prune→Stub + Dedupe, Cancel, Card, Reversal Warning, Signal-event Push, /api/signals + Cancel gate)។
+
+កំណត់ត្រា: នេះជា Paper tracking — មិនបញ្ជា Order ក្នុង Broker ទេ។ "FILLED" សន្មតថា Limit ត្រូវ Fill ពេលតម្លៃ (បូក Spread) ប៉ះ Entry — Broker របស់អ្នកអាចខុស។
+
 # V71.5 RELIABILITY + VISIBILITY PATCH (based on V71.4.3 — Signal Engine មិនត្រូវបានកែប្រែ: Scan 200 ដងលើទិន្នន័យដូចគ្នា លទ្ធផលដូចគ្នា 200/200)
 
 បញ្ហាដែលអ្នកឃើញ → ដំណោះស្រាយ
