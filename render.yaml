@@ -56,6 +56,12 @@ services:
         value: "168"
       - key: PUSH_SIGNAL_EVENTS
         value: "true"
+      - key: PD_HARD_GATE
+        value: "true"
+      - key: PROTECTED_SWING_SL
+        value: "true"
+      - key: HTF_BARRIER_MODE
+        value: "TRIM"
       - key: PUSH_REVERSAL_WARNING
         value: "true"
       - key: KEEPALIVE

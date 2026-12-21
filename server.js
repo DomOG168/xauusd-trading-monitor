@@ -39,6 +39,10 @@ const CANDLE_RATE_LIMIT = 60;
 // V57 ICT filters (Render env; defaults follow the ICT lessons)
 const MIN_RR = Math.max(1.5, Number.isFinite(Number(process.env.MIN_RR || 1.5)) ? Number(process.env.MIN_RR || 1.5) : 1.5);
 const MAX_RISK_PRICE = Math.min(15, Math.max(0.01, Number.isFinite(Number(process.env.MAX_RISK_PRICE || 15)) ? Number(process.env.MAX_RISK_PRICE || 15) : 15));   // hard ceiling for 0.01 lot
+// V73.4 switches (defaults follow the ICT rules; set to 'false' / OFF to restore V73.3 behaviour).
+const PD_HARD_GATE = process.env.PD_HARD_GATE !== 'false';                       // BUY in Premium / SELL in Discount is never executable
+const PROTECTED_SWING_SL = process.env.PROTECTED_SWING_SL !== 'false';           // SL beyond the latest H1/H4 protected swing
+const HTF_BARRIER_MODE = (m => ['TRIM','BLOCK','OFF'].includes(m) ? m : 'TRIM')(String(process.env.HTF_BARRIER_MODE || 'TRIM').toUpperCase()); // opposing H1/H4 FVG/OB in the path to TP1
 const BACKTEST_SPREAD = Number(process.env.BACKTEST_SPREAD || 0.30); // XAUUSD spread in $ for backtest
 const ALLOW_COUNTERTREND = process.env.ALLOW_COUNTERTREND === 'true'; // false = countertrend is WATCH only
 const REQUIRE_KILLZONE = process.env.REQUIRE_KILLZONE !== 'false';   // push CONFIRMED only in London/NY killzone
@@ -639,7 +643,7 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
   const n=a.length, last=a[n-1], entry=(poi.low+poi.high)/2;
   // MTF protected-swing validation: an M15 stop cannot sit inside the latest
   // confirmed H1/H4 protected swing. Widen structurally; the risk cap below may reject it.
-  for (const raw of opposingCandles) {
+  if(PROTECTED_SWING_SL) for (const raw of opposingCandles) {
     const higher=confirmedCandles(raw); if(higher.length<30) continue;
     const side=direction==='BUY'?'low':'high';
     const swings=pivotLevels(higher.slice(-80),side,2,2);
@@ -669,36 +673,55 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
       .map(p=>({cs,p}))); 
     return matches.length>0 && matches.every(({cs,p})=>!cs.slice(p.index+1).some(c=>direction==='BUY'?c.high>=level:c.low<=level));
   });
-  const target=eligible.find(level=>Math.abs(level-entry)/risk>=MIN_RR);
+  // V73.4: nearest unmitigated opposing H1/H4 FVG/OB ahead of entry (HTF_BARRIER_MODE).
+  // TRIM  = TP1 must be in FRONT of that zone (a liquidity pool, else the zone edge itself, if R:R >= MIN_RR);
+  // BLOCK = drop the setup when the first valid TP lies at/behind the zone (V73.3 behaviour); OFF = ignore.
+  let barrierEdge=null;
+  if(HTF_BARRIER_MODE!=='OFF') {
+    const opposingDirection=direction==='BUY'?'SELL':'BUY';
+    for (const raw of opposingCandles) {
+      const higher=confirmedCandles(raw); if(higher.length<40) continue;
+      const barrier=findFreshPoi(higher,opposingDirection,Math.max(2,higher.length-45),higher.length-1,higher.length-1);
+      if(!barrier || barrier.status!=='FRESH') continue;
+      const zLow=Math.min(barrier.low,barrier.high), zHigh=Math.max(barrier.low,barrier.high);
+      if(direction==='BUY'?!(zLow>entry):!(zHigh<entry)) continue;           // only zones AHEAD of entry
+      const edge=direction==='BUY'?zLow:zHigh;
+      barrierEdge=barrierEdge===null?edge:(direction==='BUY'?Math.min(barrierEdge,edge):Math.max(barrierEdge,edge));
+    }
+  }
+  const beforeBarrier=level=>barrierEdge===null||(direction==='BUY'?level<barrierEdge:level>barrierEdge);
+  const baseTarget=eligible.find(level=>Math.abs(level-entry)/risk>=MIN_RR);
+  if(HTF_BARRIER_MODE==='BLOCK' && Number.isFinite(baseTarget) && !beforeBarrier(baseTarget)) return null;
+  let target=HTF_BARRIER_MODE==='TRIM'
+    ? eligible.find(level=>Math.abs(level-entry)/risk>=MIN_RR && beforeBarrier(level))
+    : baseTarget;
+  let barrierTrimmed=false;
+  // TRIM: no liquidity pool in front of the barrier gives the minimum R:R -> place TP1 just in front of the
+  // opposing zone itself (instead of discarding the setup), but only if that still meets MIN_RR.
+  if(HTF_BARRIER_MODE==='TRIM' && !Number.isFinite(target) && barrierEdge!==null) {
+    const atr0=calcAtr(a,14);
+    if(Number.isFinite(atr0)&&atr0>0) {
+      const pad=Math.max(0.2,0.05*atr0), edgeTp=direction==='BUY'?barrierEdge-pad:barrierEdge+pad;
+      if((direction==='BUY'?edgeTp>entry:edgeTp<entry) && Math.abs(edgeTp-entry)/risk>=MIN_RR) { target=edgeTp; barrierTrimmed=true; }
+    }
+  }
   const farthest=eligible.length?(direction==='BUY'?Math.max(...eligible):Math.min(...eligible)):null;
   if(!Number.isFinite(target)) return null;
   const rr=Math.abs(target-entry)/risk;
   const atr=calcAtr(a,14); if(!Number.isFinite(atr)||atr<=0) return null;
-  // Do not enter directly into an unmitigated opposing H1/H4 FVG or OB.
-  // A barrier only blocks when it lies between entry and TP1 (the trade's path).
-  const opposingDirection=direction==='BUY'?'SELL':'BUY';
-  for (const raw of opposingCandles) {
-    const higher=confirmedCandles(raw); if(higher.length<40) continue;
-    const barrier=findFreshPoi(higher,opposingDirection,Math.max(2,higher.length-45),higher.length-1,higher.length-1);
-    if(!barrier || barrier.status!=='FRESH') continue;
-    const zLow=Math.min(barrier.low,barrier.high), zHigh=Math.max(barrier.low,barrier.high);
-    const pathLow=Math.min(entry,target), pathHigh=Math.max(entry,target);
-    const intersects=zHigh>=pathLow && zLow<=pathHigh;
-    const ahead=direction==='BUY'?zLow>entry:zHigh<entry;
-    if(intersects && ahead) return null;
-  }
   const tp1Distance=Math.abs(target-entry);
   const tp1TooFar=tp1Distance>4*atr || rr>6;
   const farthestR=Number.isFinite(farthest)?Math.abs(farthest-entry)/risk:Infinity;
   const farthestAtr=Number.isFinite(farthest)?Math.abs(farthest-entry)/atr:Infinity;
-  const external=Number.isFinite(farthest)&&farthest!==target&&farthestR<=4&&farthestAtr<=4?farthest:null;
+  const external0=Number.isFinite(farthest)&&farthest!==target&&farthestR<=4&&farthestAtr<=4?farthest:null;
+  const external=(HTF_BARRIER_MODE==='TRIM'&&external0!==null&&!beforeBarrier(external0))?null:external0;   // TP2 never sits behind an opposing H1/H4 zone
   const entryGap=Math.abs(last.close-entry);
   const correctlyPositioned=direction==='BUY'?entry<last.close:entry>last.close;
   const poiAge=n-1-poi.index;
   // Never chase a stale POI; a valid level must remain fresh and reasonably reachable.
   if(!correctlyPositioned || entryGap>1.75*atr || poiAge>24) return null;
   const low=Number(Math.min(poi.low,poi.high).toFixed(3)), high=Number(Math.max(poi.low,poi.high).toFixed(3));
-  return {direction,setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),poiTags:poi.tags||[],poiIndex:poi.index,tp1:Number(target.toFixed(3)),tp2:external!==null?Number(external.toFixed(3)):null,rr2:external!==null?Number((Math.abs(external-entry)/risk).toFixed(2)):null,risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),tp1Distance:Number(tp1Distance.toFixed(3)),tp1TooFar,entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', 'TP1 nearest opposing liquidity', external!==null?'TP2 capped to a reachable liquidity objective':'TP2 omitted: no realistic secondary liquidity target',...(tp1TooFar?['TP1 distant: WATCH until nearer liquidity / better R:R forms']:[])]};
+  return {direction,setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),poiTags:poi.tags||[],poiIndex:poi.index,tp1:Number(target.toFixed(3)),tp2:external!==null?Number(external.toFixed(3)):null,rr2:external!==null?Number((Math.abs(external-entry)/risk).toFixed(2)):null,risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),tp1Distance:Number(tp1Distance.toFixed(3)),tp1TooFar,entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', barrierTrimmed?'TP1 placed in front of opposing H1/H4 FVG/OB (no liquidity pool with enough R:R before it)':'TP1 nearest opposing liquidity', external!==null?'TP2 capped to a reachable liquidity objective':'TP2 omitted: no realistic secondary liquidity target',...(tp1TooFar?['TP1 distant: WATCH until nearer liquidity / better R:R forms']:[])]};
 }
 function detectSetup(candles, direction, opposingCandles=[]) {
   const a=confirmedCandles(candles); if(a.length<80) return null;
@@ -1120,7 +1143,7 @@ async function runBackgroundScan() {
           let qualityScore=Math.max(0,Math.min(100,parts.reduce((x,p)=>x+p[1],0)));
           // Breakout continuation in the wrong Premium/Discount half may remain a WATCH,
           // but cannot be promoted to Grade A on the strength of its own strategy tags.
-          if(TRADE_MODE==='STRICT'&&fam==='BREAKOUT_RETEST'&&pdOk===false) qualityScore=Math.min(qualityScore,69);
+          if((PD_HARD_GATE||TRADE_MODE==='STRICT')&&fam==='BREAKOUT_RETEST'&&pdOk===false) qualityScore=Math.min(qualityScore,69);
           const grade=qualityScore>=GRADE_A?'A':qualityScore>=GRADE_B?'B':'C';
           const blockers=[];
           if(newsStatus==='BLACKOUT') blockers.push('High-impact news blackout');
@@ -1137,8 +1160,8 @@ async function runBackgroundScan() {
           if(primary.poiBarsAgo>18) blockers.push(`POI aging (${primary.poiBarsAgo} bars) — WATCH until a fresher POI forms`);
           if(primary.entryGap>1.25*primary.atr) blockers.push(`POI is ${primary.entryGap.toFixed(2)} away (${(primary.entryGap/primary.atr).toFixed(2)} ATR) — WATCH, do not chase`);
           if(primary.tp1TooFar) blockers.push(`TP1 liquidity is too distant (${(primary.tp1Distance/primary.atr).toFixed(2)} ATR / ${primary.rr.toFixed(1)}R) — WATCH until a nearer realistic objective forms`);
-          // Premium/Discount is a weighted confluence in ADAPTIVE mode; only STRICT makes it a hard gate.
-          if(TRADE_MODE==='STRICT'&&pdOk===false) blockers.push(primary.direction==='BUY'?'BUY entry is in Premium':'SELL entry is in Discount');
+          // V73.4: Premium/Discount is an ICT rule, not just a score: BUY in Premium / SELL in Discount is never executable (PD_HARD_GATE=false restores weighted-only).
+          if((PD_HARD_GATE||TRADE_MODE==='STRICT')&&pdOk===false) blockers.push(primary.direction==='BUY'?'BUY entry is in Premium':'SELL entry is in Discount');
           if(TRADE_MODE==='STRICT') {
             if(opposingHtf&&!ALLOW_COUNTERTREND) blockers.push('Counter-trend vs H4/H1 bias');
             if(REQUIRE_KILLZONE&&!(killzone==='LONDON_KILLZONE'||killzone==='NEW_YORK_KILLZONE')) blockers.push('Outside London/New York killzone');
@@ -1341,7 +1364,7 @@ async function refreshCalendar() {
   const now = Date.now();
   calendarFailureCount = 0; calendarNextRetryAt = 0;
   if (calendarRetryTimer) { clearTimeout(calendarRetryTimer); calendarRetryTimer = null; }
-  calendarState = { ...calendarState, events: unique, validated:unique.length>0, source: successfulSource, fetchedAt: new Date(now).toISOString(), error: null, partialErrors: errors, lastSuccessAt: new Date(now).toISOString(), horizonDays: 7, fetchedCount: unique.length, fetchedAtMs: now, retryAt: null };
+  calendarState = { ...calendarState, events: unique, validated:true, source: successfulSource, fetchedAt: new Date(now).toISOString(), error: null, partialErrors: errors, lastSuccessAt: new Date(now).toISOString(), horizonDays: 7, fetchedCount: unique.length, fetchedAtMs: now, retryAt: null };
   try { await redisCommand(['SET', 'xauusd:calendar', JSON.stringify(calendarState), 'EX', 7 * 86400]); } catch (_) {}
   return calendarState;
   })();
@@ -1394,11 +1417,13 @@ function estimateTradePnlAtExit(trade, exitPrice) {
   const pnl = (isBuy ? exitPrice - trade.entry : trade.entry - exitPrice) * trade.lot * trade.contract;
   return Number(pnl.toFixed(2));
 }
-function resolveExitWickOutcome(candles, trade, isBuy) {
+function resolveExitWickOutcome(candles, trade, isBuy, opts = {}) {
   const side=isBuy?'bid':'ask';
   for(const c of candles||[]){const x=c[side];if(!x)continue;const lo=Number(x.l),hi=Number(x.h);if(!Number.isFinite(lo)||!Number.isFinite(hi))continue;
     const hitSL=isBuy?lo<=trade.sl:hi>=trade.sl;
-    const hitTP=isBuy?hi>=trade.tp:lo<=trade.tp;
+    // The candle in which a pending LIMIT was filled may have reached TP BEFORE price came back to Entry, so TP is not credited there.
+    const preFillCandle=Number.isFinite(opts.fillCandleMs)&&Date.parse(c.time)===opts.fillCandleMs;
+    const hitTP=!preFillCandle&&(isBuy?hi>=trade.tp:lo<=trade.tp);
     if(hitSL&&hitTP) return {hitSL:true,hitTP:false,outcome:'SL_FIRST',ambiguous:true,candleTime:c.time||null};
     if(hitSL) return {hitSL:true,hitTP:false,outcome:'SL',ambiguous:false,candleTime:c.time||null};
     if(hitTP) return {hitSL:false,hitTP:true,outcome:'TP',ambiguous:false,candleTime:c.time||null};
@@ -1669,7 +1694,7 @@ const serverInfo = () => ({ startedAt: new Date(SERVER_STARTED_AT).toISOString()
 // No new signal is issued until it finishes (TP1 / SL / timeout / missed entry / expired / cancelled by you). Dead signals are hidden and archived.
 const SIGNAL_LOCK = process.env.SIGNAL_LOCK !== 'false';
 const MISSED_PROGRESS = Math.min(1, Math.max(0.3, Number(process.env.MISSED_PROGRESS || 0.6)));
-const DEAD_KEEP_MS = 7 * 24 * 3600000; // full signal history is retained for exactly one week
+const DEAD_KEEP_MS = (h => (Number.isFinite(h) && h >= 24 ? h : 168) * 3600000)(Number(process.env.DEAD_KEEP_HOURS || 168)); // full signal history retention (default 168 h = 7 days, min 24 h)
 const FORWARD_STUB_MAX = 1500;
 const PUSH_SIGNAL_EVENTS = process.env.PUSH_SIGNAL_EVENTS !== 'false';
 const PUSH_REVERSAL_WARNING = process.env.PUSH_REVERSAL_WARNING !== 'false';
@@ -1697,7 +1722,7 @@ function pruneForward(now = Date.now()) {
     if (r.stub || !(DEAD_STATES.has(r.state) || r.state === 'CLOSED')) continue;
     if (now - (Date.parse(r.closedAt) || now) <= DEAD_KEEP_MS) continue;
     forwardRecords[i] = { id: r.id, sig: r.sig, stub: true, kind: r.kind, family: r.family, grade: r.grade, direction: r.direction, horizon: r.horizon, counterTrend: r.counterTrend,
-      state: r.state, result: r.result, deadReason: r.deadReason || null, createdAt: r.createdAt, createdMs: r.createdMs, closedAt: r.closedAt };
+      state: r.state, result: r.result, r: Number.isFinite(Number(r.r)) ? Number(r.r) : null, deadReason: r.deadReason || null, createdAt: r.createdAt, createdMs: r.createdMs, closedAt: r.closedAt };
     changed = true;
   }
   return changed;
@@ -1913,7 +1938,8 @@ async function tradeExitWicksSince(t, isBuy) {
   if(!r.ok) throw new Error(body.errorMessage||`OANDA M5 exit-wick HTTP ${r.status}`);
   const side=isBuy?'bid':'ask';
   // Chronological first touch; same-candle dual touch is conservatively SL-first.
-  return resolveExitWickOutcome(body.candles||[],t,isBuy);
+  const fm=Date.parse(t.filledAt); // a fill time on an exact M5 boundary comes from entryTouchedSince (candle open)
+  return resolveExitWickOutcome(body.candles||[],t,isBuy,{fillCandleMs:Number.isFinite(fm)&&fm%300000===0?fm:null});
 }
 async function watchActiveTrade() {
   const t = serverTrade;
@@ -2479,9 +2505,9 @@ const server = http.createServer(async (req, res) => {
     let q = null; if(TOKEN&&ACCOUNT_ID) { try { q = await getPrice(); } catch (_) {} }
     const now = Date.now(), active = activeAlertRecord(now), alerts = forwardRecords.filter(r => r.kind === 'ALERT');
     const histOf = r => alertHistory.find(a => [a.direction, a.setupFamily, a.tradeHorizon, a.candleTime].join('|') === r.sig) || null;
-    const historyCutoff = now - 7 * 86400000;
+    const historyCutoff = now - DEAD_KEEP_MS;
     const finished = alerts.filter(r => !r.stub && r.state === 'CLOSED' && Date.parse(r.closedAt || r.createdAt) >= historyCutoff).sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).map(slimFinished);
-    const dead = alerts.filter(r => DEAD_STATES.has(r.state) && !r.stub && now - (Date.parse(r.closedAt) || 0) < 7 * 86400000);
+    const dead = alerts.filter(r => DEAD_STATES.has(r.state) && !r.stub && now - (Date.parse(r.closedAt) || 0) < DEAD_KEEP_MS);
     return sendJson(res, 200, { ok: true, asOf: new Date(now).toISOString(), lock: { enabled: SIGNAL_LOCK, missedProgress: MISSED_PROGRESS },
       price: q ? { bid: Number(q.bid), ask: Number(q.ask) } : null,
       active: active ? buildSignalCard(active, q, histOf(active)) : null,
@@ -2504,7 +2530,7 @@ const server = http.createServer(async (req, res) => {
     if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '30' });
     const now = Date.now();
     const events = calendarState.events.filter(e => e.t >= now - 3600000 && e.t <= now + 7 * 86400000).map(({ title, time, forecast, previous }) => ({ title, time, forecast, previous }));
-    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&calendarState.validated===true&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackout(),events });
+    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&calendarState.validated===true&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackoutStatus(now)==='BLACKOUT',newsStatus:newsBlackoutStatus(now),events });
   }
   if (pathname === '/api/oanda-replay' && req.method === 'GET') {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });

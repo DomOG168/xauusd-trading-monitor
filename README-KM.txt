@@ -161,3 +161,8 @@ V72 — MOBILE APP UI / SINGLE-FILE LESSONS
 - Gemini news translation defaults to gemini-3.5-flash-lite. Retired Gemini 2.5 / 3.1 Flash-Lite values in Render GEMINI_MODEL are automatically redirected to gemini-3.5-flash-lite.
 - Background News Push sends HIGH-impact headlines from all sources by default (maximum 3/hour); set NEWS_PUSH_ALL_HIGH=false to restrict to official sources. It requires browser notification permission, a saved push subscription, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and Upstash Redis settings on Render. iPhone web push requires the app to be added to the Home Screen and notifications allowed.
 - Market closed is a real exchange-hours state. The scanner/market guard is not bypassed to force a signal when the market is closed.
+
+PATCH V73.4 — STATS / CALENDAR / STRATEGY SWITCHES
+- កែ: Stub CLOSED រក្សា R; Calendar សប្តាហ៍គ្មាន USD high-impact មិនទប់ signal; DEAD_KEEP_HOURS ដំណើរការវិញ; Fill candle មិនរាប់ TP មុន fill។
+- Env ថ្មី (default ក្នុង render.yaml): PD_HARD_GATE=true, PROTECTED_SWING_SL=true, HTF_BARRIER_MODE=TRIM (TRIM|BLOCK|OFF)។
+- ពិនិត្យ /api/calendar: fresh=true ហើយ newsStatus=CLEAR មុនរំពឹង signal។ មើល CHANGELOG-KM.md។

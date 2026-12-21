@@ -1439,3 +1439,16 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - News calendar ត្រូវ validate feed និង event rows; empty/malformed/unverified cache មិនអាចបង្ហាញ CLEAR។
 - Candle freshness ពិនិត្យ timestamp របស់ candle ចុងក្រោយ មិនពឹងតែ HTTP 200។
 - បន្ថែម Environment Validation នៅ intelligence status និង startup warning; MIN_RR មិនអាចទាបជាង 1.5 និង MAX_RISK_PRICE មិនអាចលើស 15។
+
+## V73.4 — Stats / Calendar / Strategy-switch fixes (based on V73.3)
+Ref: audit ពី V73.3។ កែតែ `server.js`, tests, render.yaml, .env.example និងឯកសារ។ `index.html` មិនប្តូរ។
+1. **Stats**: Stub នៃ record `CLOSED` (ចាស់ជាង 7 ថ្ងៃ) រក្សា `r` (R-multiple) ដូច្នេះ `avgR`, `totalR`, `profitFactor` មិនខុសក្រោយ compact។ (Stub ដែលបានបង្កើតរួចដោយ V73.3 បាត់ R រួចហើយ មិនអាចស្ដារបានទេ។)
+2. **Calendar**: `validated=true` ពេល feed ត្រឹមត្រូវ ទោះគ្មាន USD high-impact event ក្នុងសប្តាហ៍ក៏ដោយ (មុននេះ = UNKNOWN → Scanner គ្មាន signal ទាំងសប្តាហ៍)។ Feed ទទេ/ខូច នៅតែមិនដែល CLEAR។ `/api/calendar`: `blackoutActive` = BLACKOUT ពិតប៉ុណ្ណោះ ហើយមាន `newsStatus` (CLEAR/BLACKOUT/UNKNOWN) ថ្មី។
+3. **DEAD_KEEP_HOURS**: ត្រឡប់មកប្រើ env វិញ (default 168 = 7 ថ្ងៃ, min 24) ទាំង prune និង `/api/signals`។
+4. **Fill candle**: ពេល fill ត្រូវរកឃើញពី M5 candle, TP មិនត្រូវរាប់ក្នុង candle fill នោះ (price អាចប៉ះ TP មុនត្រឡប់មក Entry); SL នៅរាប់ជាធម្មតា។
+5. **HTF barrier (`HTF_BARRIER_MODE`)**: `TRIM` (default) = TP1 នៅមុខ FVG/OB ផ្ទុយ H1/H4 (liquidity pool ឬគែម zone ដោយខ្លួនឯង បើ R:R ≥ MIN_RR) ជំនួសឱ្យការបោះបង់ setup; TP2 មិនដែលនៅក្រោយ zone។ `BLOCK` = ដូច V73.3; `OFF` = មិនពិនិត្យ។
+6. **Protected-swing SL (`PROTECTED_SWING_SL`)**: បិទបាន (`false`)។ Default នៅតែបើក។
+7. **Premium/Discount (`PD_HARD_GATE`)**: default `true` = BUY ក្នុង Premium / SELL ក្នុង Discount មិនអាច executable ក្នុង ADAPTIVE ដែរ (តាមក្បួន ICT; ត្រលប់ដល់ V72.1)។ `false` = ដូច V73.3។
+8. **Tests**: +6 (stats R, DEAD_KEEP, calendar zero-event, fill-candle TP, barrier TRIM/BLOCK/OFF, TRIM reject)។
+
+**មិនទាន់ដោះស្រាយ**: Gemini screenshot POI មិនទាន់មាន independent proof ពី OANDA (ត្រូវកែ `index.html` + endpoint ផ្ទៀងផ្ទាត់ ហើយត្រូវ test ក្នុង browser/Production); P/D dealing range នៅជា pivot approximation; OB barrier ស្កេនតែ ~6 candle ចុងក្រោយ ហើយពិនិត្យ POI ផ្ទុយតែមួយ/TF។ P/D hard gate (#7) មិនមាន unit test ផ្ទាល់ (នៅក្នុង scan loop)។
