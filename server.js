@@ -37,8 +37,8 @@ let inflight = null;
 const RATE_LIMIT = 300; // V55.5: PC + phone + several tabs poll price every 2 s each
 const CANDLE_RATE_LIMIT = 60;
 // V57 ICT filters (Render env; defaults follow the ICT lessons)
-const MIN_RR = Number(process.env.MIN_RR || 1.5);
-const MAX_RISK_PRICE = Number(process.env.MAX_RISK_PRICE || 15);   // $ price distance (= $ at 0.01 lot)
+const MIN_RR = Math.max(1.5, Number.isFinite(Number(process.env.MIN_RR || 1.5)) ? Number(process.env.MIN_RR || 1.5) : 1.5);
+const MAX_RISK_PRICE = Math.min(15, Math.max(0.01, Number.isFinite(Number(process.env.MAX_RISK_PRICE || 15)) ? Number(process.env.MAX_RISK_PRICE || 15) : 15));   // hard ceiling for 0.01 lot
 const BACKTEST_SPREAD = Number(process.env.BACKTEST_SPREAD || 0.30); // XAUUSD spread in $ for backtest
 const ALLOW_COUNTERTREND = process.env.ALLOW_COUNTERTREND === 'true'; // false = countertrend is WATCH only
 const REQUIRE_KILLZONE = process.env.REQUIRE_KILLZONE !== 'false';   // push CONFIRMED only in London/NY killzone
@@ -99,6 +99,18 @@ async function fetchWithRetry(url, options, timeoutMs = 12000) {
 }
 const candleCache = new Map();   // `${instrument}|${granularity}|${count}` -> { at, data }
 const CANDLE_STALE_MAX_MS = Number(process.env.CANDLE_STALE_MAX_MINUTES || 10) * 60000;
+function environmentValidation() {
+  const numeric=['PORT','MIN_RR','MAX_RISK_PRICE','MAX_SPREAD','CANDLE_STALE_MAX_MINUTES','CALENDAR_REFRESH_MINUTES','CALENDAR_STALE_MINUTES'];
+  const invalid=numeric.filter(k=>process.env[k]!==undefined&&(!Number.isFinite(Number(process.env[k]))||Number(process.env[k])<=0));
+  const warnings=[];
+  if(!TOKEN) warnings.push('OANDA_TOKEN is not configured');
+  if(!ACCOUNT_ID) warnings.push('OANDA_ACCOUNT_ID is not configured');
+  if(!ALLOWED_ORIGINS.length) warnings.push('ALLOWED_ORIGIN is empty');
+  if(MIN_RR<1.5) warnings.push('MIN_RR is below required 1.5');
+  if(MAX_RISK_PRICE>15) warnings.push('MAX_RISK_PRICE exceeds $15 ceiling');
+  return {ok:invalid.length===0&&warnings.length===0,invalid,warnings,limits:{minRR:MIN_RR,maxRiskPrice:MAX_RISK_PRICE,maxSpread:MAX_SPREAD}};
+}
+
 
 async function loadPrice() {
   const endpoint = `${HOST}/v3/accounts/${encodeURIComponent(ACCOUNT_ID)}/pricing?instruments=XAU_USD`;
@@ -169,20 +181,22 @@ async function loadCandles(granularity, count = 100, instrument = 'XAU_USD') {
     }
     throw err;
   }
-  const result = {
-    granularity,
-    stale: false,
-    candles: (body.candles || []).map(c => ({
-      time: c.time,
-      complete: Boolean(c.complete),
-      open: Number(c.mid?.o),
-      high: Number(c.mid?.h),
-      low: Number(c.mid?.l),
-      close: Number(c.mid?.c),
-      volume: Number(c.volume || 0)
-    })).filter(c => [c.open,c.high,c.low,c.close].every(Number.isFinite))
-  };
-  candleCache.set(cacheKey, { at: Date.now(), data: result });
+  const candles = (body.candles || []).map(c => ({
+    time: c.time, complete: Boolean(c.complete),
+    open: Number(c.mid?.o), high: Number(c.mid?.h), low: Number(c.mid?.l),
+    close: Number(c.mid?.c), volume: Number(c.volume || 0)
+  })).filter(c => [c.open,c.high,c.low,c.close].every(Number.isFinite));
+  const intervalMs = ({ M15:15, M30:30, H1:60, H4:240 }[granularity] || 15) * 60000;
+  const latestMs = candles.length ? Date.parse(candles[candles.length-1].time) : NaN;
+  const ageMs = Number.isFinite(latestMs) ? Date.now()-latestMs : Infinity;
+  const stale = !candles.length || !Number.isFinite(latestMs) || ageMs < -intervalMs || ageMs > intervalMs*2.5;
+  const result = { granularity, stale, candleAgeSec:Number.isFinite(ageMs)?Math.round(ageMs/1000):null,
+    staleReason:stale?(!candles.length?'OANDA returned no valid candles':'Latest OANDA candle is outside the freshness window'):null, candles };
+  if (stale) {
+    const hit=candleCache.get(cacheKey);
+    if (hit && Date.now()-hit.at<=CANDLE_STALE_MAX_MS) return {...hit.data,stale:true,staleAgeSec:Math.round((Date.now()-hit.at)/1000),staleReason:result.staleReason};
+  }
+  candleCache.set(cacheKey,{at:Date.now(),data:result});
   return result;
 }
 
@@ -376,8 +390,11 @@ function asianRange(candles, now=Date.now()) {
 }
 function newsBlackoutStatus(now=Date.now()) {
   const fetchedAt=calendarState?.fetchedAt ? Date.parse(calendarState.fetchedAt) : NaN;
-  const calendarFresh=Number.isFinite(fetchedAt) && now-fetchedAt>=0 && now-fetchedAt<=CALENDAR_STALE_MS && !calendarState?.error;
-  const automatic=calendarFresh?(calendarState.events||[]).map(e=>Number(e.t)).filter(Number.isFinite):[];
+  const events=Array.isArray(calendarState?.events)?calendarState.events:[];
+  const validEvents=events.filter(e=>e && typeof e.title==='string' && e.title.trim() && Number.isFinite(Number(e.t)) && Number.isFinite(Date.parse(e.time)));
+  const calendarDataValid=calendarState?.validated===true && validEvents.length===events.length;
+  const calendarFresh=calendarDataValid && Number.isFinite(fetchedAt) && now-fetchedAt>=0 && now-fetchedAt<=CALENDAR_STALE_MS && !calendarState?.error;
+  const automatic=calendarFresh?validEvents.map(e=>Number(e.t)):[];
   const configured=SERVER_NEWS_EVENTS.filter(Number.isFinite);
   const inWindow=[...configured,...automatic].some(t=>now>=t-30*60000 && now<=t+15*60000);
   if(inWindow) return 'BLACKOUT';
@@ -620,6 +637,18 @@ function findFreshPoi(candles, direction, startIndex=2, endIndex=candles.length-
 function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) {
   if(!poi || poi.status!=='FRESH') return null;
   const n=a.length, last=a[n-1], entry=(poi.low+poi.high)/2;
+  // MTF protected-swing validation: an M15 stop cannot sit inside the latest
+  // confirmed H1/H4 protected swing. Widen structurally; the risk cap below may reject it.
+  for (const raw of opposingCandles) {
+    const higher=confirmedCandles(raw); if(higher.length<30) continue;
+    const side=direction==='BUY'?'low':'high';
+    const swings=pivotLevels(higher.slice(-80),side,2,2);
+    if(!swings.length) continue;
+    const protectedSwing=swings[swings.length-1].price;
+    const buffer=structuralStopBuffer(higher);
+    if(direction==='BUY' && sl>=protectedSwing) sl=Math.min(sl,protectedSwing-buffer);
+    if(direction==='SELL' && sl<=protectedSwing) sl=Math.max(sl,protectedSwing+buffer);
+  }
   const risk=Math.abs(entry-sl);
   if(!(risk>0) || risk>=MAX_RISK_PRICE) return null;
   const pools=[];
@@ -645,6 +674,19 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
   if(!Number.isFinite(target)) return null;
   const rr=Math.abs(target-entry)/risk;
   const atr=calcAtr(a,14); if(!Number.isFinite(atr)||atr<=0) return null;
+  // Do not enter directly into an unmitigated opposing H1/H4 FVG or OB.
+  // A barrier only blocks when it lies between entry and TP1 (the trade's path).
+  const opposingDirection=direction==='BUY'?'SELL':'BUY';
+  for (const raw of opposingCandles) {
+    const higher=confirmedCandles(raw); if(higher.length<40) continue;
+    const barrier=findFreshPoi(higher,opposingDirection,Math.max(2,higher.length-45),higher.length-1,higher.length-1);
+    if(!barrier || barrier.status!=='FRESH') continue;
+    const zLow=Math.min(barrier.low,barrier.high), zHigh=Math.max(barrier.low,barrier.high);
+    const pathLow=Math.min(entry,target), pathHigh=Math.max(entry,target);
+    const intersects=zHigh>=pathLow && zLow<=pathHigh;
+    const ahead=direction==='BUY'?zLow>entry:zHigh<entry;
+    if(intersects && ahead) return null;
+  }
   const tp1Distance=Math.abs(target-entry);
   const tp1TooFar=tp1Distance>4*atr || rr>6;
   const farthestR=Number.isFinite(farthest)?Math.abs(farthest-entry)/risk:Infinity;
@@ -1229,8 +1271,8 @@ async function alertGuard(candidate=null, quote=null) {
       if (!reason && candidate) {
         const entry=Number(candidate.entry), low=Number(candidate.entryLow), high=Number(candidate.entryHigh);
         if (![entry,low,high].every(Number.isFinite) || low>high || entry<low || entry>high) reason='Invalid POI entry zone';
-        else if (candidate.direction==='BUY' && !(entry<ask)) reason='BUY LIMIT is not below live Ask';
-        else if (candidate.direction==='SELL' && !(entry>bid)) reason='SELL LIMIT is not above live Bid';
+        else if (candidate.direction==='BUY' && !(high<ask)) reason='BUY LIMIT zone is not fully below live Ask';
+        else if (candidate.direction==='SELL' && !(low>bid)) reason='SELL LIMIT zone is not fully above live Bid';
         else if (candidate.direction==='BUY' && !(Number(candidate.sl)<low && Number(candidate.tp1)>entry)) reason='BUY SL/TP structure invalid';
         else if (candidate.direction==='SELL' && !(Number(candidate.sl)>high && Number(candidate.tp1)<entry)) reason='SELL SL/TP structure invalid';
       }
@@ -1271,12 +1313,14 @@ async function refreshCalendar() {
     try {
       const raw = await fetchText(u, 12000);
       const arr = JSON.parse(raw);
-      if (!Array.isArray(arr)) throw new Error('Calendar response was not an array');
+      if (!Array.isArray(arr) || arr.length===0) throw new Error('Calendar response was empty or not an array');
+      const validRows=arr.filter(e=>e && typeof e==='object' && String(e.country||'').trim() && String(e.impact||'').trim() && Number.isFinite(Date.parse(e.date)));
+      if (validRows.length < Math.max(1,Math.ceil(arr.length*0.8))) throw new Error('Calendar response contains malformed event rows');
       successfulSource = u;
-      for (const e of arr) {
+      for (const e of validRows) {
         if (String(e.country).toUpperCase() !== 'USD' || String(e.impact).toLowerCase() !== 'high') continue;
-        const t = Date.parse(e.date); if (!Number.isFinite(t)) continue;
-        events.push({ title: String(e.title || '').slice(0, 120), time: new Date(t).toISOString(), t, forecast: String(e.forecast || ''), previous: String(e.previous || '') });
+        const t = Date.parse(e.date);
+        events.push({ title: String(e.title || 'USD high-impact event').slice(0, 120), time: new Date(t).toISOString(), t, forecast: String(e.forecast || ''), previous: String(e.previous || '') });
       }
       break; // one good copy is enough; the second URL is only a fallback
     } catch (err) { errors.push(`${u}: ${err.message}`); }
@@ -1297,7 +1341,7 @@ async function refreshCalendar() {
   const now = Date.now();
   calendarFailureCount = 0; calendarNextRetryAt = 0;
   if (calendarRetryTimer) { clearTimeout(calendarRetryTimer); calendarRetryTimer = null; }
-  calendarState = { ...calendarState, events: unique, source: successfulSource, fetchedAt: new Date(now).toISOString(), error: null, partialErrors: errors, lastSuccessAt: new Date(now).toISOString(), horizonDays: 7, fetchedCount: unique.length, fetchedAtMs: now, retryAt: null };
+  calendarState = { ...calendarState, events: unique, validated:unique.length>0, source: successfulSource, fetchedAt: new Date(now).toISOString(), error: null, partialErrors: errors, lastSuccessAt: new Date(now).toISOString(), horizonDays: 7, fetchedCount: unique.length, fetchedAtMs: now, retryAt: null };
   try { await redisCommand(['SET', 'xauusd:calendar', JSON.stringify(calendarState), 'EX', 7 * 86400]); } catch (_) {}
   return calendarState;
   })();
@@ -1858,7 +1902,8 @@ async function entryTouchedSince(t, isBuy) {
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.errorMessage || `OANDA M5 HTTP ${r.status}`);
   const side = isBuy ? 'ask' : 'bid';
-  return (body.candles || []).some(c => { const x = c[side]; if (!x) return false; return isBuy ? Number(x.l) <= t.entry : Number(x.h) >= t.entry; });
+  const touched=(body.candles||[]).filter(c=>{const x=c[side],ts=Date.parse(c.time);return c.complete!==false&&x&&Number.isFinite(ts)&&(isBuy?Number(x.l)<=t.entry:Number(x.h)>=t.entry);}).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time))[0];
+  return touched ? new Date(Date.parse(touched.time)).toISOString() : null;
 }
 async function tradeExitWicksSince(t, isBuy) {
   const from=encodeURIComponent(t.filledAt||t.updatedAt||t.createdAt||new Date(Date.now()-6*3600000).toISOString());
@@ -1891,9 +1936,11 @@ async function watchActiveTrade() {
       const expired = age > PENDING_EXPIRY_MS;
       if (ranToTP || expired) {
         // Ticks are 15 s apart, so a quick wick through Entry could be missed. Check M5 candles since the signal.
-        const filledEarlier = await entryTouchedSince(t, isBuy).catch(() => false);
+        let filledEarlier;
+        try { filledEarlier=await entryTouchedSince(t,isBuy); }
+        catch(historyError) { t.lastHistoryCheckError=historyError.message; t.updatedAt=new Date().toISOString(); return; }
         if (filledEarlier) {
-          t.state = 'ACTIVE'; t.filledAt=t.filledAt||new Date().toISOString();
+          t.state = 'ACTIVE'; t.filledAt=t.filledAt||filledEarlier;
           if (!t.flags.entry) { t.flags.entry = true; events.push(['entry', 'XAUUSD ENTRY HIT', `${t.direction} LIMIT ${t.entry.toFixed(2)} was touched earlier (wick). Trade is ACTIVE — check your broker.`]); }
         } else {
           t.state = 'EXPIRED';
@@ -2208,13 +2255,13 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/api/intelligence-status' && req.method === 'GET') {
     if (!originAllowed) return sendJson(res,403,{error:'Origin not allowed'});
     if (rateLimited(req)) return sendJson(res,429,{error:'Too many requests.'},{'Retry-After':'30'});
-    const checks={backend:{ok:true,at:new Date().toISOString()},oanda:{ok:false,at:null,error:null},news:{ok:Boolean(newsCache.status.ok),at:newsCache.at?new Date(newsCache.at).toISOString():null,sources:newsCache.status.sourceCount||0,errors:newsCache.status.errors||[]},push:{configured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN)},scanner:{enabled:Boolean(backgroundState.enabled),lastScan:backgroundState.lastScan,error:backgroundState.lastError,regime:backgroundState.marketRegime||'UNKNOWN'}};
+    const checks={config:environmentValidation(),backend:{ok:true,at:new Date().toISOString()},oanda:{ok:false,at:null,error:null},news:{ok:Boolean(newsCache.status.ok),at:newsCache.at?new Date(newsCache.at).toISOString():null,sources:newsCache.status.sourceCount||0,errors:newsCache.status.errors||[]},push:{configured:Boolean(VAPID_PUBLIC&&VAPID_PRIVATE&&REDIS_URL&&REDIS_TOKEN)},scanner:{enabled:Boolean(backgroundState.enabled),lastScan:backgroundState.lastScan,error:backgroundState.lastError,regime:backgroundState.marketRegime||'UNKNOWN'}};
     try { const q=await getPrice(); checks.oanda={ok:true,at:q.time||new Date().toISOString(),bid:q.bid,ask:q.ask,spread:Number((q.ask-q.bid).toFixed(3)),error:null}; }
     catch(e) { checks.oanda.error=e.message; }
     const latest=newsCache.items?.[0];
     checks.news.latestPublishedAt=latest?.publishedAt||null;
     checks.news.highImpactCount=(newsCache.items||[]).filter(x=>x.impact==='HIGH').length;
-    checks.news.blackoutEventsConfigured=SERVER_NEWS_EVENTS.length; const calendarAgeMs=calendarState.fetchedAt?Date.now()-Date.parse(calendarState.fetchedAt):null; checks.calendar={ok:Boolean(calendarState.fetchedAt)&&!calendarState.error&&calendarAgeMs<=CALENDAR_STALE_MS,fresh:Boolean(calendarState.fetchedAt)&&calendarAgeMs<=CALENDAR_STALE_MS&&!calendarState.error,stale:!calendarState.fetchedAt||calendarAgeMs>CALENDAR_STALE_MS,ageMinutes:calendarAgeMs===null?null:Math.round(calendarAgeMs/60000),refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,fetchedAt:calendarState.fetchedAt,highImpactUsdEvents:calendarState.events.length,error:calendarState.error}; checks.marketGuard=guardState; checks.forwardTest={lastEval:forwardState.lastEval,error:forwardState.error,tracked:forwardRecords.length};
+    checks.news.blackoutEventsConfigured=SERVER_NEWS_EVENTS.length; const calendarAgeMs=calendarState.fetchedAt?Date.now()-Date.parse(calendarState.fetchedAt):null; checks.calendar={ok:Boolean(calendarState.fetchedAt)&&calendarState.validated===true&&!calendarState.error&&calendarAgeMs<=CALENDAR_STALE_MS,fresh:Boolean(calendarState.fetchedAt)&&calendarState.validated===true&&calendarAgeMs<=CALENDAR_STALE_MS&&!calendarState.error,validated:calendarState.validated===true,stale:!calendarState.fetchedAt||calendarAgeMs>CALENDAR_STALE_MS,ageMinutes:calendarAgeMs===null?null:Math.round(calendarAgeMs/60000),refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,fetchedAt:calendarState.fetchedAt,highImpactUsdEvents:calendarState.events.length,error:calendarState.error}; checks.marketGuard=guardState; checks.forwardTest={lastEval:forwardState.lastEval,error:forwardState.error,tracked:forwardRecords.length};
     return sendJson(res,200,{ok:true,checks,gradeB:GRADE_B,gradeA:GRADE_A,minRR:MIN_RR,maxRiskPrice:MAX_RISK_PRICE,newsPollMs:NEWS_CACHE_MS,scannerIntervalMs:SCAN_INTERVAL_MS});
   }
 
@@ -2457,7 +2504,7 @@ const server = http.createServer(async (req, res) => {
     if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '30' });
     const now = Date.now();
     const events = calendarState.events.filter(e => e.t >= now - 3600000 && e.t <= now + 7 * 86400000).map(({ title, time, forecast, previous }) => ({ title, time, forecast, previous }));
-    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackout(),events });
+    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&calendarState.validated===true&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackout(),events });
   }
   if (pathname === '/api/oanda-replay' && req.method === 'GET') {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
@@ -2502,6 +2549,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`OANDA API service listening on ${PORT}`);
+  const configCheck=environmentValidation(); if(!configCheck.ok) console.warn('Environment configuration warnings:', JSON.stringify(configCheck));
   console.log(`Allowed browser origins: ${ALLOWED_ORIGINS.join(', ') || '(none configured)'}`);
   if (TOKEN && ACCOUNT_ID) { tradeWatchState.enabled = true; Promise.all([loadTradeFromRedis(), loadWatchFromRedis(), loadSharedSignalState()]).then(() => { watchActiveTrade(); setInterval(() => { watchActiveTrade(); watchLevel(); }, TRADE_WATCH_MS).unref(); console.log('V51 trade watcher scheduled every 15 seconds.'); }); }
   refreshNews().catch(e=>console.error('V70 initial news fetch:',e.message)); setInterval(()=>refreshNews(true).catch(e=>console.error('V70 news refresh:',e.message)),NEWS_CACHE_MS).unref(); console.log('V70 Newswire scheduled every 180 seconds.');

@@ -1429,3 +1429,13 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - កែ mobile History layout ឱ្យបង្ហាញ 4 កម្រិតជា 2 columns ដើម្បីអានបានច្បាស់។
 - ដក `aria-hidden="true"` ចេញពី History section ដែលបង្ហាញលើ Auto page ដើម្បីឱ្យ Screen Reader អាចអានបាន។
 - មិនកែ Trading Logic, Backend, Scanner, Risk ឬ Signal lifecycle។
+
+## V73.3 — Risk / Data Integrity Patch
+- បន្ថែម MTF protected-swing validation សម្រាប់ SL លើ H1/H4; បើត្រូវពង្រីក SL ហើយ Risk លើស cap នោះ candidate ត្រូវបានបដិសេធ មិនបង្រួម SL ដើម្បីបង្ខំ signal ទេ។
+- បន្ថែមការទប់ស្កាត់ opposing fresh FVG/OB លើ H1/H4 នៅពេល POI ស្ថិតលើផ្លូវទៅ TP1។
+- Live LIMIT guard ត្រួតពិនិត្យ entry zone ទាំងមូល ឱ្យនៅខាងត្រឹមត្រូវនៃ live Ask/Bid។
+- M5 history API failure រក្សា pending order នៅ WAITING ហើយ retry; មិនចាត់ទុកថាមិនបាន fill ទេ។
+- Fill ដែលរកឃើញពី M5 ប្រើ timestamp របស់ fill candle ពិតប្រាកដ។
+- News calendar ត្រូវ validate feed និង event rows; empty/malformed/unverified cache មិនអាចបង្ហាញ CLEAR។
+- Candle freshness ពិនិត្យ timestamp របស់ candle ចុងក្រោយ មិនពឹងតែ HTTP 200។
+- បន្ថែម Environment Validation នៅ intelligence status និង startup warning; MIN_RR មិនអាចទាបជាង 1.5 និង MAX_RISK_PRICE មិនអាចលើស 15។
