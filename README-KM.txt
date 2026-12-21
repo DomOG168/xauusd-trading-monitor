@@ -147,7 +147,7 @@ Render Free ដេកក្រោយ 15 នាទីគ្មាន traffic ហ�
 
 PATCH V72 — AUTO SIGNAL PAGE
 - ប៊ូតុង AUTO ក្នុង Header → Signal សកម្មតែមួយ + ស្ថានភាព + Live P/L + Signal ដែលបានចប់។ មើល CHANGELOG-KM.md។
-- Render env ថ្មី (មានតម្លៃ default ក្នុង render.yaml): SIGNAL_LOCK, MISSED_PROGRESS, DEAD_KEEP_HOURS, PUSH_SIGNAL_EVENTS, PUSH_REVERSAL_WARNING។
+- Render env ថ្មី (មានតម្លៃ default ក្នុង render.yaml): SIGNAL_LOCK, MISSED_PROGRESS, DEAD_KEEP_HOURS (default 168 ម៉ោង = 7 ថ្ងៃ), PUSH_SIGNAL_EVENTS, PUSH_REVERSAL_WARNING។
 - ត្រូវការ Redis ដើម្បីរក្សា Signal ពេល Render restart (បើគ្មាន Signal live បាត់ ហើយ Lock ត្រូវរំសាយ)។
 - មិនទាន់ធ្វើ: Auth (secret), ផ្ទេរ Gemini ទៅ Backend, បំបែក server.js ជា module។
 

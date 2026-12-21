@@ -170,8 +170,19 @@
   #homePage>section,#toolsPage>section,#newsPage>section,#autoPage>section{border-radius:20px}
   #homePage .glass-panel,#toolsPage .glass-panel,#newsPage .glass-panel,#autoPage .glass-panel{box-shadow:0 14px 34px rgba(0,0,0,.22);border-color:var(--v72-line)}
   #homePage .glass-panel{background:linear-gradient(145deg,rgba(16,24,37,.92),rgba(8,12,19,.96))}
-  #autoPage .v72-auto-fold-hidden{display:none!important}
-  #autoPage #autoFinished,#autoPage #autoArchive,#autoPage #autoStats{display:none!important}
+  /* V73.2: consistent, restrained visual language across every page. */
+  #homePage,#autoPage,#newsPage,#toolsPage,#lessonsPage{color:#d5dce7}
+  #homePage .glass-panel,#autoPage .glass-panel,#newsPage .glass-panel,#toolsPage .glass-panel,#lessonsPage .glass-panel{border-color:rgba(148,163,184,.16);border-radius:18px}
+  #homePage button,#autoPage button,#newsPage button,#toolsPage button,#lessonsPage button{transition:background-color .16s ease,border-color .16s ease,transform .16s ease}
+  #homePage button:focus-visible,#autoPage button:focus-visible,#newsPage button:focus-visible,#toolsPage button:focus-visible,#lessonsPage button:focus-visible,#homePage a:focus-visible,#autoPage a:focus-visible,#newsPage a:focus-visible,#toolsPage a:focus-visible,#lessonsPage a:focus-visible{outline:2px solid rgba(34,211,238,.8);outline-offset:2px}
+  #homePage h2,#autoPage h2,#newsPage h2,#toolsPage h2,#lessonsPage h2{letter-spacing:-.02em}
+  #autoPage .v72-auto-fold-hidden{display:block!important}
+  #autoPage #autoFinished,#autoPage #autoArchive,#autoPage #autoStats{display:grid!important}
+  #autoPage #autoFinished{display:flex!important;flex-direction:column;gap:8px}
+  #autoPage .v72-history-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px;border:1px solid var(--v72-line);border-radius:14px;background:rgba(7,12,20,.62)}
+  #autoPage .v72-history-levels{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  #autoPage .v72-history-levels>span{padding:8px;border-radius:9px;background:rgba(255,255,255,.035);font:600 11px/1.4 ui-monospace,monospace}
+  @media(max-width:420px){#autoPage .v72-history-row{grid-template-columns:1fr}#autoPage .v72-history-levels{grid-column:1;grid-template-columns:1fr 1fr}}
   #autoPage #autoActive{min-height:130px}
   #toolsPage details.v72-tool-fold{border:1px solid var(--v72-line);border-radius:18px;background:rgba(7,12,20,.56);overflow:hidden}
   #toolsPage details.v72-tool-fold>summary{list-style:none;cursor:pointer;padding:16px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;color:#f3f4f6;font-weight:800}
@@ -272,7 +283,7 @@
               data-app-page="auto"
               class="app-page-link px-3 py-1.5 rounded-lg text-xs font-extrabold text-gray-300 hover:text-white hover:bg-white/5 transition flex items-center gap-1.5"
             >
-              <span>AUTO</span><span id="autoNavDot" class="hidden w-2 h-2 rounded-full"></span>
+              <span>Auto Signal</span><span id="autoNavDot" class="hidden w-2 h-2 rounded-full"></span>
             </a>
             <a
               href="#news"
@@ -370,8 +381,8 @@
   <section class="glass-panel rounded-2xl p-4 sm:p-5 border border-instgreen/25 space-y-2">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <div class="text-[10px] font-bold tracking-widest text-instgreen">AUTO SIGNAL · PAPER TRACKING</div>
-        <h2 class="text-xl sm:text-2xl font-extrabold text-white">Signal សកម្ម (ម្តងមួយ)</h2>
+        <div class="text-[10px] font-bold tracking-widest text-instgreen">SIGNAL AUTO ANALYSIS</div>
+        <h2 class="text-xl sm:text-2xl font-extrabold text-white">Signal Auto analysis</h2>
       </div>
       <span id="autoEngineBadge" class="px-2.5 py-1 rounded-lg bg-white/10 text-[10px] font-bold text-gray-300">កំពុងភ្ជាប់…</span>
     </div>
@@ -381,15 +392,15 @@
   <div id="autoBanners" class="space-y-2"></div>
   <section id="autoActive"></section>
 
-  <section class="glass-panel rounded-2xl p-4 sm:p-5 border border-white/10 space-y-3 v72-auto-fold-hidden" aria-hidden="true">
+  <section class="glass-panel rounded-2xl p-4 sm:p-5 border border-white/10 space-y-3 v72-auto-fold-hidden" aria-label="Signal History">
     <div class="flex items-center justify-between gap-2">
-      <h3 class="font-extrabold text-white text-base">Signal ដែលបានចប់</h3>
+      <h3 class="font-extrabold text-white text-base">Signal History · 7 ថ្ងៃចុងក្រោយ</h3>
       <span id="autoStatsChip" class="px-2 py-1 rounded-lg bg-white/10 text-[10px] font-bold text-gray-300">--</span>
     </div>
     <div id="autoStats" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
     <div id="autoFinished" class="space-y-1.5"></div>
     <details class="rounded-xl bg-black/20 border border-white/5 p-2.5">
-      <summary id="autoArchiveTitle" class="cursor-pointer text-[11px] font-bold text-gray-400">🗑 Signal ហួសសុពលភាព (លុបស្វ័យប្រវត្តិ)</summary>
+      <summary id="autoArchiveTitle" class="cursor-pointer text-[11px] font-bold text-gray-400">Signal ហួសសុពលភាព (លុបស្វ័យប្រវត្តិ)</summary>
       <div id="autoArchive" class="mt-2 space-y-1 text-[11px] text-gray-400"></div>
     </details>
   </section>
@@ -399,7 +410,7 @@
     <div>① Scanner (Render) ស្កេនរៀងរាល់ 60 វិនាទី ហើយចេញ Signal តែ <b class="text-gray-200">ម្តងមួយ</b> ដែលជា Grade A/B ហើយឆ្លងកាត់ក្បួនទាំងអស់។</div>
     <div>② Signal ត្រូវតាមដានលើតម្លៃពិត (M5) រហូតដល់ <b class="text-gray-200">TP1 / SL / ហួសសុពលភាព / បាត់ឱកាស / បោះបង់</b> — មុននឹងមាន Signal ថ្មី។</div>
     <div>③ Signal ដែលបាត់ឱកាស ឬផុតកំណត់ ត្រូវលុបចេញពីបញ្ជីស្វ័យប្រវត្តិ (ទុកតែស្ថិតិ)។</div>
-    <div class="text-gray-500">⚠ នេះជា Paper tracking — មិនបញ្ជា Order ក្នុង Broker ទេ។ ឆែក Chart និង Spread មុនដាក់ Order ជានិច្ច។ លទ្ធផលអតីតកាលមិនធានាអនាគតទេ។</div>
+    <div class="text-gray-500">នេះជា Paper tracking — មិនបញ្ជា Order ក្នុង Broker ទេ។ ឆែក Chart និង Spread មុនដាក់ Order ជានិច្ច។ លទ្ធផលអតីតកាលមិនធានាអនាគតទេ។</div>
   </section>
 </div>
 
@@ -3214,9 +3225,9 @@ window.addEventListener('app-page-change',close);document.addEventListener('clic
     if(!c){
       const eng=d.engine||{}, nx=d.next, rs=(eng.blockerStats&&eng.blockerStats.reasons)||[];
       host.innerHTML='<div class="glass-panel rounded-2xl p-5 border border-white/10 text-center space-y-3">'+
-        '<div class="text-4xl">🔎</div><div class="text-lg font-extrabold text-white">គ្មាន Signal សកម្ម</div>'+
-        '<div class="text-[12px] text-gray-400">Scanner កំពុងស្វែងរក។ Signal ថ្មីនឹងចេញតែពេលមាន Setup Grade A/B ដែលឆ្លងកាត់ក្បួនទាំងអស់ — គ្មានអ្វីត្រូវធ្វើឥឡូវ។</div>'+
-        (eng.guard&&eng.guard.blocked?'<div class="rounded-lg bg-instamber/10 border border-instamber/30 p-2 text-[11px] text-instamber">⏸ '+esc(eng.guard.reason)+'</div>':'')+
+        '<div class="text-lg font-extrabold text-white">មិនទាន់មាន Signal</div>'+
+        '<div class="text-[12px] text-gray-400">Scanner កំពុងស្វែងរក Setup ដែលឆ្លងកាត់ក្បួនទាំងអស់។</div>'+
+        (eng.guard&&eng.guard.blocked?'<div class="rounded-lg bg-instamber/10 border border-instamber/30 p-2 text-[11px] text-instamber">'+esc(eng.guard.reason)+'</div>':'')+
         (nx?'<div class="text-left rounded-xl bg-obsidian border border-white/5 p-3 space-y-1"><div class="text-[9px] tracking-widest text-gray-500">IDEA ល្អបំផុតឥឡូវ (មិនទាន់ Trade)</div><div class="text-sm font-bold"><span class="'+(nx.direction==='BUY'?'text-instgreen':'text-instred')+'">'+esc(nx.direction)+'</span> '+esc(famName(nx.setupFamily))+' · ពិន្ទុ '+esc(nx.qualityScore)+'</div>'+(nx.watchReason?'<div class="text-[10px] text-gray-500">⛔ '+esc(nx.watchReason)+'</div>':'')+'</div>':'')+
         (rs.length?'<div class="text-left text-[10px] text-gray-500">ហេតុផលដែល Idea ល្អត្រូវ Block (24ម៉ោង)៖ '+rs.slice(0,4).map(x=>esc(x.reason)+' ×'+esc(x.count)).join(' · ')+'</div>':'')+'</div>';
       return;
@@ -3266,14 +3277,18 @@ window.addEventListener('app-page-change',close);document.addEventListener('clic
     $('autoStatsChip').textContent=s.closed>=30?'ទិន្នន័យគ្រប់គ្រាន់':'ទិន្នន័យតិច ('+(s.closed||0)+'/30)';
     $('autoStatsChip').className='px-2 py-1 rounded-lg text-[10px] font-bold '+(s.closed>=30?'bg-instgreen/15 text-instgreen':'bg-instamber/15 text-instamber');
     const box=(l,v,t)=>'<div class="rounded-xl bg-obsidian border border-white/5 p-2.5"><div class="text-[9px] tracking-wider text-gray-500">'+l+'</div><div class="text-base font-extrabold '+(t||'text-white')+'">'+v+'</div></div>';
-    $('autoStats').innerHTML=box('CLOSED',s.closed||0)+box('WIN RATE',s.winRate==null?'--':s.winRate+'%')+box('AVG R',s.avgR==null?'--':f2(s.avgR),s.avgR>0?'text-instgreen':s.avgR<0?'text-instred':'text-white')+box('TOTAL R',f2(s.totalR||0),(s.totalR||0)>0?'text-instgreen':(s.totalR||0)<0?'text-instred':'text-white');
-    $('autoFinished').innerHTML=(d.finished||[]).length?(d.finished||[]).map(r=>{
-      const win=r.result==='WIN', loss=r.result==='LOSS', chip=win?'<span class="text-instgreen font-extrabold">WIN +'+f2(r.r)+'R</span>':loss?'<span class="text-instred font-extrabold">LOSS −1R</span>':'<span class="text-gray-300 font-extrabold">'+esc(r.result)+' '+f2(r.r)+'R</span>';
-      return '<div class="flex items-center justify-between gap-2 rounded-lg bg-obsidian px-3 py-2 text-[11px]"><span><span class="text-gray-500">'+esc(ict(r.closedAt))+'</span> <b class="'+(r.direction==='BUY'?'text-instgreen':'text-instred')+'">'+esc(r.direction)+'</b> '+esc(famName(r.family))+(r.grade?' <span class="text-gray-500">· '+esc(r.grade)+'</span>':'')+'</span>'+chip+'</div>';
-    }).join(''):'<div class="text-[11px] text-gray-500">មិនទាន់មាន Signal ដែលបានចប់ទេ។</div>';
-    const n=d.deadCount24||0;
-    $('autoArchiveTitle').textContent='🗑 Signal ហួសសុពលភាព (លុបស្វ័យប្រវត្តិ) · '+n+' ក្នុង 24 ម៉ោង';
-    $('autoArchive').innerHTML=(d.deadRecent||[]).length?(d.deadRecent||[]).map(r=>'<div>'+esc(ict(r.createdAt))+' · <b class="'+(r.direction==='BUY'?'text-instgreen':'text-instred')+'">'+esc(r.direction)+'</b> '+esc(famName(r.family))+' — <span class="text-gray-500">'+esc(r.deadReason||r.state)+'</span></div>').join(''):'<div>គ្មាន។ Signal ដែលបាត់ឱកាស/ផុតកំណត់ ត្រូវលុបចេញពីបញ្ជីភ្លាមៗ ហើយរាប់តែក្នុងស្ថិតិ។</div>';
+    $('autoStats').innerHTML=box('CLOSED',s.closed||0)+box('WIN RATE',s.winRate==null?'--':s.winRate+'%')+box('AVG R',f2(s.avgR||0),s.avgR>0?'text-instgreen':s.avgR<0?'text-instred':'text-white')+box('TOTAL R',f2(s.totalR||0),(s.totalR||0)>0?'text-instgreen':(s.totalR||0)<0?'text-instred':'text-white');
+    const cutoff=Date.now()-7*86400000;
+    const finished=(d.finished||[]).filter(r=>{const t=Date.parse(r.closedAt||r.createdAt);return Number.isFinite(t)&&t>=cutoff;});
+    $('autoFinished').innerHTML=finished.length?finished.map(r=>{
+      const win=r.result==='WIN',loss=r.result==='LOSS';
+      const chip=win?'<span class="text-instgreen font-extrabold">WIN +'+f2(r.r)+'R</span>':loss?'<span class="text-instred font-extrabold">LOSS '+f2(r.r)+'R</span>':'<span class="text-gray-300 font-extrabold">'+esc(r.result||'CLOSED')+' '+f2(r.r)+'R</span>';
+      const date=ict(r.closedAt||r.createdAt);
+      return '<article class="v72-history-row"><div><div class="text-[10px] text-gray-500">'+esc(date)+'</div><div class="mt-1"><b class="'+(r.direction==='BUY'?'text-instgreen':'text-instred')+'">'+esc(r.direction)+'</b> · '+esc(famName(r.family))+'</div></div><div class="text-right">'+chip+'<div class="text-[10px] text-gray-500 mt-1">'+esc(r.grade||'')+'</div></div><div class="v72-history-levels"><span><small class="text-gray-500">ENTRY</small><br>'+f2(r.entry)+'</span><span><small class="text-instred">SL</small><br>'+f2(r.sl)+'</span><span><small class="text-instgreen">TP1</small><br>'+f2(r.tp1)+'</span><span><small class="text-instgreen">TP2</small><br>'+f2(r.tp2)+'</span></div></article>';
+    }).join(''):'<div class="text-[11px] text-gray-500">មិនទាន់មាន Signal ដែលបានចប់ក្នុង 7 ថ្ងៃចុងក្រោយទេ។</div>';
+    const dead=(d.deadRecent||[]).filter(r=>{const t=Date.parse(r.closedAt||r.createdAt);return Number.isFinite(t)&&t>=cutoff;});
+    $('autoArchiveTitle').textContent='Signal ហួសសុពលភាព · រក្សាទុក 7 ថ្ងៃ · '+dead.length;
+    $('autoArchive').innerHTML=dead.length?dead.map(r=>'<div class="rounded-lg bg-obsidian p-2">'+esc(ict(r.closedAt||r.createdAt))+' · <b class="'+(r.direction==='BUY'?'text-instgreen':'text-instred')+'">'+esc(r.direction)+'</b> '+esc(famName(r.family))+' · '+esc(r.deadReason||r.state)+'<div class="grid grid-cols-3 gap-2 mt-1 font-mono"><span>Entry '+f2(r.entry)+'</span><span>SL '+f2(r.sl)+'</span><span>TP1 '+f2(r.tp1)+'</span><span>TP2 '+f2(r.tp2)+'</span></div></div>').join(''):'<div>មិនទាន់មាន Signal ហួសសុពលភាពទេ។</div>';
   }
   function updateNav(d){
     const dot=$('autoNavDot'); if(!dot) return;
@@ -6713,6 +6728,16 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
         try {
           const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2705}\u{274C}\u{2728}\u{2757}\u{2B50}\u{2B55}\uFE0F]/gu;
           if (window.marked && marked.parse) { const mp = marked.parse.bind(marked); marked.parse = (t, o) => mp(String(t == null ? "" : t).replace(EMOJI, ""), o); }
+          // Keep every page visually clean: remove decorative emoji from UI text, preserving SVG icons and controls.
+          const cleanText = root => {
+            if (!root) return;
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement && !n.parentElement.closest('script,style,svg,input,textarea') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+            const nodes=[]; while(walker.nextNode()) nodes.push(walker.currentNode);
+            nodes.forEach(n=>{ const clean=n.nodeValue.replace(EMOJI,'').replace(/\s{2,}/g,' '); if(clean!==n.nodeValue)n.nodeValue=clean; });
+          };
+          cleanText(document.body);
+          const emojiObserver = new MutationObserver(records => records.forEach(r => r.addedNodes.forEach(n => { if(n.nodeType===Node.TEXT_NODE) { if(n.parentElement&&!n.parentElement.closest('script,style,svg,input,textarea')) n.nodeValue=n.nodeValue.replace(EMOJI,'').replace(/\s{2,}/g,' '); } else if(n.nodeType===Node.ELEMENT_NODE) cleanText(n); })));
+          emojiObserver.observe(document.body,{childList:true,subtree:true});
           const KEY = "v46:journal", num = (v) => Number(String(v == null ? "" : v).replace(/,/g, ""));
           const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } };
           const store = (a) => { try { localStorage.setItem(KEY, JSON.stringify(a.slice(-200))); } catch (e) {} };
@@ -6758,7 +6783,7 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
 (()=>{const auto=document.getElementById('autoPage'),tools=document.getElementById('toolsPage');
 const scanner=document.getElementById('autoScannerPanel')?.closest('details.v46-fold');
 const journal=document.getElementById('v46Journal');
-if(scanner&&auto&&!auto.contains(scanner)){scanner.open=false;auto.appendChild(scanner);}
+if(scanner&&tools&&!tools.contains(scanner)){scanner.open=false;scanner.classList.add('v72-tool-fold');tools.appendChild(scanner);}
 if(journal&&tools&&!tools.contains(journal)){journal.classList.add('v72-tool-journal');tools.appendChild(journal);}
 if(tools){
   const header=tools.querySelector(':scope > section');

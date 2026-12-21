@@ -1625,7 +1625,7 @@ const serverInfo = () => ({ startedAt: new Date(SERVER_STARTED_AT).toISOString()
 // No new signal is issued until it finishes (TP1 / SL / timeout / missed entry / expired / cancelled by you). Dead signals are hidden and archived.
 const SIGNAL_LOCK = process.env.SIGNAL_LOCK !== 'false';
 const MISSED_PROGRESS = Math.min(1, Math.max(0.3, Number(process.env.MISSED_PROGRESS || 0.6)));
-const DEAD_KEEP_MS = Number(process.env.DEAD_KEEP_HOURS || 6) * 3600000;
+const DEAD_KEEP_MS = 7 * 24 * 3600000; // full signal history is retained for exactly one week
 const FORWARD_STUB_MAX = 1500;
 const PUSH_SIGNAL_EVENTS = process.env.PUSH_SIGNAL_EVENTS !== 'false';
 const PUSH_REVERSAL_WARNING = process.env.PUSH_REVERSAL_WARNING !== 'false';
@@ -1650,7 +1650,7 @@ function pruneForward(now = Date.now()) {
   let changed = false;
   for (let i = 0; i < forwardRecords.length; i++) {
     const r = forwardRecords[i];
-    if (r.stub || !DEAD_STATES.has(r.state)) continue;
+    if (r.stub || !(DEAD_STATES.has(r.state) || r.state === 'CLOSED')) continue;
     if (now - (Date.parse(r.closedAt) || now) <= DEAD_KEEP_MS) continue;
     forwardRecords[i] = { id: r.id, sig: r.sig, stub: true, kind: r.kind, family: r.family, grade: r.grade, direction: r.direction, horizon: r.horizon, counterTrend: r.counterTrend,
       state: r.state, result: r.result, deadReason: r.deadReason || null, createdAt: r.createdAt, createdMs: r.createdMs, closedAt: r.closedAt };
@@ -1726,7 +1726,7 @@ function buildSignalCard(rec, q, hist = null) {
   }
   return card;
 }
-const slimFinished = r => ({ id: r.id, createdAt: r.createdAt, closedAt: r.closedAt, direction: r.direction, family: r.family, grade: r.grade, result: r.result, r: r.r, entry: r.entry, sl: r.sl, tp1: r.tp1 });
+const slimFinished = r => ({ id: r.id, createdAt: r.createdAt, closedAt: r.closedAt, direction: r.direction, family: r.family, grade: r.grade, result: r.result, r: r.r, entry: r.entry, sl: r.sl, tp1: r.tp1, tp2: r.tp2 });
 
 // ===== V51 server-side trade monitor =====================================
 // The browser sends the current signal to /api/active-trade. This watcher then
@@ -2432,15 +2432,16 @@ const server = http.createServer(async (req, res) => {
     let q = null; if(TOKEN&&ACCOUNT_ID) { try { q = await getPrice(); } catch (_) {} }
     const now = Date.now(), active = activeAlertRecord(now), alerts = forwardRecords.filter(r => r.kind === 'ALERT');
     const histOf = r => alertHistory.find(a => [a.direction, a.setupFamily, a.tradeHorizon, a.candleTime].join('|') === r.sig) || null;
-    const finished = alerts.filter(r => !r.stub && r.state === 'CLOSED').sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).slice(0, 12).map(slimFinished);
-    const dead = alerts.filter(r => DEAD_STATES.has(r.state) && now - (Date.parse(r.closedAt) || 0) < 86400000);
+    const historyCutoff = now - 7 * 86400000;
+    const finished = alerts.filter(r => !r.stub && r.state === 'CLOSED' && Date.parse(r.closedAt || r.createdAt) >= historyCutoff).sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).map(slimFinished);
+    const dead = alerts.filter(r => DEAD_STATES.has(r.state) && !r.stub && now - (Date.parse(r.closedAt) || 0) < 7 * 86400000);
     return sendJson(res, 200, { ok: true, asOf: new Date(now).toISOString(), lock: { enabled: SIGNAL_LOCK, missedProgress: MISSED_PROGRESS },
       price: q ? { bid: Number(q.bid), ask: Number(q.ask) } : null,
       active: active ? buildSignalCard(active, q, histOf(active)) : null,
       held: active ? (backgroundState.heldCandidate || null) : null, next: !active ? (backgroundState.lastWatchCandidate ? slimCandidate(backgroundState.lastWatchCandidate) : null) : null,
       reversalWarning: active ? (backgroundState.reversalWarning || null) : null,
-      finished, deadRecent: dead.filter(r => !r.stub).slice(0, 8).map(r => ({ id: r.id, createdAt: r.createdAt, direction: r.direction, family: r.family, state: r.state, deadReason: r.deadReason || null })), deadCount24: dead.length,
-      stats: groupStats(alerts.filter(r => !r.stub || DEAD_STATES.has(r.state))),
+      finished, deadRecent: dead.map(r => ({ id: r.id, createdAt: r.createdAt, closedAt: r.closedAt || null, direction: r.direction, family: r.family, state: r.state, deadReason: r.deadReason || null, entry: r.entry, sl: r.sl, tp1: r.tp1, tp2: r.tp2 })), deadCount24: dead.length,
+      stats: groupStats(alerts.filter(r => !r.stub || DEAD_STATES.has(r.state) || r.state === 'CLOSED')),
       engine: { lastScan: backgroundState.lastScan || null, lastError: backgroundState.lastError || null, consecutiveErrors: backgroundState.consecutiveErrors || 0, dataStale: Boolean(backgroundState.dataStale), tradeMode: TRADE_MODE,
         marketRegime: backgroundState.marketRegime || null, keepAlive: keepAliveState.enabled, uptimeSec: Math.round((now - SERVER_STARTED_AT) / 1000), guard: guardState, blockerStats: backgroundState.blockerStats || null, persistent: redisReady() } });
   }

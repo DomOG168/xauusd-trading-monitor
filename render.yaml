@@ -53,7 +53,7 @@ services:
       - key: MISSED_PROGRESS
         value: "0.6"
       - key: DEAD_KEEP_HOURS
-        value: "6"
+        value: "168"
       - key: PUSH_SIGNAL_EVENTS
         value: "true"
       - key: PUSH_REVERSAL_WARNING

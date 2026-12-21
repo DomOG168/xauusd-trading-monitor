@@ -1412,3 +1412,20 @@ XAUUSD Advanced V3.5 – Fixed Lot + Trade Quality Monitor
 - កែ Paper Trade Watcher ឱ្យគណនា `finalPnl` តាមតម្លៃ SL ឬ TP ដែលបានប៉ះ មិនមែនតាម Live Quote ពេល Polling ក្រោយមកទេ។
 - សារ Push បញ្ជាក់ថា P/L ជាការប៉ាន់ស្មានតាមកម្រិត SL/TP មុន Slippage និង Fees។
 - បន្ថែម Engine Test សម្រាប់ BUY និង SELL ទាំង SL និង TP។
+
+
+## V73.2 — UI Design និង Auto Signal History
+- កែ Design និង spacing របស់ Page ទាំងអស់ឱ្យស្អាត សាមញ្ញ និងស្របគ្នា។
+- ប្ដូរ Navigation AUTO ទៅជា Auto Signal។
+- ប្ដូរ Active Signal heading ទៅជា Signal Auto analysis និង Empty state ទៅជា មិនទាន់មាន Signal។
+- ផ្លាស់ទី Auto Market Scanner ពី Auto page ទៅ Tools page ដោយរក្សា scanner logic ដដែល។
+- បើក Signal History ក្នុង Auto page និងបង្ហាញ Entry / SL / TP1 សម្រាប់ Signal ដែលបានចប់ក្នុង 7 ថ្ងៃចុងក្រោយ។
+- History ពេញលេញរក្សាទុក 7 ថ្ងៃ; បន្ទាប់មក compact ជា record ស្ថិតិ ដោយរក្សា aggregate statistics។
+- សម្អាត Emoji/Sticker តុបតែងពីអត្ថបទ UI ទាំង Page ដោយរក្សា SVG icons និង controls។
+- មិនកែ Trading Strategy, Signal detection, Entry/SL/TP calculation, Risk rules ឬ Backend scan behavior។
+
+## V73.2.1 — History display/accessibility correction
+- បង្ហាញ TP2 នៅក្នុង Finished Signal History ជាមួយ Entry, SL និង TP1។
+- កែ mobile History layout ឱ្យបង្ហាញ 4 កម្រិតជា 2 columns ដើម្បីអានបានច្បាស់។
+- ដក `aria-hidden="true"` ចេញពី History section ដែលបង្ហាញលើ Auto page ដើម្បីឱ្យ Screen Reader អាចអានបាន។
+- មិនកែ Trading Logic, Backend, Scanner, Risk ឬ Signal lifecycle។
