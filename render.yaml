@@ -38,7 +38,11 @@ services:
         value: "15"
       - key: BACKTEST_SPREAD
         value: "0.30"
-      - key: ALLOW_COUNTERTREND
+      - key: COUNTERTREND_MODE
+        value: "AUTO"
+      - key: FLOW_GATE
+        value: "true"
+      - key: PD_ADAPTIVE
         value: "true"
       - key: REQUIRE_KILLZONE
         value: "true"

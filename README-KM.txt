@@ -166,3 +166,13 @@ PATCH V73.4 — STATS / CALENDAR / STRATEGY SWITCHES
 - កែ: Stub CLOSED រក្សា R; Calendar សប្តាហ៍គ្មាន USD high-impact មិនទប់ signal; DEAD_KEEP_HOURS ដំណើរការវិញ; Fill candle មិនរាប់ TP មុន fill។
 - Env ថ្មី (default ក្នុង render.yaml): PD_HARD_GATE=true, PROTECTED_SWING_SL=true, HTF_BARRIER_MODE=TRIM (TRIM|BLOCK|OFF)។
 - ពិនិត្យ /api/calendar: fresh=true ហើយ newsStatus=CLEAR មុនរំពឹង signal។ មើល CHANGELOG-KM.md។
+
+PATCH V73.5 — REJECTION VISIBILITY + LIVE GUARD
+- /api/signals → engine.blockerStats.silentRejections: មូលហេតុដែល setup ត្រូវបដិសេធមុន Grade (ឃើញក្នុង Auto Scanner ផងដែរ)។ ប្រើវាដើម្បីសម្រេចថាត្រូវបិទ PROTECTED_SWING_SL / HTF_BARRIER_MODE ឬអត់។
+- Live guard ពិនិត្យ Entry (មិនមែនទាំង zone)។
+
+PATCH V74 — ADVANCED ORDER FLOW + ICT/SMC AUTO ENGINE
+- កែតែ Auto Analysis Engine (server.js); UI/Push/News/Tools/Lesson/Journal/Render/API ដដែល។ មើល CHANGELOG-KM.md (V74) សម្រាប់បញ្ជីពេញ។
+- Env ថ្មី: COUNTERTREND_MODE=AUTO|OFF (ជំនួស ALLOW_COUNTERTREND), FLOW_GATE=true, PD_ADAPTIVE=true។ ពី v73.4: PD_HARD_GATE, PROTECTED_SWING_SL, HTF_BARRIER_MODE។
+- **ត្រូវកែ Render Dashboard ដោយដៃ** ប្រសិនបើ service មាន ALLOW_COUNTERTREND=false ពីមុន៖ V74 មិនអើពើវាសម្រាប់ counter-trend ដែលបានផ្ទៀងផ្ទាត់; ដាក់ COUNTERTREND_MODE=OFF បើចង់បិទពិតៗ។
+- ពិនិត្យបន្ទាប់ពី deploy: /api/signals → engine.orderFlow (BUY/SELL flow score, control, MTF agreement), engine.detectionDiagnostics[].failures (មូលហេតុ detector), engine.setupProgress (WATCH + trigger)។
