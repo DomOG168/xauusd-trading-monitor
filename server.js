@@ -398,13 +398,35 @@ function asianRange(candles, now=Date.now()) {
     sweptHigh:after.some(c=>c.high>high)&&last.close<high,            // raided BSL and back below = bearish Judas
     sweptLow:after.some(c=>c.low<low)&&last.close>low};               // raided SSL and back above = bullish Judas
 }
+function calendarWhy(now=Date.now()) {
+  if (calendarState?.error) return 'feed error: ' + String(calendarState.error).slice(0, 80);
+  if (!calendarState?.fetchedAt) return 'not loaded yet (server just started?)';
+  if (calendarState.validated !== true) return 'feed returned no valid events';
+  const age = Math.round((now - Date.parse(calendarState.fetchedAt)) / 60000);
+  return `last refresh ${age} min ago (limit ${Math.round(CALENDAR_STALE_MS / 60000)} min)`;
+}
+// V74.2: an unverifiable calendar no longer blocks every signal. Real BLACKOUT stays a block; UNKNOWN keeps the usual
+// US release windows (New York time) protected and otherwise trades with a small score penalty + a manual-check note.
+function newsRiskForScan(now = Date.now()) {
+  const st = newsBlackoutStatus(now);
+  if (st === 'BLACKOUT') return { status: 'BLACKOUT', reason: 'High-impact news blackout' };
+  if (st === 'CLEAR') return { status: 'CLEAR', reason: null };
+  const why = calendarWhy(now), { weekday, hour: h } = nyParts(new Date(now));
+  const windows = [[8 + 20 / 60, 8 + 50 / 60, '08:30 ET data (CPI / NFP / PPI / claims)'], [9 + 55 / 60, 10 + 15 / 60, '10:00 ET data (ISM / JOLTS)']];
+  if (weekday === 'Wed') windows.push([13 + 55 / 60, 14 + 45 / 60, '14:00 ET (FOMC)']);
+  const hit = weekday === 'Sat' || weekday === 'Sun' ? null : windows.find(([a, b]) => h >= a && h <= b);
+  if (hit) return { status: 'BLACKOUT', reason: `News calendar unverified (${why}) and inside the usual release window ${hit[2]}` };
+  return { status: 'UNVERIFIED', reason: `News calendar unverified (${why}) — outside the usual release windows; check the news before entering` };
+}
 function newsBlackoutStatus(now=Date.now()) {
   const fetchedAt=calendarState?.fetchedAt ? Date.parse(calendarState.fetchedAt) : NaN;
   const events=Array.isArray(calendarState?.events)?calendarState.events:[];
   const validEvents=events.filter(e=>e && typeof e.title==='string' && e.title.trim() && Number.isFinite(Number(e.t)) && Number.isFinite(Date.parse(e.time)));
   const calendarDataValid=calendarState?.validated===true && validEvents.length===events.length;
   const calendarFresh=calendarDataValid && Number.isFinite(fetchedAt) && now-fetchedAt>=0 && now-fetchedAt<=CALENDAR_STALE_MS && !calendarState?.error;
-  const automatic=calendarFresh?validEvents.map(e=>Number(e.t)):[];
+  // The weekly list rarely changes, so a validated list stays usable for BLACKOUT detection for up to 7 days even when the feed is stale.
+  const eventsUsable=calendarDataValid && Number.isFinite(fetchedAt) && now-fetchedAt>=0 && now-fetchedAt<=7*86400000;
+  const automatic=eventsUsable?validEvents.map(e=>Number(e.t)):[];
   const configured=SERVER_NEWS_EVENTS.filter(Number.isFinite);
   const inWindow=[...configured,...automatic].some(t=>now>=t-30*60000 && now<=t+15*60000);
   if(inWindow) return 'BLACKOUT';
@@ -714,9 +736,12 @@ function counterTrendValidation(primary, ctx) {
   steps.push({ step: 4, name: 'Fresh FVG / OB entry zone', ok: primary.poiStatus === 'FRESH' && Boolean(primary.poiType) });
   const flowOk = ctx.flowDec && ctx.flowDec.verdict === 'SUPPORTED' && (ctx.shiftPts > 0 || ctx.flowDec.shiftConfirmed);
   steps.push({ step: 5, name: `Order flow shows ${buy ? 'buyer' : 'seller'} control (confirmed shift)`, ok: Boolean(flowOk) });
-  const rrOk = Number.isFinite(ctx.rrWorst) && ctx.rrWorst >= MIN_RR && ctx.zoneRisk > 0 && ctx.zoneRisk < MAX_RISK_PRICE && ctx.confirmed !== false;
-  steps.push({ step: 6, name: 'Structural SL, R:R and M15+M30 confirmation sufficient', ok: rrOk });
-  const missing = steps.filter(s => !s.ok).map(s => s.name), passed = steps.length - missing.length;
+  const why6 = [];
+  if (!(Number.isFinite(ctx.rrWorst) && ctx.rrWorst >= MIN_RR)) why6.push(`worst-case R:R ${Number.isFinite(ctx.rrWorst) ? ctx.rrWorst.toFixed(2) : 'n/a'} < ${MIN_RR}`);
+  if (!(ctx.zoneRisk > 0 && ctx.zoneRisk < MAX_RISK_PRICE)) why6.push(`risk $${Number.isFinite(ctx.zoneRisk) ? ctx.zoneRisk.toFixed(2) : 'n/a'} is not below $${MAX_RISK_PRICE}`);
+  if (ctx.confirmed === false) why6.push('M15 and M30 do not both confirm');
+  steps.push({ step: 6, name: 'Structural SL, R:R and M15+M30 confirmation sufficient', ok: why6.length === 0, detail: why6 });
+  const missing = steps.filter(s => !s.ok).map(s => s.detail && s.detail.length ? `${s.name} (${s.detail.join('; ')})` : s.name), passed = steps.length - missing.length;
   return { steps, passed, total: steps.length, ok: missing.length === 0, missing };
 }
 // ---- M5 entry refinement (never changes the trade levels; only reports a tighter M5 entry + confirmation)
@@ -1492,7 +1517,9 @@ async function runBackgroundScan() {
     // from the AI's uploaded TradingView screenshot interpretation.
     const [m15,m30,h1,h4]=await Promise.all(['M15','M30','H1','H4'].map(tf=>loadCandles(tf,250)));
     // V71.5: if OANDA was down and cached candles were used, keep scanning/displaying but never alert on stale data.
-    const staleFrames=[m15,m30,h1,h4].filter(x=>x.stale).map(x=>x.granularity);
+    // V74.2: candles are 'stale' by design while the market is closed, and H4 lagging alone does not make M15/M30/H1 setups unsafe.
+    const staleAll=[m15,m30,h1,h4].filter(x=>x.stale).map(x=>x.granularity), marketClosedNow=marketClosedReason();
+    const staleFrames=(marketClosedNow||rolloverWindow())?[]:staleAll.filter(g=>['M15','M30','H1'].includes(g)), staleIgnored=staleAll.filter(g=>!staleFrames.includes(g));
     // V58: silver for SMT divergence (optional; scan continues if unavailable)
     const silverTf={};
     await Promise.all(['M15','M30','H1'].map(tf=>loadCandles(tf,250,'XAG_USD').then(r=>{silverTf[tf]=r.candles;}).catch(()=>{})));
@@ -1598,7 +1625,7 @@ async function runBackgroundScan() {
           const ote=calculateOteConfluence(primary,h.a);
           const ms=structureByTf[h.exec];
           const choch=ms?.lastEvent&&ms.lastEvent.type===(primary.direction==='BUY'?'CHOCH_BULL':'CHOCH_BEAR')&&ms.lastEvent.barsAgo<=30;
-          const killzone=nyKillzone(), newsStatus=newsBlackoutStatus(), blackout=newsStatus!=='CLEAR', rollover=rolloverWindow();
+          const killzone=nyKillzone(), newsRisk=newsRiskForScan(), newsStatus=newsRisk.status, blackout=newsStatus==='BLACKOUT', rollover=rolloverWindow();
           // V60 order-flow shift toward the trade: an opposite (with-HTF) FVG failed recently.
           const shiftOn=(fl,maxBars)=>{const z=primary.direction==='SELL'?fl?.lastBullFailure:fl?.lastBearFailure; return z&&z.barsAgo<=maxBars?z:null;};
           const shiftH1=shiftOn(flowByTf.H1,10), shiftExec=shiftOn(flowByTf[h.exec],20)||shiftOn(flowByTf[h.confirm],15);
@@ -1633,7 +1660,8 @@ async function runBackgroundScan() {
             ['POI failed after MSS',poiFailedAfterMss?-15:0],
             ['Order-flow decision '+flowDec.verdict,flowDec.verdict==='SUPPORTED'?8:flowDec.verdict==='OPPOSED'?-12:0],
             ['MTF order-flow agreement '+(mtfFlow?mtfFlow.dominant:'n/a'),mtfPts],
-            ['Market condition '+marketCondition.type,condAdj]
+            ['Market condition '+marketCondition.type,condAdj],
+            ['News calendar unverified (soft)',newsStatus==='UNVERIFIED'?-6:0]
           ];
           parts.find(p=>p[0]===`${h.confirm} confirmation`)[1]=confirmed?8:0; // countertrend: needs M15 + M30 (set above)
           let qualityScore=Math.max(0,Math.min(100,parts.reduce((x,p)=>x+p[1],0)));
@@ -1645,8 +1673,8 @@ async function runBackgroundScan() {
           if((PD_HARD_GATE||TRADE_MODE==='STRICT')&&fam==='BREAKOUT_RETEST'&&pdOk===false) qualityScore=Math.min(qualityScore,69);
           const grade=qualityScore>=GRADE_A?'A':qualityScore>=GRADE_B?'B':'C';
           const blockers=[];
-          if(newsStatus==='BLACKOUT') blockers.push('High-impact news blackout');
-          else if(newsStatus==='UNKNOWN') blockers.push('News calendar UNKNOWN / stale — executable entry blocked until a fresh calendar is verified');
+          if(newsStatus==='BLACKOUT') blockers.push(newsRisk.reason);
+          if(marketClosedNow) blockers.push(`${marketClosedNow} — executable entry paused`);
           if(rollover) blockers.push('Daily rollover window (16:45–18:15 NY) — spread too wide');
           if(!Number.isFinite(rrWorst)||rrWorst<MIN_RR) blockers.push(`Worst-case entry-zone R:R is only 1:${Number.isFinite(rrWorst)?rrWorst.toFixed(2):'--'} (minimum 1:${MIN_RR.toFixed(1)})`);
           if(!(zoneRisk>0)||zoneRisk>=MAX_RISK_PRICE) blockers.push(`Worst-case entry-zone risk is ${zoneRisk.toFixed(2)} price units (must be < ${MAX_RISK_PRICE})`);
@@ -1684,6 +1712,7 @@ async function runBackgroundScan() {
               ...(isCounter?['COUNTER-TREND: target the retracement only, use HALF risk']:[]),
               ...(newConcept?['New ICT concept — capped at Grade B until forward results prove it (>=10 closed, avg R >= 0.2, win rate >= 40%)']:[]),
               ...flowDec.reasons.map(x=>`Order flow: ${x}`),
+              ...(newsStatus==='UNVERIFIED'?[newsRisk.reason]:[]),
               ...(idm&&!idm.swept?[`IDM ${idm.level} not yet taken — price may sweep it before reaching the POI`]:[]),
               'Quality score is heuristic, not win probability']};
           const exe=decideExecutionState(record,!blockers.length,liveQuote,m5ref), wd=watchDetail(record,blockers);
@@ -1728,7 +1757,7 @@ async function runBackgroundScan() {
         }
       }
     }
-    updateBlockerEvents(watchCandidates);
+    updateBlockerEvents(marketClosedNow?[]:watchCandidates);   // weekend ideas are not 'blocked good ideas'
     const setupProgressOut=[...new Map(setupProgress.map(x=>[`${x.direction}|${x.timeframe}|${x.stage}|${x.sweptLevel}`,x])).values()].sort((x,y)=>x.sweepBarsAgo-y.sweepBarsAgo).slice(0,6);
     const ctSummary={};
     for(const rec of [...candidates,...watchCandidates]) if(rec.counterTrendValidation) { const v=rec.counterTrendValidation, cur=ctSummary[rec.direction]; if(!cur||v.passed>cur.passed) ctSummary[rec.direction]={passed:v.passed,total:v.total,ok:v.ok,missing:v.missing,family:rec.setupFamily,horizon:rec.tradeHorizon}; }
@@ -1736,7 +1765,7 @@ async function runBackgroundScan() {
     const flowDiagnostics=buildFlowDiagnostics(flowEngByTf,mtfFlow,marketCondition,{counterSummary:ctSummary,rejection:{postPoi:bsNow.silentRejections,detection:bsNow.detectionFailures},blockers:bsNow.reasons});
     const topExec=candidate||watchCandidate;
     const executionSummary={state:topExec?topExec.executionState:'NO_SETUP',direction:topExec?topExec.direction:null,family:topExec?topExec.setupFamily:null,trigger:topExec?topExec.trigger:null,invalidation:topExec?topExec.invalidation:null,whyNotReady:topExec?topExec.whyNotReady:[],counts:{ready:candidates.length,watch:watchCandidates.length,progress:setupProgressOut.length}};
-    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastAttempt:new Date().toISOString(),lastError:null,consecutiveErrors:0,dataStale:staleFrames.length>0,staleFrames,blockerStats:computeBlockerStats(),tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,candidatePool,watchCandidatePool,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics,flowEngine:flowEngByTf,flowDiagnostics,setupProgress:setupProgressOut,marketCondition,executionSummary};
+    backgroundState={enabled:true,lastScan:new Date().toISOString(),lastAttempt:new Date().toISOString(),lastError:null,consecutiveErrors:0,dataStale:staleFrames.length>0,staleFrames,staleFramesAll:staleAll,staleIgnored,marketClosed:marketClosedNow||null,blockerStats:computeBlockerStats(),tradeMode:TRADE_MODE,structure:structureByTf,orderFlow:flowByTf,asianRange:asian,rollover:rolloverWindow(),smtAvailable:Object.keys(silverTf),lastCandidate:candidate,lastWatchCandidate:watchCandidate,candidatePool,watchCandidatePool,marketRegime:regime,regimeDetail:{H1:regime1,H4:regime4},liquidityMap,checkedDirections:['BUY','SELL'],checkedHorizons:['SHORT_TERM','INTRADAY','SWING'],candidateCount:candidates.length,watchCandidateCount:watchCandidates.length,detectionDiagnostics,flowEngine:flowEngByTf,flowDiagnostics,setupProgress:setupProgressOut,marketCondition,executionSummary};
     // V71.5: market guard first, then paper-trade with the correct label:
     //   ALERT   = the user is actually alerted,   REPEAT = tradable but suppressed as a repeat of a recent alert,
     //   GUARDED = tradable but suppressed (spread / market closed),   BLOCKED / SHADOW_C = watch ideas.
@@ -3052,7 +3081,7 @@ const server = http.createServer(async (req, res) => {
     if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '30' });
     const now = Date.now();
     const events = calendarState.events.filter(e => e.t >= now - 3600000 && e.t <= now + 7 * 86400000).map(({ title, time, forecast, previous }) => ({ title, time, forecast, previous }));
-    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&calendarState.validated===true&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackoutStatus(now)==='BLACKOUT',newsStatus:newsBlackoutStatus(now),events });
+    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&calendarState.validated===true&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackoutStatus(now)==='BLACKOUT',newsStatus:newsBlackoutStatus(now),scanStatus:newsRiskForScan(now).status,why:fresh?null:calendarWhy(now),events });
   }
   if (pathname === '/api/oanda-replay' && req.method === 'GET') {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });

@@ -1478,3 +1478,11 @@ Ref: audit ពី V73.3។ កែតែ `server.js`, tests, render.yaml, .env.ex
 ## V74.1 — Turtle Soup selectivity (រកឃើញដោយ fuzz test)
 - Fuzz 60 scan លើទិន្នន័យចៃដន្យ: V74 ដំបូង Turtle Soup ផលិត 8 ក្នុង 10 signal ត្រៀមរួច → លុងពេក។ ឥឡូវតម្រូវ: range 20-bar ≥ 2.5 ATR, pool អាយុ ≥ 8 bar, raid ហួស level ≥ 0.2 ATR, reclaim candle ជាទិសដៅ បិទក្នុង 40% ក្រៅ ហើយហួស level ≥ 0.25 ATR។ កូដបរាជ័យថ្មី: `RANGE_TOO_NARROW`, `POOL_TOO_YOUNG`, `PIERCE_TOO_SHALLOW`, `RECLAIM_NOT_DECISIVE`, `RECLAIM_TOO_WEAK`។
 - Fuzz ក្រោយកែ: 60 scan, 0 error, 0 DETECTOR_ERROR; Turtle Soup លែងលិចលើទិន្នន័យចៃដន្យ។ Tests: 66។
+
+## V74.2 — មិនឱ្យ block signal ដោយងងឹតងងុល (News UNKNOWN / Data stale)
+ពីអេក្រង់ app: banner "OANDA មិនឆ្លើយ — ប្រើ Data ចាស់" + "News calendar UNKNOWN / stale" បិទ signal ទាំងអស់។ កែតែ `server.js` + tests (UI មិនប៉ះ; banner ដដែលតែបង្ហាញត្រឹមត្រូវជាង)។ **Risk Gate / RR / Counter-trend checklist មិនបន្ធូរ**។
+1. **News UNKNOWN លែង block ទាំងអស់**: `newsRiskForScan` — BLACKOUT ពិតនៅតែ block; បើ calendar មិនអាចផ្ទៀងផ្ទាត់ (feed error / ទើប start / ចាស់) → **ជំនួសដោយការការពារ window ធម្មតារបស់ US data** (08:20–08:50 ET, 09:55–10:15 ET, ថ្ងៃពុធ 13:55–14:45 ET (FOMC)) ហើយក្រៅ window = **trade បាន** ដោយដក 6 ពិន្ទុ + ចំណាំ "ត្រួតពិនិត្យ news ដោយដៃ"។ ហេតុផលពិតបង្ហាញ (`feed error: …` / `last refresh N min ago`) ក្នុង reason និង `/api/calendar` (`why`, `scanStatus`)។
+2. **Calendar ចាស់ប៉ុន្តែធ្លាប់ validated**: បញ្ជី event ប្រចាំសប្តាហ៍នៅប្រើរកឃើញ BLACKOUT បាន 7 ថ្ងៃ (មុននេះបោះចោលពេលលើស 90 នាទី)។
+3. **Data stale**: រាប់តែ M15/M30/H1 (H4 ចាស់មិន block); **មិនរាប់ពេលទីផ្សារបិទ ឬ rollover** (candle ចាស់ជារឿងធម្មតា) ដូច្នេះ banner "OANDA មិនឆ្លើយ" លែងឡើងខុសថ្ងៃ Sat/Sun/holiday។ ពេលទីផ្សារបិទ idea ក្លាយជា WATCH ("Weekend — market closed — executable entry paused") ហើយមិនរាប់ក្នុង "Idea ល្អត្រូវ Block"។ `engine`/state ថ្មី: `marketClosed`, `staleFramesAll`, `staleIgnored`។
+4. **Counter-trend ជំហាន 6** ប្រាប់ច្បាស់: `worst-case R:R 1.20 < 1.5`, `risk $16.50 is not below $15`, `M15 and M30 do not both confirm`។
+5. Tests: 69 (ថែម 3)។
