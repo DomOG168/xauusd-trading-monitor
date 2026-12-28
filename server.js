@@ -739,22 +739,60 @@ function familyTrusted(fam) {
 // ---- countertrend engine: a real checklist (not a switch). Executable only when every step is proven.
 function counterTrendValidation(primary, ctx) {
   const buy = primary.direction === 'BUY', e = ctx.flowExec || null, steps = [];
-  const sweepOk = Boolean(primary.sweepTime || primary.setupFamily === 'COUNTER_TREND_REVERSAL' || (e && e.liquidityRun && e.liquidityRun.direction === primary.direction));
-  steps.push({ step: 1, name: `Liquidity sweep / reclaim (${buy ? 'Discount is favorable context' : 'Premium is favorable context'})`, ok: sweepOk, pdContext: ctx.pdOk === null ? 'UNKNOWN' : ctx.pdOk ? 'FAVORABLE' : 'UNFAVORABLE_WEIGHTED_ONLY' });
-  const mssOk = (Number.isFinite(primary.mssBarsAgo) && primary.mssBarsAgo <= 30) || Boolean(e && e.shift[primary.direction] && e.shift[primary.direction].why.includes('CHoCH'));
+  // A strategy-family label is not proof of a liquidity raid. Require an observed sweep timestamp
+  // or an independently detected directional liquidity run.
+  const sweepOk = Boolean(primary.sweepTime || (e && e.liquidityRun &&
+    e.liquidityRun.direction === primary.direction && e.liquidityRun.confirmed !== false));
+  steps.push({ step: 1, name: `Liquidity sweep / reclaim (${buy ? 'Discount is favorable context' : 'Premium is favorable context'})`, ok: sweepOk,
+    pdContext: ctx.pdOk === null ? 'UNKNOWN' : ctx.pdOk ? 'FAVORABLE' : 'UNFAVORABLE_WEIGHTED_ONLY' });
+  const shift = e && e.shift && e.shift[primary.direction];
+  const mssOk = (Number.isFinite(primary.mssBarsAgo) && primary.mssBarsAgo <= 30) ||
+    Boolean(shift && shift.ok && Array.isArray(shift.why) && shift.why.some(x => /CHoCH|MSS/i.test(x)));
   steps.push({ step: 2, name: `${buy ? 'Bullish' : 'Bearish'} CHoCH / MSS`, ok: mssOk });
-  const disp = e && e.displacement[buy ? 'buy' : 'sell'], dispOk = Boolean((disp && disp.barsAgo <= 20 && disp.strength >= 1.35) || primary.dispTickVolRatio >= 1.2);
-  steps.push({ step: 3, name: `${buy ? 'Bullish' : 'Bearish'} displacement`, ok: dispOk });
-  steps.push({ step: 4, name: 'Fresh FVG / OB entry zone', ok: primary.poiStatus === 'FRESH' && Boolean(primary.poiType) });
-  const flowOk = ctx.flowDec && ctx.flowDec.verdict === 'SUPPORTED' && (ctx.shiftPts > 0 || ctx.flowDec.shiftConfirmed);
-  steps.push({ step: 5, name: `Order flow shows ${buy ? 'buyer' : 'seller'} control (confirmed shift)`, ok: Boolean(flowOk) });
-  const why6 = [];
-  if (!(Number.isFinite(ctx.rrWorst) && ctx.rrWorst >= MIN_RR)) why6.push(`worst-case R:R ${Number.isFinite(ctx.rrWorst) ? ctx.rrWorst.toFixed(2) : 'n/a'} < ${MIN_RR}`);
-  if (!(ctx.zoneRisk > 0 && ctx.zoneRisk < MAX_RISK_PRICE)) why6.push(`risk $${Number.isFinite(ctx.zoneRisk) ? ctx.zoneRisk.toFixed(2) : 'n/a'} is not below $${MAX_RISK_PRICE}`);
-  if (ctx.confirmed === false) why6.push('M15 and M30 do not both confirm');
-  steps.push({ step: 6, name: 'Structural SL, R:R and M15+M30 confirmation sufficient', ok: why6.length === 0, detail: why6 });
-  const missing = steps.filter(s => !s.ok).map(s => s.detail && s.detail.length ? `${s.name} (${s.detail.join('; ')})` : s.name), passed = steps.length - missing.length;
-  return { steps, passed, total: steps.length, ok: missing.length === 0, missing };
+  // Tick-volume expansion is supporting evidence only; it cannot replace directional candle displacement.
+  const disp = e && e.displacement && e.displacement[buy ? 'buy' : 'sell'];
+  const dispOk = Boolean(disp && disp.barsAgo <= 20 && disp.strength >= 1.35 && disp.confirmed !== false);
+  steps.push({ step: 3, name: `${buy ? 'Bullish' : 'Bearish'} displacement`, ok: dispOk,
+    detail: dispOk ? null : 'Directional displacement candle is not confirmed (tick volume alone is insufficient)' });
+  const poiOk = primary.poiStatus === 'FRESH' && Boolean(primary.poiType) &&
+    Number.isFinite(Number(primary.entryLow ?? primary.entry)) && Number.isFinite(Number(primary.entryHigh ?? primary.entry));
+  steps.push({ step: 4, name: 'Fresh FVG / OB entry zone', ok: poiOk });
+  const flowOk = Boolean(ctx.flowDec && ctx.flowDec.verdict === 'SUPPORTED' &&
+    (ctx.shiftPts > 0 || ctx.flowDec.shiftConfirmed) &&
+    !(['OPPOSED','UNKNOWN'].includes(ctx.flowDec.verdict)));
+  steps.push({ step: 5, name: `Order flow shows ${buy ? 'buyer' : 'seller'} control (confirmed shift)`, ok: flowOk });
+
+  const entry = Number(primary.entry), sl = Number(primary.sl);
+  const hasStructuralLevels = Number.isFinite(entry) && Number.isFinite(sl) && entry > 0 && sl > 0;
+  const slDistance = hasStructuralLevels ? Math.abs(entry - sl) : NaN;
+  const structuralRef = Number(primary.sweepExtreme ?? primary.invalidationPrice ?? primary.protectedSwing);
+  const correctSide = hasStructuralLevels && (buy ? sl < entry : sl > entry);
+  const beyondInvalidation = Number.isFinite(structuralRef) && (buy ? sl < structuralRef : sl > structuralRef);
+  const riskValue = Number(primary.risk);
+  const structuralRiskConsistent = Number.isFinite(riskValue) &&
+    Number.isFinite(slDistance) && Math.abs(riskValue - slDistance) <= Math.max(0.02, slDistance * 0.02);
+  const structuralSlOk = correctSide && beyondInvalidation && structuralRiskConsistent;
+  const rrOk = Number.isFinite(ctx.rrWorst) && ctx.rrWorst >= MIN_RR;
+  const riskOk = Number.isFinite(ctx.zoneRisk) && ctx.zoneRisk > 0 && ctx.zoneRisk < MAX_RISK_PRICE;
+  const mtfOk = ctx.confirmed === true;
+  const subchecks = [
+    { key: 'structural_sl', name: 'Structural SL beyond invalidation', ok: structuralSlOk,
+      detail: !hasStructuralLevels ? 'Entry/SL missing' : !correctSide ? 'SL is on the wrong side of Entry' :
+        !Number.isFinite(structuralRef) ? 'Protected swing / sweep extreme is missing' :
+        !beyondInvalidation ? 'SL is not beyond the protected swing / sweep extreme' :
+        !structuralRiskConsistent ? 'Risk value does not match Entry-to-SL distance' : null },
+    { key: 'worst_case_rr', name: 'Worst-case R:R', ok: rrOk,
+      detail: rrOk ? null : `worst-case R:R ${Number.isFinite(ctx.rrWorst) ? ctx.rrWorst.toFixed(2) : 'n/a'} < ${MIN_RR}` },
+    { key: 'risk_cap', name: 'Risk below hard cap', ok: riskOk,
+      detail: riskOk ? null : `risk $${Number.isFinite(ctx.zoneRisk) ? ctx.zoneRisk.toFixed(2) : 'n/a'} is not below $${MAX_RISK_PRICE}` },
+    { key: 'mtf_confirmation', name: 'M15 + M30 confirmation', ok: mtfOk,
+      detail: mtfOk ? null : 'M15 and M30 do not both confirm' }
+  ];
+  const why6 = subchecks.filter(x => !x.ok).map(x => x.detail);
+  steps.push({ step: 6, name: 'Execution validation (Structural SL / R:R / Risk / M15+M30)', ok: why6.length === 0, detail: why6, subchecks });
+  const missing = steps.filter(s => !s.ok).map(s => s.detail && s.detail.length ? `${s.name} (${Array.isArray(s.detail) ? s.detail.join('; ') : s.detail})` : s.name);
+  const passed = steps.filter(s => s.ok).length;
+  return { steps, passed, total: steps.length, ok: missing.length === 0, missing, subchecks };
 }
 // ---- M5 entry refinement (never changes the trade levels; only reports a tighter M5 entry + confirmation)
 function m5Refinement(m5, direction, zoneLow, zoneHigh, sl, tp1) {
@@ -1505,7 +1543,7 @@ function isRepeatAlert(c, history, now = Date.now()) {
 }
 async function recordAlert(c) {
   await loadAlertHistory();
-  const keep=['direction','setupFamily','tradeHorizon','grade','qualityScore','scanStatus','watchReason','counterTrend','riskAdvice','entry','entryLow','entryHigh','sl','tp1','tp2','rr','rr2','marketRegime','missingConfluence','scoreBreakdown','evidence','candleTime'];
+  const keep=['direction','setupFamily','tradeHorizon','grade','qualityScore','setupScore','entryReadiness','scanStatus','watchReason','counterTrend','riskAdvice','entry','entryLow','entryHigh','sl','tp1','tp2','rr','rr2','marketRegime','missingConfluence','scoreBreakdown','evidence','candleTime'];
   const item={id:`${Date.now()}`,alertedAt:new Date().toISOString(),...Object.fromEntries(keep.map(k=>[k,c[k]]))};
   alertHistory=[item,...alertHistory.filter(x=>!(x.candleTime===item.candleTime&&x.direction===item.direction&&x.setupFamily===item.setupFamily))].slice(0,20);
   try { await redisCommand(['SET',ALERT_HISTORY_KEY,JSON.stringify(alertHistory),'EX',7*86400]); } catch(_) {}
@@ -1718,7 +1756,7 @@ async function runBackgroundScan() {
           const positives=parts.filter(p=>p[1]>0).map(p=>`+${p[1]} ${p[0]}`), negatives=parts.filter(p=>p[1]<0).map(p=>`${p[1]} ${p[0]}`), missing=parts.filter(p=>p[1]===0).map(p=>p[0]);
           const record={...primary,rr:Number(rrWorst.toFixed(2)),rrRange,risk:Number(zoneRisk.toFixed(3)),counterTrend:isCounter,riskAdvice:isCounter?'HALF_RISK':'NORMAL',asianRange:asian,tradeMode:TRADE_MODE,grade,scoreBreakdown:parts.map(([label,points])=>({label,points})),missingConfluence:missing,
             dealingRange:range,premiumDiscount:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE',orderFlow:flow,smt:smt||null,inducement:idm,structure:ms,killzone:killzone||'OUTSIDE',
-            marketRegime:regime,ote,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,qualityScoreType:'HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE',
+            marketRegime:regime,ote,tradeHorizon:h.name,confirmationTimeframe:h.confirm,biasRelation:relation,qualityScore,setupScore:qualityScore,qualityScoreType:'HEURISTIC_EVIDENCE_RANK_NOT_WIN_RATE',entryReadiness:blockers.length?'WATCH':'READY',
             liquidityContext:{equalPools:equalPools.slice(0,3),recentSwingHigh:execLiquidity.recentHigh,recentSwingLow:execLiquidity.recentLow},
             evidence:[...primary.evidence,...(primary.secondaryStrategies||[]).map(x=>`Confluence: ${x}`),`${h.exec} ${fam} • Grade ${grade} ${qualityScore}/100`,...positives,...negatives,
               ...(isCounter?['COUNTER-TREND: target the retracement only, use HALF risk']:[]),
@@ -1728,7 +1766,7 @@ async function runBackgroundScan() {
               ...(idm&&!idm.swept?[`IDM ${idm.level} not yet taken — price may sweep it before reaching the POI`]:[]),
               'Quality score is heuristic, not win probability']};
           const exe=decideExecutionState(record,!blockers.length,liveQuote,m5ref), wd=watchDetail(record,blockers);
-          Object.assign(record,{blockers:[...blockers],diagnostics:{allScoreBreakdown:parts.map(([label,points])=>({label,points})),allMissingConfluence:missing, counterTrendChecks:ctValidation?.steps||[], pdContext:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE_WEIGHTED_ONLY'},executionState:exe.state,trigger:wd.trigger,invalidation:wd.invalidation,invalidationRule:wd.invalidationRule,whyNotReady:wd.whyNotReady,flowDecision:flowDec,flowVerdict:flowDec.verdict,
+          Object.assign(record,{entryReadiness:blockers.length?(blockers.some(x=>/risk|R:R|Structural SL/i.test(x))?'RISK_OR_EXECUTION_BLOCKED':'WAITING_CONFIRMATION'):'READY',blockers:[...blockers],diagnostics:{allScoreBreakdown:parts.map(([label,points])=>({label,points})),allMissingConfluence:missing, counterTrendChecks:ctValidation?.steps||[], pdContext:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE_WEIGHTED_ONLY'},executionState:exe.state,trigger:wd.trigger,invalidation:wd.invalidation,invalidationRule:wd.invalidationRule,whyNotReady:wd.whyNotReady,flowDecision:flowDec,flowVerdict:flowDec.verdict,
             marketCondition:marketCondition.type,counterTrendValidation:ctValidation,m5Refinement:m5ref,...(exe.marketEntry?{marketEntry:exe.marketEntry,marketRR:exe.marketRR}:{})});
           if(!blockers.length) candidates.push({...record,scanStatus:grade==='A'?'A_SETUP':'B_SETUP'});
           else watchCandidates.push({...record,scanStatus:'WATCH_CONFIRMATION_PENDING',watchReason:blockers.join('; ')});
@@ -1746,7 +1784,7 @@ async function runBackgroundScan() {
     const poolKey = c => [c.direction,c.setupFamily,c.candleTime,Number(c.entry).toFixed(3),Number(c.sl).toFixed(3)].join('|');
     const uniquePool = list => {
       const seen = new Set();
-      const fields=['direction','setupFamily','tradeHorizon','grade','qualityScore','scanStatus','watchReason','counterTrend','entry','entryLow','entryHigh','sl','tp1','tp2','rr','rr2','candleTime','marketRegime','premiumDiscount','killzone','executionState','trigger','invalidation','whyNotReady','marketEntry','marketRR','flowVerdict','marketCondition'];
+      const fields=['direction','setupFamily','tradeHorizon','grade','qualityScore','setupScore','entryReadiness','scanStatus','watchReason','counterTrend','entry','entryLow','entryHigh','sl','tp1','tp2','rr','rr2','candleTime','marketRegime','premiumDiscount','killzone','executionState','trigger','invalidation','whyNotReady','marketEntry','marketRR','flowVerdict','marketCondition','counterTrendValidation'];
       return list.filter(c => { const k=poolKey(c); if(seen.has(k)) return false; seen.add(k); return true; })
         .slice(0,12).map(c => ({...Object.fromEntries(fields.filter(k=>c[k]!==undefined).map(k=>[k,c[k]])), scoreBreakdown:(c.scoreBreakdown||[]), missingConfluence:(c.missingConfluence||[]), blockers:(c.blockers||[]), diagnostics:c.diagnostics||null}));
     };
@@ -1772,7 +1810,7 @@ async function runBackgroundScan() {
     updateBlockerEvents(marketClosedNow?[]:watchCandidates);   // weekend ideas are not 'blocked good ideas'
     const setupProgressOut=[...new Map(setupProgress.map(x=>[`${x.direction}|${x.timeframe}|${x.stage}|${x.sweptLevel}`,x])).values()].sort((x,y)=>x.sweepBarsAgo-y.sweepBarsAgo).slice(0,6);
     const ctSummary={};
-    for(const rec of [...candidates,...watchCandidates]) if(rec.counterTrendValidation) { const v=rec.counterTrendValidation, cur=ctSummary[rec.direction]; if(!cur||v.passed>cur.passed) ctSummary[rec.direction]={passed:v.passed,total:v.total,ok:v.ok,missing:v.missing,family:rec.setupFamily,horizon:rec.tradeHorizon}; }
+    for(const rec of [...candidates,...watchCandidates]) if(rec.counterTrendValidation) { const v=rec.counterTrendValidation, cur=ctSummary[rec.direction]; if(!cur||v.passed>cur.passed) ctSummary[rec.direction]={passed:v.passed,total:v.total,ok:v.ok,missing:v.missing,subchecks:v.subchecks||[],family:rec.setupFamily,horizon:rec.tradeHorizon}; }
     const bsNow=computeBlockerStats();
     const flowDiagnostics=buildFlowDiagnostics(flowEngByTf,mtfFlow,marketCondition,{counterSummary:ctSummary,rejection:{postPoi:bsNow.silentRejections,detection:bsNow.detectionFailures},blockers:bsNow.reasons});
     const topExec=candidate||watchCandidate;

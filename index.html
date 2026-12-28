@@ -4991,6 +4991,23 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         if (v45Evidence.ready && v45Evidence.contradicted) {
           return fail("OANDA Candle Diagnostics បានរកឃើញលំដាប់ Structure ផ្ទុយថ្មីជាង និងប្រៀបធៀបបានជាមួយលំដាប់ទិស Signal។ សូមរង់ចាំ Chart ថ្មី/Confirmation (NO SETUP)។");
         }
+        // Independent OANDA evidence is a hard validator for countertrend and opposing-HTF ideas.
+        // AI image interpretation alone must not promote a countertrend trade without fresh M15+M30 proof.
+        const setupFamily = String(parsed.setup_family || parsed.setup_type || parsed.strategy || "").toUpperCase();
+        const aiCountertrend = /COUNTER.?TREND|REVERSAL/.test(setupFamily) ||
+          /COUNTER.?TREND|AGAINST HTF|HTF BIAS AGAINST/i.test(String(parsed.selection_reason_km || parsed.htf_bias || ""));
+        if ((v45Evidence.higherOpposes || aiCountertrend) && !v45Evidence.hardPass) {
+          return fail("Countertrend / HTF-opposed Setup មិនទាន់មាន OANDA M15+M30 Sweep → Displacement → MSS → Fresh POI confirmation គ្រប់គ្រាន់។ AI Screenshot មិនអាចជំនួស Independent Validator បានទេ — NO SETUP។");
+        }
+        if (aiCountertrend) {
+          const requiredEvidence = ["liquidity_sweep", "displacement", "mss_confirmation", "poi_retest", "fvg_order_block"];
+          const unconfirmed = requiredEvidence.filter((key) =>
+            !/^CONFIRMED\\b/i.test(String(validation[key] || "").trim())
+          );
+          if (unconfirmed.length) {
+            return fail("Countertrend ICT Checklist មិនទាន់ Confirm: " + unconfirmed.join(", ") + "។ ត្រូវមានភស្តុតាងដែលមើលឃើញច្បាស់ មិនអាចប្រើការសន្និដ្ឋានរបស់ AI ជំនួសបានទេ — NO SETUP។");
+          }
+        }
         const preWarn = [];
         {
           // V55.6 Anti-Flip: BUY <-> SELL between scans needs a NEW structural reason that OANDA candles can confirm.
@@ -6223,6 +6240,8 @@ USER'S STRICT EXECUTION RULES (OVERRIDE ANY EARLIER CONFLICTING RISK / POI / OUT
 4) ANTI-FLIP / CONSISTENCY: Do not switch BUY to SELL or SELL to BUY between scans because of small wicks or minor price changes. Change direction only after a clear new candle-close BOS/CHoCH/MSS against the prior direction, or a reaction at a new major POI supported by structure. For materially unchanged chart states, keep the same primary POI and levels. If price/structure materially changes, explain exactly what changed. IMPORTANT: direction lock is NOT entry lock — a LIMIT more than $15 from executable quote or a fully mitigated/invalidated POI must be retired; preserve direction bias but return WATCH_PENDING / NO_SETUP until a fresh reachable POI exists. Never output the same stale entry simply to preserve consistency.
 5) REPORT / TERMINOLOGY CONSISTENCY: Entry, SL, TP, SL distance, R:R, fixed lot, gross risk, invalidation and status must agree everywhere in the report. Direction must be exactly BUY or SELL; setup_type must be exactly BUY_LIMIT, SELL_LIMIT, BUY_MARKET, SELL_MARKET or NONE. Never write duplicated order labels such as "BUY BUY_LIMIT". Use "Pullback POI / FVG" or "Premium FVG" according to the actual dealing-range location; never call a non-discount level "Discount". If final status is NO_SETUP or WATCH_PENDING, do not present executable order numbers as if approved. Answer in concise, clear Khmer while retaining standard ICT/SMC terms.
 
+6) SHARED AUTO/Screenshot STRATEGY AUTHORITY (overrides conflicting earlier prompt wording): Evaluate BUY and SELL independently. 4H/1H are context and major POI/liquidity; M30/M15 are active confirmation and execution; M5 is optional entry refinement only and must never create or override a setup by itself. For countertrend, require a verifiable sweep/reclaim, candle-close MSS/CHoCH, directional displacement, fresh opposing FVG/OB, order-flow support, valid structural SL, worst-case full-zone R:R >= 1:1.5, gross risk strictly < $15 at fixed 0.01 lot, and confirmation from BOTH M15 and M30 when both charts are supplied. If either lower timeframe is missing/unclear or materially opposes the proposed direction, mark WAITING/CONFLICT and do not promote to executable Entry. Do not require H1/H4 to reverse first; label qualified countertrend explicitly and use conservative liquidity TP. A single timeframe shift is not enough to override a materially opposing confirmation timeframe. For continuation, require trend structure + fresh pullback/retest POI + continuation confirmation; a major liquidity sweep, OTE, AMD, IDM, SMT and killzone are supporting confluence, not universal gates. Compute Setup Score separately from Entry Readiness: Grade/score describes evidence quality only, never probability or executable status. Entry Readiness must be one of READY, WAITING_CONFIRMATION, RISK_BLOCKED or NO_SETUP. Before output, recompute Entry, SL, TP, full POI-zone worst-case R:R and risk from the same exact price values; if any displayed value conflicts with a validator calculation, discard executable levels and return WATCH/NO_SETUP with the exact failing sub-check. Show Structural SL validity, R:R, risk-cap and M15/M30 confirmation as separate checks; never compress them into a vague single missing item. Never fabricate order-flow volume/DOM/CVD or missing chart evidence.
+
 ${prevSetupCtx}
 
 MANDATORY LEARNING REPORT (DISPLAYED DIRECTLY BELOW THE EXISTING RESULT / NO SETUP SECTION):
@@ -6523,13 +6542,19 @@ MANDATORY KHMER LANGUAGE LOCK: Write every user-facing explanation and every fie
         const missing = (c.missingConfluence || []).slice(0, 6).join(", ");
         const top = (c.scoreBreakdown || []).filter((p) => p.points !== 0).map((p) => `${p.points > 0 ? "+" : ""}${p.points} ${esc(p.label)}`).join(" • ");
         const rrRange = c.rrRange && Number.isFinite(Number(c.rrRange.worst)) && Number.isFinite(Number(c.rrRange.best)) ? ` • RR Zone ${Number(c.rrRange.worst).toFixed(2)}–${Number(c.rrRange.best).toFixed(2)} (worst→best)` : "";
+        const readiness = c.entryReadiness || (c.scanStatus === "WATCH_CONFIRMATION_PENDING" ? "WAITING_CONFIRMATION" : "READY");
+        const readinessLabel = ({ READY: "ENTRY READY", WAITING_CONFIRMATION: "WAITING CONFIRMATION", RISK_OR_EXECUTION_BLOCKED: "RISK / EXECUTION BLOCKED", RISK_BLOCKED: "RISK BLOCKED", NO_SETUP: "NO SETUP" })[readiness] || readiness;
+        const ctChecks = c.counterTrendValidation?.subchecks || c.diagnostics?.counterTrendChecks?.[5]?.subchecks || [];
+        const ctDetails = ctChecks.length ? `<details class="text-[10px] text-gray-400"><summary class="cursor-pointer">Countertrend execution checks (${ctChecks.filter(x=>x.ok).length}/${ctChecks.length} pass)</summary>${ctChecks.map(x=>`<div class="${x.ok?'text-instgreen':'text-instamber'}">${x.ok?'✓':'•'} ${esc(x.name)}${x.detail?` — ${esc(x.detail)}`:''}</div>`).join('')}</details>` : "";
         return `<div class="rounded-lg bg-obsidian p-2 space-y-1">
           <div class="text-[10px] text-gray-400">${esc(title)}</div>
           <div class="font-bold"><span class="${dirCls}">${esc(c.direction)}</span> • ${esc(c.setupFamily || "")} • ${esc(c.tradeHorizon || "")}
-            ${c.grade ? ` • <span class="text-neoncyan">Grade ${esc(c.grade)} (${esc(c.qualityScore)})</span>` : ""}
+            ${c.grade ? ` • <span class="text-neoncyan">Setup Grade ${esc(c.grade)} (Score ${esc(c.setupScore ?? c.qualityScore)})</span>` : ""}
             ${c.counterTrend ? ' • <span class="text-instamber">COUNTER-TREND ½ risk</span>' : ""}</div>
+          <div class="text-[10px] font-bold ${readiness==='READY'?'text-instgreen':'text-instamber'}">Entry Readiness: ${esc(readinessLabel)}</div>
           <div class="font-mono">Entry ${fmtP(c.entryLow)}–${fmtP(c.entryHigh)} • SL ${fmtP(c.sl)} • TP1 ${fmtP(c.tp1)}${c.tp2 ? " • TP2 " + fmtP(c.tp2) : ""} • R:R ${esc(c.rr)}${rrRange}</div>
           ${c.watchReason ? `<div class="text-instamber">រង់ចាំ៖ ${esc(c.watchReason)}</div>` : ""}
+          ${ctDetails}
           ${top ? `<div class="text-[10px] text-gray-400">${top}</div>` : ""}
           ${missing ? `<div class="text-[10px] text-gray-500">ខ្វះ៖ ${esc(missing)}</div>` : ""}
         </div>`;

@@ -1531,3 +1531,43 @@ Ref: audit ពី V73.3។ កែតែ `server.js`, tests, render.yaml, .env.ex
 - Render build command remains `npm install`; start command remains `npm start`.
 - Local verification: `node --check server.js` PASS; `node --test tests/engine.test.js` PASS (58/58).
 - Full integration verification is still pending because this environment could not complete `npm ci` from the npm registry. Smoke and OANDA server-start tests therefore were not marked as passed.
+
+## V74.6 — Shared Strategy Diagnostics + Screenshot Chart Alignment (2026-12-28)
+
+### Auto Signal
+- Countertrend keeps the existing six top-level validation steps and the same hard execution gates. Step 6 now exposes four separate sub-checks: structural SL side/consistency, worst-case full-zone R:R, hard risk cap, and M15+M30 confirmation.
+- Structural SL diagnostics verify that the stop is on the correct side of entry and that the reported risk matches the Entry-to-SL distance within a small rounding tolerance. This is diagnostic validation only; it does not move or tighten stops.
+- Candidate records now distinguish `setupScore` (heuristic evidence score, not win probability) from `entryReadiness` (`READY`, `WAITING_CONFIRMATION`, or `RISK_OR_EXECUTION_BLOCKED`). These fields are retained in candidate pools and alert history.
+- Countertrend summaries retain the detailed sub-checks for inspection. UI candidate cards label Setup Grade/Score separately from Entry Readiness and show the individual countertrend execution checks.
+- M15 and M30 confirmation remains required for executable countertrend entries. A single-TF shift cannot override a materially opposing lower confirmation timeframe.
+
+### Screenshot Chart
+- Added a final authoritative shared-strategy section to the screenshot-analysis prompt: BUY/SELL evaluated independently; H4/H1 context; M30/M15 confirmation/execution; M5 optional refinement only.
+- Clarified that countertrend requires sweep/reclaim, candle-close MSS/CHoCH, displacement, fresh opposing POI, supported order flow, both M15 and M30 confirmation, valid structural SL, worst-case R:R >= 1:1.5, and gross risk < $15 at fixed 0.01 lot.
+- Clarified that optional ICT confluences (OTE, AMD, IDM, SMT, killzone) are not universal hard gates, while structural/risk/execution checks remain hard gates.
+- Requires a single consistent Entry/SL/TP calculation across report and validator; contradictory executable levels must be downgraded to WATCH/NO_SETUP with the exact failed sub-check.
+
+### Unchanged
+- Fixed lot 0.01, gross risk strictly below $15, minimum R:R 1:1.5, structural invalidation SL, no-chase, spread/quote checks, news blackout, and countertrend confirmation rules.
+- No changes to OANDA credentials, Render environment values, API routes, push keys, News, Tools, Journal, Home layout, or navigation. UI change is limited to Auto Signal candidate diagnostics.
+
+### Verification
+- `node --check server.js`: PASS.
+- Inline JavaScript syntax in `index.html`: 11/11 script blocks PASS.
+- `node --test tests/engine.test.js`: 58/58 PASS, including added structural-SL side and risk-consistency assertions.
+- `npm test`: 58 engine tests PASS; 11 server smoke/OANDA retry tests cannot start the server in this local environment because `web-push` is not installed. This is not reported as an integration pass. Render's previously shared `/health` response was healthy for V74.5, but V74.6 has not yet been deployed or live-tested.
+
+
+## V74.7 — Full Audit Fix (2026-12-28)
+
+- Countertrend Liquidity Sweep មិនអាច PASS ដោយសារ Strategy Family ឈ្មោះតែប៉ុណ្ណោះទេ; ត្រូវមាន Sweep timestamp ឬ directional liquidity-run evidence។
+- Tick Volume មិនអាចជំនួស Directional Displacement បានទេ។
+- Structural SL ត្រូវមាន Protected Swing / Sweep Extreme និង Risk ត្រូវស៊ីគ្នានឹង Entry-to-SL distance។
+- Screenshot Chart: HTF-opposed / Countertrend ត្រូវឆ្លង Independent OANDA M15+M30 evidence; ICT checklist សម្រាប់ Sweep, Displacement, MSS, POI Retest និង FVG/OB ត្រូវ CONFIRMED។
+- រក្សា Lot, Risk Cap, Minimum RR និង UI ផ្សេងៗដដែល។ Full Integration ត្រូវផ្ទៀងផ្ទាត់លើ Render។
+
+### Verification
+- `node --check server.js`: PASS.
+- `node --test tests/engine.test.js`: 58/58 PASS after updating countertrend fixtures to include explicit protected-swing evidence.
+- Frontend inline JavaScript: 11/11 syntax checks PASS.
+- `npm ci`: timed out in this build environment; full API/Push smoke integration remains unverified and must be checked on Render.
