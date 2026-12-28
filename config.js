@@ -16,5 +16,5 @@ window.VERIFY_MODE = "informational";
 window.TRADE_MODE = "ADAPTIVE";
 
 // V57 ICT options (HTF_FILTER applies in STRICT mode)
-window.HTF_FILTER = true;   // true = trade only with 4H/1H bias (ICT). false = old direction-neutral mode
+window.HTF_FILTER = false;  // V74.4: even STRICT screenshot analysis evaluates both sides; HTF is context, not an automatic direction veto.
 window.MIN_RR = 1.5;        // single R:R minimum used everywhere (server MIN_RR env should match)

@@ -61,7 +61,7 @@ services:
       - key: PUSH_SIGNAL_EVENTS
         value: "true"
       - key: PD_HARD_GATE
-        value: "true"
+        value: "false"
       - key: PROTECTED_SWING_SL
         value: "true"
       - key: HTF_BARRIER_MODE

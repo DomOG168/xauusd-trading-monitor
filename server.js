@@ -40,12 +40,12 @@ const CANDLE_RATE_LIMIT = 60;
 const MIN_RR = Math.max(1.5, Number.isFinite(Number(process.env.MIN_RR || 1.5)) ? Number(process.env.MIN_RR || 1.5) : 1.5);
 const MAX_RISK_PRICE = Math.min(15, Math.max(0.01, Number.isFinite(Number(process.env.MAX_RISK_PRICE || 15)) ? Number(process.env.MAX_RISK_PRICE || 15) : 15));   // hard ceiling for 0.01 lot
 // V73.4 switches (defaults follow the ICT rules; set to 'false' / OFF to restore V73.3 behaviour).
-const PD_HARD_GATE = process.env.PD_HARD_GATE !== 'false';                       // BUY in Premium / SELL in Discount is never executable
+const PD_HARD_GATE = process.env.PD_HARD_GATE === 'true';                          // V74.3: P/D is weighted context by default; opt-in hard gate only
 const PROTECTED_SWING_SL = process.env.PROTECTED_SWING_SL !== 'false';           // SL beyond the latest H1/H4 protected swing
 const HTF_BARRIER_MODE = (m => ['TRIM','BLOCK','OFF'].includes(m) ? m : 'TRIM')(String(process.env.HTF_BARRIER_MODE || 'TRIM').toUpperCase()); // opposing H1/H4 FVG/OB in the path to TP1
-// V74: COUNTERTREND_MODE=AUTO validates counter-trend ideas with a 6-step checklist (OFF = WATCH only). The legacy
-// ALLOW_COUNTERTREND flag no longer disables validated counter-trends. FLOW_GATE: order flow opposite to the trade (no confirmed shift)
-// makes it non-executable. PD_ADAPTIVE: Premium/Discount stays a hard gate except for continuation/breakout delivered inside a confirmed trend.
+// V74.3: COUNTERTREND_MODE=AUTO validates counter-trend ideas with a 6-step checklist (OFF = WATCH only).
+// P/D is weighted context by default, not a blind block. PD_HARD_GATE=true is an explicit legacy override.
+// FLOW_GATE: order flow opposite to the trade (no confirmed shift) makes it non-executable.
 const COUNTERTREND_MODE = String(process.env.COUNTERTREND_MODE || 'AUTO').toUpperCase() === 'OFF' ? 'OFF' : 'AUTO';
 const FLOW_GATE = process.env.FLOW_GATE !== 'false';
 const PD_ADAPTIVE = process.env.PD_ADAPTIVE !== 'false';
@@ -680,17 +680,29 @@ function mtfFlowAgreement(byTf) {
   const b = Math.round(buy / tot * 100), s = Math.round(sell / tot * 100);
   return { buy: b, sell: s, dominant: b - s >= 20 ? 'BUY' : s - b >= 20 ? 'SELL' : 'MIXED', alignedTfs };
 }
-// Order flow DECIDES the entry direction: control against the trade with no confirmed shift = not executable.
+// Order flow DECIDES the entry direction. Execution + confirmation TF must not be materially contradictory.
 function flowDecision(direction, byTf, exec, confirm) {
   const e = byTf[exec], c = byTf[confirm], want = direction === 'BUY' ? 'BUYERS' : 'SELLERS', opp = direction === 'BUY' ? 'SELLERS' : 'BUYERS';
-  if (!e) return { verdict: 'UNKNOWN', reasons: ['No order-flow data'], shiftConfirmed: false, execControl: null, confirmControl: null };
-  const sh = e.shift[direction], shiftConfirmed = Boolean(sh && sh.ok), strongOpp = e.control === opp && e.controlStrength === 'STRONG', reasons = [];
-  let verdict = 'NEUTRAL';
-  if (e.control === want) { verdict = 'SUPPORTED'; reasons.push(`${exec} ${want.toLowerCase()} in control`); }
-  else if (shiftConfirmed && !strongOpp) { verdict = 'SUPPORTED'; reasons.push(`Confirmed order-flow shift toward ${direction} (${sh.why.join(', ')})`); }
-  else if ((strongOpp || (e.control === opp && c && c.control === opp)) && !shiftConfirmed) { verdict = 'OPPOSED'; reasons.push(`${exec} flow controlled by ${opp.toLowerCase()}${strongOpp ? ' (strong)' : ''} with no confirmed shift`); }
+  if (!e) return { verdict: 'UNKNOWN', reasons: ['No order-flow data'], shiftConfirmed: false, execControl: null, confirmControl: c ? c.control : null };
+  const sh = e.shift?.[direction], csh = c?.shift?.[direction];
+  const shiftConfirmed = Boolean(sh && sh.ok), confirmShiftConfirmed = Boolean(csh && csh.ok);
+  const strongOpp = e.control === opp && e.controlStrength === 'STRONG';
+  const confirmOpp = Boolean(c && c.control === opp && c.controlStrength !== 'WEAK');
+  const reasons = []; let verdict = 'NEUTRAL';
+  if (e.control === want && confirmOpp && !confirmShiftConfirmed) {
+    reasons.push(`${exec} supports ${direction}, but ${confirm} remains controlled by ${opp}; wait for MTF agreement or a confirmed ${confirm} shift`);
+  } else if (e.control === want) {
+    verdict = 'SUPPORTED'; reasons.push(`${exec} ${want.toLowerCase()} in control`);
+    if (c && c.control === want) reasons.push(`${confirm} confirms the same direction`);
+    else if (c && c.control === 'BALANCED') reasons.push(`${confirm} is balanced (not contradictory)`);
+  } else if (shiftConfirmed && !strongOpp && (!confirmOpp || confirmShiftConfirmed)) {
+    verdict = 'SUPPORTED'; reasons.push(`Confirmed order-flow shift toward ${direction} (${sh.why.join(', ')})`);
+    if (confirmShiftConfirmed) reasons.push(`${confirm} also confirms the shift`);
+  } else if ((strongOpp || (e.control === opp && confirmOpp)) && !shiftConfirmed) {
+    verdict = 'OPPOSED'; reasons.push(`${exec} flow controlled by ${opp.toLowerCase()}${strongOpp ? ' (strong)' : ''}${confirmOpp ? ` and ${confirm} confirms opposition` : ''} with no confirmed shift`);
+  } else if (confirmOpp) reasons.push(`${confirm} flow opposes ${direction}; ${exec} has not confirmed a durable shift`);
   else reasons.push(`${exec} flow balanced`);
-  return { verdict, reasons, shiftConfirmed, execControl: e.control, confirmControl: c ? c.control : null };
+  return { verdict, reasons, shiftConfirmed, confirmShiftConfirmed, execControl: e.control, confirmControl: c ? c.control : null };
 }
 // ---- adaptive market condition: focus + preferred families (a weighting, never a hard rule)
 function classifyMarketCondition(regime, byTf) {
@@ -727,8 +739,8 @@ function familyTrusted(fam) {
 // ---- countertrend engine: a real checklist (not a switch). Executable only when every step is proven.
 function counterTrendValidation(primary, ctx) {
   const buy = primary.direction === 'BUY', e = ctx.flowExec || null, steps = [];
-  const sweepOk = Boolean(primary.sweepTime || primary.setupFamily === 'COUNTER_TREND_REVERSAL' || (e && e.liquidityRun && e.liquidityRun.direction === primary.direction)) && ctx.pdOk !== false;
-  steps.push({ step: 1, name: `Liquidity sweep from ${buy ? 'Discount / demand' : 'Premium / supply'}`, ok: sweepOk });
+  const sweepOk = Boolean(primary.sweepTime || primary.setupFamily === 'COUNTER_TREND_REVERSAL' || (e && e.liquidityRun && e.liquidityRun.direction === primary.direction));
+  steps.push({ step: 1, name: `Liquidity sweep / reclaim (${buy ? 'Discount is favorable context' : 'Premium is favorable context'})`, ok: sweepOk, pdContext: ctx.pdOk === null ? 'UNKNOWN' : ctx.pdOk ? 'FAVORABLE' : 'UNFAVORABLE_WEIGHTED_ONLY' });
   const mssOk = (Number.isFinite(primary.mssBarsAgo) && primary.mssBarsAgo <= 30) || Boolean(e && e.shift[primary.direction] && e.shift[primary.direction].why.includes('CHoCH'));
   steps.push({ step: 2, name: `${buy ? 'Bullish' : 'Bearish'} CHoCH / MSS`, ok: mssOk });
   const disp = e && e.displacement[buy ? 'buy' : 'sell'], dispOk = Boolean((disp && disp.barsAgo <= 20 && disp.strength >= 1.35) || primary.dispTickVolRatio >= 1.2);
@@ -1716,7 +1728,7 @@ async function runBackgroundScan() {
               ...(idm&&!idm.swept?[`IDM ${idm.level} not yet taken — price may sweep it before reaching the POI`]:[]),
               'Quality score is heuristic, not win probability']};
           const exe=decideExecutionState(record,!blockers.length,liveQuote,m5ref), wd=watchDetail(record,blockers);
-          Object.assign(record,{executionState:exe.state,trigger:wd.trigger,invalidation:wd.invalidation,invalidationRule:wd.invalidationRule,whyNotReady:wd.whyNotReady,flowDecision:flowDec,flowVerdict:flowDec.verdict,
+          Object.assign(record,{blockers:[...blockers],diagnostics:{allScoreBreakdown:parts.map(([label,points])=>({label,points})),allMissingConfluence:missing, counterTrendChecks:ctValidation?.steps||[], pdContext:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE_WEIGHTED_ONLY'},executionState:exe.state,trigger:wd.trigger,invalidation:wd.invalidation,invalidationRule:wd.invalidationRule,whyNotReady:wd.whyNotReady,flowDecision:flowDec,flowVerdict:flowDec.verdict,
             marketCondition:marketCondition.type,counterTrendValidation:ctValidation,m5Refinement:m5ref,...(exe.marketEntry?{marketEntry:exe.marketEntry,marketRR:exe.marketRR}:{})});
           if(!blockers.length) candidates.push({...record,scanStatus:grade==='A'?'A_SETUP':'B_SETUP'});
           else watchCandidates.push({...record,scanStatus:'WATCH_CONFIRMATION_PENDING',watchReason:blockers.join('; ')});
@@ -1736,7 +1748,7 @@ async function runBackgroundScan() {
       const seen = new Set();
       const fields=['direction','setupFamily','tradeHorizon','grade','qualityScore','scanStatus','watchReason','counterTrend','entry','entryLow','entryHigh','sl','tp1','tp2','rr','rr2','candleTime','marketRegime','premiumDiscount','killzone','executionState','trigger','invalidation','whyNotReady','marketEntry','marketRR','flowVerdict','marketCondition'];
       return list.filter(c => { const k=poolKey(c); if(seen.has(k)) return false; seen.add(k); return true; })
-        .slice(0,12).map(c => ({...Object.fromEntries(fields.filter(k=>c[k]!==undefined).map(k=>[k,c[k]])), scoreBreakdown:(c.scoreBreakdown||[]).filter(x=>x.points!==0).slice(0,4), missingConfluence:(c.missingConfluence||[]).slice(0,4)}));
+        .slice(0,12).map(c => ({...Object.fromEntries(fields.filter(k=>c[k]!==undefined).map(k=>[k,c[k]])), scoreBreakdown:(c.scoreBreakdown||[]), missingConfluence:(c.missingConfluence||[]), blockers:(c.blockers||[]), diagnostics:c.diagnostics||null}));
     };
     const candidatePool=uniquePool(candidates);
     const watchCandidatePool=uniquePool(watchCandidates);

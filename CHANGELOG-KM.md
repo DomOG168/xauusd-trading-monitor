@@ -1,3 +1,24 @@
+# V74.3 — AUTO ENGINE P/D + DIAGNOSTICS PATCH (based on supplied V74.2)
+
+**កែប្រែដែលបានអនុវត្តក្នុង ZIP នេះ**
+1. **P/D Weighted Context** — `PD_HARD_GATE` លំនាំដើមប្តូរទៅ `false` ហើយ `render.yaml` ក៏កំណត់ `false` ដែរ។ P/D នៅតែប៉ះពាល់លើ Score និងបង្ហាញជា FAVORABLE / UNFAVORABLE_WEIGHTED_ONLY; វាមិនមែនជា Blind Hard Block លើ Countertrend sweep ទៀតទេ។ អ្នកអាចបើក Hard Gate វិញដោយកំណត់ `PD_HARD_GATE=true` ដោយចេតនា។
+2. **Countertrend Checklist** — Sweep ត្រូវបានវាយតម្លៃតាម Sweep/Reclaim ពិត មិនត្រូវបរាជ័យដោយសារ P/D មិនអំណោយផលតែមួយមុខ។ Risk, R:R, MSS, displacement, fresh POI និង flow confirmation នៅតែត្រូវឆ្លង។
+3. **Full Candidate Diagnostics** — Candidate រក្សា blocker ទាំងអស់, score breakdown ពេញ, missing confluence ពេញ និង Countertrend sub-checks; មិនកាត់ត្រឹម 4 ចំណុចក្នុង Candidate Pool ទៀតទេ។
+4. **Scope** — កែតែ `server.js`, `render.yaml`, `tests/engine.test.js` និងឯកសារកំណត់ត្រានេះ។ `index.html`, UI, Screenshot Chart Signal, News, Tools, Journal, Push និង API contract មិនត្រូវបានកែ។
+
+**Verification**
+- `node --check server.js` — PASS
+- `node --test tests/engine.test.js` — 58/58 PASS
+- Full `npm test` — មិនទាន់អាចបញ្ជាក់ PASS៖ server integration/smoke tests មិនអាចចាប់ផ្តើម server បាន ព្រោះ `web-push` dependency មិនមាននៅក្នុង environment; `npm install` ក៏ Timeout។ មិនបាន Live-test OANDA / Render / Redis / Push ទេ។
+
+**នៅសល់ពី Scope 10 ចំណុច (មិនអះអាងថាបានបញ្ចប់ក្នុង Patch នេះ)**
+- POI Reaction ពេញលេញសម្រាប់ OB / Breaker / Mitigation មិនទាន់បានបន្ថែមជាឯករាជ្យក្នុង Order Flow engine។
+- MTF synchronization ត្រូវការការផ្ទៀងផ្ទាត់បន្ថែមលើការប្រើ M5/M15/M30/H1/H4 ទាំងអស់ និង data freshness។
+- Candidate Recovery, Regime adaptation, multi-POI discovery និង strategy validation មានមូលដ្ឋានខ្លះរួចក្នុង V74.2 ប៉ុន្តែមិនទាន់បានធ្វើ refactor/coverage ពេញលេញតាម Scope 10 ចំណុចទេ។
+- មិនមានទិន្នន័យ DOM / Footprint / true CVD ពី OANDA candle feed ទេ; មិនបង្កើតទិន្នន័យទាំងនេះក្លែងក្លាយឡើយ។
+
+---
+
 # V73 — ACTIVE ORDER FLOW / EXECUTION / LIFECYCLE STABILITY PATCH (based on supplied V72.1)
 
 បានកែចំណុចដែលអាចផ្ទៀងផ្ទាត់ពី Source Code ដោយរក្សា `index.html` UI និងមុខងារចាស់។
@@ -1486,3 +1507,27 @@ Ref: audit ពី V73.3។ កែតែ `server.js`, tests, render.yaml, .env.ex
 3. **Data stale**: រាប់តែ M15/M30/H1 (H4 ចាស់មិន block); **មិនរាប់ពេលទីផ្សារបិទ ឬ rollover** (candle ចាស់ជារឿងធម្មតា) ដូច្នេះ banner "OANDA មិនឆ្លើយ" លែងឡើងខុសថ្ងៃ Sat/Sun/holiday។ ពេលទីផ្សារបិទ idea ក្លាយជា WATCH ("Weekend — market closed — executable entry paused") ហើយមិនរាប់ក្នុង "Idea ល្អត្រូវ Block"។ `engine`/state ថ្មី: `marketClosed`, `staleFramesAll`, `staleIgnored`។
 4. **Counter-trend ជំហាន 6** ប្រាប់ច្បាស់: `worst-case R:R 1.20 < 1.5`, `risk $16.50 is not below $15`, `M15 and M30 do not both confirm`។
 5. Tests: 69 (ថែម 3)។
+
+
+## V74.4 — MTF Order Flow + Screenshot Direction Policy (2026-12-28)
+
+### ការកែបន្ថែមលើ V74.3
+- `flowDecision()` ឥឡូវពិនិត្យ Execution TF និង Confirmation TF ជាមួយគ្នា។ Execution TF មិនអាចបង្ខំ `SUPPORTED` នៅពេល Confirmation TF មាន opposing control កម្រិត MODERATE/STRONG ដោយគ្មាន confirmed shift បានទេ។
+- ការប្រែទិស Counter-flow ត្រូវការភស្តុតាង shift ដែលមិនត្រូវបានបដិសេធដោយ Confirmation TF; បើមិនទាន់ស្របគ្នា វាត្រូវបានបង្ហាញជា `NEUTRAL` ដើម្បីរង់ចាំ មិនមែនបង្កើត Signal ឆាប់ពេក។
+- `config.js`: `HTF_FILTER=false` ជាលំនាំដើម ដើម្បីឱ្យ Screenshot Chart ក្នុង STRICT mode ក៏វាយតម្លៃ BUY និង SELL ដាច់ដោយឡែក; HTF នៅតែជាបរិបទ/Confluence មិនមែនជាទិសបង្ខំ។
+- បន្ថែម regression tests សម្រាប់ Execution/Confirmation TF ដែលប្រឆាំងគ្នា និងការបញ្ជាក់ shift ពី TF ទាំងពីរ។
+
+### មិនបានប្តូរ
+- Lot 0.01, MAX risk, MIN RR, structural SL, news blackout, spread/live quote checks និងការការពារ no-chase។
+- UI, navigation, Home, News, Tools, Journal, Push, API/Render contract និងមុខងារផ្សេងៗ។
+
+### កម្រិតតេស្ត
+- Engine test suite ត្រូវរត់ឡើងវិញក្រោយការកែ។ Full server smoke/integration tests ត្រូវការបរិស្ថានដែលអាចដំឡើង `web-push` dependency និងចាប់ផ្ដើម server បាន។
+
+## V74.5 — Dependency Packaging / Integration-Test Preparation
+
+- Removed the empty `node_modules/` directory that had been accidentally included in the V74.4 ZIP. Dependencies must be installed from the committed `package-lock.json`; do not package `node_modules`.
+- Kept `package.json`, `package-lock.json`, `server.js`, strategy logic, `config.js`, `render.yaml`, and frontend files unchanged from V74.4.
+- Render build command remains `npm install`; start command remains `npm start`.
+- Local verification: `node --check server.js` PASS; `node --test tests/engine.test.js` PASS (58/58).
+- Full integration verification is still pending because this environment could not complete `npm ci` from the npm registry. Smoke and OANDA server-start tests therefore were not marked as passed.
