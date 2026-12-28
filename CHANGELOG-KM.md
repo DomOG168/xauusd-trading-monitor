@@ -1571,3 +1571,14 @@ Ref: audit ពី V73.3។ កែតែ `server.js`, tests, render.yaml, .env.ex
 - `node --test tests/engine.test.js`: 58/58 PASS after updating countertrend fixtures to include explicit protected-swing evidence.
 - Frontend inline JavaScript: 11/11 syntax checks PASS.
 - `npm ci`: timed out in this build environment; full API/Push smoke integration remains unverified and must be checked on Render.
+
+
+## V74.8 — Adaptive Signal & News Notification Preferences
+
+- News calendar is advisory-only: high-impact events and unverified-calendar windows no longer enter the Auto Signal hard-blocker list. News remains visible as context for manual user judgment.
+- News push notifications are disabled in the backend; trading signal and SL/TP notification paths are unchanged.
+- Adaptive mode no longer hard-blocks solely for opposing order-flow verdict or being outside a killzone by default; those remain context/evidence. Explicit environment overrides can enable these gates.
+- Countertrend MTF confirmation accepts a confirmed shift on M15 OR M30 rather than requiring both frames to agree; the other frame remains visible as context.
+- Countertrend confluence is adaptive: at least 3 of 5 evidence checks, plus sweep-or-MSS core evidence, while structural invalidation SL, worst-case RR, risk cap and execution confirmation remain mandatory.
+- Risk limits remain unchanged: 0.01 lot, risk below $15, minimum RR 1:1.5.
+- No claim of live deployment or production push verification.

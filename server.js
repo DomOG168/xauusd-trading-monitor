@@ -47,11 +47,11 @@ const HTF_BARRIER_MODE = (m => ['TRIM','BLOCK','OFF'].includes(m) ? m : 'TRIM')(
 // P/D is weighted context by default, not a blind block. PD_HARD_GATE=true is an explicit legacy override.
 // FLOW_GATE: order flow opposite to the trade (no confirmed shift) makes it non-executable.
 const COUNTERTREND_MODE = String(process.env.COUNTERTREND_MODE || 'AUTO').toUpperCase() === 'OFF' ? 'OFF' : 'AUTO';
-const FLOW_GATE = process.env.FLOW_GATE !== 'false';
+const FLOW_GATE = process.env.FLOW_GATE === 'true'; // Adaptive default: opposing flow is a weighted warning, not a universal hard block.
 const PD_ADAPTIVE = process.env.PD_ADAPTIVE !== 'false';
 const BACKTEST_SPREAD = Number(process.env.BACKTEST_SPREAD || 0.30); // XAUUSD spread in $ for backtest
 const ALLOW_COUNTERTREND = process.env.ALLOW_COUNTERTREND === 'true'; // LEGACY (V74): no longer used; see COUNTERTREND_MODE
-const REQUIRE_KILLZONE = process.env.REQUIRE_KILLZONE !== 'false';   // push CONFIRMED only in London/NY killzone
+const REQUIRE_KILLZONE = process.env.REQUIRE_KILLZONE === 'true'; // Killzone is contextual by default, not a mandatory gate.   // push CONFIRMED only in London/NY killzone
 const MIN_DISP_TICKVOL = Number(process.env.MIN_DISP_TICKVOL || 1.2); // displacement tick volume vs 20-candle average (0 = off)
 const REQUIRE_SMT = process.env.REQUIRE_SMT === 'true';               // true = reversal needs XAU/XAG SMT divergence
 // V59: ADAPTIVE = weighted confluence (A/B/C grades, trades every regime). STRICT = V58 hard filters.
@@ -405,17 +405,16 @@ function calendarWhy(now=Date.now()) {
   const age = Math.round((now - Date.parse(calendarState.fetchedAt)) / 60000);
   return `last refresh ${age} min ago (limit ${Math.round(CALENDAR_STALE_MS / 60000)} min)`;
 }
-// V74.2: an unverifiable calendar no longer blocks every signal. Real BLACKOUT stays a block; UNKNOWN keeps the usual
-// US release windows (New York time) protected and otherwise trades with a small score penalty + a manual-check note.
+// V74.8: News is advisory-only. Calendar events never hard-block a valid setup; users decide whether to trade.
 function newsRiskForScan(now = Date.now()) {
   const st = newsBlackoutStatus(now);
-  if (st === 'BLACKOUT') return { status: 'BLACKOUT', reason: 'High-impact news blackout' };
+  if (st === 'BLACKOUT') return { status: 'ADVISORY', reason: 'High-impact news window — advisory only; user decides' };
   if (st === 'CLEAR') return { status: 'CLEAR', reason: null };
   const why = calendarWhy(now), { weekday, hour: h } = nyParts(new Date(now));
   const windows = [[8 + 20 / 60, 8 + 50 / 60, '08:30 ET data (CPI / NFP / PPI / claims)'], [9 + 55 / 60, 10 + 15 / 60, '10:00 ET data (ISM / JOLTS)']];
   if (weekday === 'Wed') windows.push([13 + 55 / 60, 14 + 45 / 60, '14:00 ET (FOMC)']);
   const hit = weekday === 'Sat' || weekday === 'Sun' ? null : windows.find(([a, b]) => h >= a && h <= b);
-  if (hit) return { status: 'BLACKOUT', reason: `News calendar unverified (${why}) and inside the usual release window ${hit[2]}` };
+  if (hit) return { status: 'ADVISORY', reason: `News calendar unverified (${why}); usual release window ${hit[2]} — advisory only` };
   return { status: 'UNVERIFIED', reason: `News calendar unverified (${why}) — outside the usual release windows; check the news before entering` };
 }
 function newsBlackoutStatus(now=Date.now()) {
@@ -432,7 +431,7 @@ function newsBlackoutStatus(now=Date.now()) {
   if(inWindow) return 'BLACKOUT';
   return calendarFresh ? 'CLEAR' : 'UNKNOWN';
 }
-function newsBlackout(now=Date.now()) { return newsBlackoutStatus(now)!=='CLEAR'; }
+function newsBlackout(now=Date.now()) { return false; } // V74.8: News is informational only; never gate Auto Signal.
 // V57: Premium/Discount from the latest confirmed swing high/low dealing range.
 function dealingRange(candles) {
   const a=confirmedCandles(candles).slice(-60); if(a.length<20) return null;
@@ -792,7 +791,18 @@ function counterTrendValidation(primary, ctx) {
   steps.push({ step: 6, name: 'Execution validation (Structural SL / R:R / Risk / M15+M30)', ok: why6.length === 0, detail: why6, subchecks });
   const missing = steps.filter(s => !s.ok).map(s => s.detail && s.detail.length ? `${s.name} (${Array.isArray(s.detail) ? s.detail.join('; ') : s.detail})` : s.name);
   const passed = steps.filter(s => s.ok).length;
-  return { steps, passed, total: steps.length, ok: missing.length === 0, missing, subchecks };
+  // Adaptive evidence threshold: retain mandatory structural/risk checks, but do not require
+  // every confluence to align. Require at least 3/5 evidence steps and either sweep or MSS.
+  const evidenceSteps = steps.slice(0, 5);
+  const evidencePassed = evidenceSteps.filter(s => s.ok).length;
+  const coreEvidence = steps[0].ok || steps[1].ok;
+  const executionSafe = structuralSlOk && rrOk && riskOk && mtfOk;
+  const adaptiveOk = evidencePassed >= 3 && coreEvidence && executionSafe;
+  const missingAdaptive = [];
+  if (evidencePassed < 3) missingAdaptive.push(`Only ${evidencePassed}/5 confluence checks passed (need 3)`);
+  if (!coreEvidence) missingAdaptive.push('Need a confirmed liquidity sweep or MSS/CHoCH');
+  if (!executionSafe) missingAdaptive.push(...subchecks.filter(x => !x.ok).map(x => x.detail));
+  return { steps, passed, total: steps.length, ok: adaptiveOk, missing: missingAdaptive, subchecks, evidencePassed, evidenceTotal: 5, adaptiveThreshold: '3/5 + sweep-or-MSS + structural SL + RR + risk + execution confirmation' };
 }
 // ---- M5 entry refinement (never changes the trade levels; only reports a tighter M5 entry + confirmation)
 function m5Refinement(m5, direction, zoneLow, zoneHigh, sl, tp1) {
@@ -1640,8 +1650,8 @@ async function runBackgroundScan() {
         // Higher TF confirms direction/structure; it no longer has to form a second full entry setup.
         let confirmed=confirmDirection(h.b,direction);
         if(opposingHtf) {
-          // Counter-trend must be confirmed by both lower execution frames, even when scanning Intraday/Swing.
-          confirmed=confirmDirection(m15.candles,direction)&&confirmDirection(m30.candles,direction);
+          // Adaptive countertrend: one confirmed lower execution frame is sufficient; the other is context, not an automatic veto.
+          confirmed=confirmDirection(m15.candles,direction)||confirmDirection(m30.candles,direction);
         }
         const relation=aligned?'WITH_TREND':opposingHtf?'COUNTERTREND':mixedHtf?'MIXED_HTF':'RANGE_OR_TRANSITION';
         for(const primary of primaryCandidates) {
@@ -1723,7 +1733,7 @@ async function runBackgroundScan() {
           if((PD_HARD_GATE||TRADE_MODE==='STRICT')&&fam==='BREAKOUT_RETEST'&&pdOk===false) qualityScore=Math.min(qualityScore,69);
           const grade=qualityScore>=GRADE_A?'A':qualityScore>=GRADE_B?'B':'C';
           const blockers=[];
-          if(newsStatus==='BLACKOUT') blockers.push(newsRisk.reason);
+          // News is advisory-only and must never enter the execution blocker list.
           if(marketClosedNow) blockers.push(`${marketClosedNow} — executable entry paused`);
           if(rollover) blockers.push('Daily rollover window (16:45–18:15 NY) — spread too wide');
           if(!Number.isFinite(rrWorst)||rrWorst<MIN_RR) blockers.push(`Worst-case entry-zone R:R is only 1:${Number.isFinite(rrWorst)?rrWorst.toFixed(2):'--'} (minimum 1:${MIN_RR.toFixed(1)})`);
@@ -1762,7 +1772,7 @@ async function runBackgroundScan() {
               ...(isCounter?['COUNTER-TREND: target the retracement only, use HALF risk']:[]),
               ...(newConcept?['New ICT concept — capped at Grade B until forward results prove it (>=10 closed, avg R >= 0.2, win rate >= 40%)']:[]),
               ...flowDec.reasons.map(x=>`Order flow: ${x}`),
-              ...(newsStatus==='UNVERIFIED'?[newsRisk.reason]:[]),
+              ...(['UNVERIFIED','ADVISORY'].includes(newsStatus)?[newsRisk.reason]:[]),
               ...(idm&&!idm.swept?[`IDM ${idm.level} not yet taken — price may sweep it before reaching the POI`]:[]),
               'Quality score is heuristic, not win probability']};
           const exe=decideExecutionState(record,!blockers.length,liveQuote,m5ref), wd=watchDetail(record,blockers);
@@ -1862,7 +1872,7 @@ const NEWS_PUSH_MAX_PER_HOUR = Math.max(1, Number(process.env.NEWS_PUSH_MAX_PER_
 const CALENDAR_REFRESH_MS = Math.max(5, Number(process.env.CALENDAR_REFRESH_MINUTES || 30)) * 60000;
 const CALENDAR_STALE_MS = Math.max(15, Number(process.env.CALENDAR_STALE_MINUTES || 90)) * 60000;
 const NEWS_PUSH_GDELT = process.env.NEWS_PUSH_GDELT === 'true';
-const NEWS_PUSH_ALL_HIGH = process.env.NEWS_PUSH_ALL_HIGH !== 'false'; // default: high-impact headlines from all sources, capped per hour
+const NEWS_PUSH_ALL_HIGH = false; // V74.8: News push disabled; News remains visible in the News page.
 const OFFICIAL_NEWS_SOURCES = new Set(['Federal Reserve', 'BLS', 'BEA']);
 let forwardRecords = [], forwardLoaded = false, forwardBusy = false, forwardState = { lastEval: null, error: null };
 let calendarState = { events: [], fetchedAt: null, error: null, partialErrors: [], source: 'https://nfs.faireconomy.media/ff_calendar_thisweek.json' };
@@ -1906,11 +1916,12 @@ async function alertGuard(candidate=null, quote=null) {
   return guardState;
 }
 function newsPushAllowed(item) {
-  if (!NEWS_PUSH_ALL_HIGH && !OFFICIAL_NEWS_SOURCES.has(item.source) && !NEWS_PUSH_GDELT) return false;
+  return false; // V74.8 user preference: News push notifications OFF.
+  /* disabled legacy rate-limited news push path: if (!NEWS_PUSH_ALL_HIGH && !OFFICIAL_NEWS_SOURCES.has(item.source) && !NEWS_PUSH_GDELT) return false;
   const now = Date.now();
   while (newsPushTimes.length && now - newsPushTimes[0] > 3600000) newsPushTimes.shift();
   if (newsPushTimes.length >= NEWS_PUSH_MAX_PER_HOUR) return false;
-  newsPushTimes.push(now); return true;
+  newsPushTimes.push(now); return true; */
 }
 
 // ---- economic calendar (USD high impact) ----------------------------------------
@@ -3131,7 +3142,7 @@ const server = http.createServer(async (req, res) => {
     if (rateLimited(req)) return sendJson(res, 429, { error: 'Rate limit reached.' }, { 'Retry-After': '30' });
     const now = Date.now();
     const events = calendarState.events.filter(e => e.t >= now - 3600000 && e.t <= now + 7 * 86400000).map(({ title, time, forecast, previous }) => ({ title, time, forecast, previous }));
-    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&calendarState.validated===true&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:newsBlackoutStatus(now)==='BLACKOUT',newsStatus:newsBlackoutStatus(now),scanStatus:newsRiskForScan(now).status,why:fresh?null:calendarWhy(now),events });
+    const ageMs=calendarState.fetchedAt?now-Date.parse(calendarState.fetchedAt):null; const fresh=ageMs!==null&&ageMs<=CALENDAR_STALE_MS&&calendarState.validated===true&&!calendarState.error; return sendJson(res, 200, { ok: true, fetchedAt: calendarState.fetchedAt, ageMinutes:ageMs===null?null:Math.round(ageMs/60000),fresh,stale:!fresh,refreshMinutes:CALENDAR_REFRESH_MS/60000,staleAfterMinutes:CALENDAR_STALE_MS/60000,horizonDays:calendarState.horizonDays||7,partialErrors:calendarState.partialErrors||[],source:calendarState.source,error:calendarState.error,count:events.length,blackoutActive:false,newsWindowActive:newsBlackoutStatus(now)==='BLACKOUT',newsStatus:newsBlackoutStatus(now),scanStatus:newsRiskForScan(now).status,why:fresh?null:calendarWhy(now),events });
   }
   if (pathname === '/api/oanda-replay' && req.method === 'GET') {
     if (!originAllowed) return sendJson(res, 403, { error: 'Origin not allowed' });
