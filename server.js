@@ -2206,8 +2206,8 @@ const KEEPALIVE_URL = (process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_
 const KEEPALIVE_ENABLED = process.env.KEEPALIVE !== 'false' && Boolean(KEEPALIVE_URL);
 const KEEPALIVE_MS = Math.max(4, Number(process.env.KEEPALIVE_MINUTES || 9)) * 60000;
 const PUSH_BLOCKED = process.env.PUSH_BLOCKED !== 'false';
-const PUSH_BLOCKED_MIN_SCORE = Number(process.env.PUSH_BLOCKED_MIN_SCORE || GRADE_A);
-const PUSH_BLOCKED_MAX_PER_HOUR = Math.max(1, Number(process.env.PUSH_BLOCKED_MAX_PER_HOUR || 2));
+const PUSH_BLOCKED_MIN_SCORE = Number(process.env.PUSH_BLOCKED_MIN_SCORE || GRADE_B);
+const PUSH_BLOCKED_MAX_PER_HOUR = Math.max(1, Number(process.env.PUSH_BLOCKED_MAX_PER_HOUR || 6));
 let keepAliveState = { enabled: KEEPALIVE_ENABLED, url: KEEPALIVE_URL || null, everyMinutes: Math.round(KEEPALIVE_MS / 60000), lastPingAt: null, lastOk: null, lastStatus: null, pings: 0, failures: 0 };
 let downtime = null, lastScanPersistAt = 0, lastSnapshotAt = 0;
 const blockerEvents = new Map(), blockedPushedSigs = new Set(), blockedPushTimes = [];
@@ -2257,12 +2257,12 @@ function computeBlockerStats() {
   }
   return { windowHours: 24, nearMissIdeas: nearMiss, totalIdeas: blockerEvents.size, silentRejections: computeSilentRejectStats(), detectionFailures: computeDetectionFailureStats(), reasons: [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([reason, count]) => ({ reason, count })) };
 }
-// A strong idea (score >= PUSH_BLOCKED_MIN_SCORE) that a rule blocked is announced ONCE as a clearly labelled WATCH — never as an order.
+// Grade B+ ideas blocked from entry are still surfaced once as WATCH alerts; never as orders. News is advisory-only.
 async function maybePushBlocked(alertCandidate, watchList, guard) {
   if (!PUSH_BLOCKED || alertCandidate || (guard && guard.blocked) || backgroundState.dataStale || marketClosedReason() || !watchList.length) return;
   const w = watchList.find(x => x.qualityScore >= PUSH_BLOCKED_MIN_SCORE); if (!w) return;
   const cats = String(w.watchReason || '').split(/;\s*/).filter(Boolean).map(blockerCategory);
-  if (cats.some(c => c === 'Rollover window' || c === 'News blackout')) return;     // nothing useful to act on in these windows
+  if (cats.some(c => c === 'Rollover window')) return; // News is advisory-only; do not suppress a useful WATCH alert.
   const sig = [w.direction, w.setupFamily, w.tradeHorizon, w.candleTime].join('|');
   if (blockedPushedSigs.has(sig)) return;
   const now = Date.now(); while (blockedPushTimes.length && now - blockedPushTimes[0] > 3600000) blockedPushTimes.shift();

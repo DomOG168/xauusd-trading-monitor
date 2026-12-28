@@ -1,3 +1,11 @@
+# V74.9 — Adaptive WATCH Push Fix
+
+- WATCH alerts now default to Grade B or better (previously Grade A only).
+- Default blocked/WATCH alert rate limit increased from 2 to 6 per hour; candidate deduplication remains enabled.
+- News blackout no longer suppresses WATCH notifications; news remains advisory-only.
+- Rollover and stale-data protections remain in place.
+- Structural SL, risk cap, minimum RR, and confirmation checks are not bypassed. WATCH notifications are informational, not orders.
+
 # V74.3 — AUTO ENGINE P/D + DIAGNOSTICS PATCH (based on supplied V74.2)
 
 **កែប្រែដែលបានអនុវត្តក្នុង ZIP នេះ**
