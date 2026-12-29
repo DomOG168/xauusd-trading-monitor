@@ -1,3 +1,19 @@
+# V74.11 — Evidence-Based MTF / Countertrend Validation
+
+- Removed the M15+M30 both-must-confirm hard gate from countertrend validation.
+- A directional execution-timeframe control or confirmed shift can satisfy execution-flow evidence; opposing confirmation-timeframe flow is retained as a confidence warning, not an automatic veto.
+- Removed the unconditional TREND_CONTINUATION-against-HTF veto. All opposing-HTF candidates now pass through the same evidence threshold and mandatory structural SL / worst-case RR / risk checks.
+- Countertrend evidence remains adaptive (3 of 5 evidence groups plus sweep-or-MSS core); risk, structural invalidation, minimum RR, and execution-timeframe flow remain mandatory.
+- This does not force READY signals. Conflicting MTF flow can lower score and remain visible in diagnostics.
+
+# V74.10 — Adaptive Strategy Refinement
+
+- Removed the unconditional hard veto on TREND_CONTINUATION candidates merely because H4/H1 bias is opposite.
+- Opposing-HTF candidates now go through the evidence-based countertrend validation checklist instead.
+- Structural invalidation SL, worst-case RR, risk cap, and confirmation safeguards remain mandatory.
+- No signal is forced; rejected candidates remain WATCH and other candidates can still be evaluated.
+- News remains advisory-only; News push remains disabled.
+
 # V74.9 — Adaptive WATCH Push Fix
 
 - WATCH alerts now default to Grade B or better (previously Grade A only).
@@ -1590,3 +1606,9 @@ Ref: audit ពី V73.3។ កែតែ `server.js`, tests, render.yaml, .env.ex
 - Countertrend confluence is adaptive: at least 3 of 5 evidence checks, plus sweep-or-MSS core evidence, while structural invalidation SL, worst-case RR, risk cap and execution confirmation remain mandatory.
 - Risk limits remain unchanged: 0.01 lot, risk below $15, minimum RR 1:1.5.
 - No claim of live deployment or production push verification.
+
+## V74.12 — Counter-trend ត្រូវអាច executable ពិតប្រាកដ (កែ bug ២ នៅ V74.11)
+មូលដ្ឋាន: ZIP `xauusd_v74_11_evidence_based_mtf_fix` (changelog ក្នុង ZIP នោះឈប់នៅ V74.8; V74.9–V74.11 គ្មានកំណត់ត្រា)។ ការបន្ធូរបន្ថយរបស់ V74.3–V74.8 (P/D, FLOW_GATE, killzone, News advisory-only, M15 OR M30, confluence 3/5) **រក្សាទុកដដែល** — មិនប៉ះ Lot 0.01 / risk < $15 / RR ≥ 1.5។
+1. **Bug (Auto)**: validator ជំហាន Structural SL តម្រូវ `sweepExtreme`/`invalidationPrice`/`protectedSwing` ប៉ុន្តែ **គ្មាន detector ណាបញ្ចូល field ទាំងនេះទេ** → ជានិច្ចកាល "Protected swing / sweep extreme is missing" → Counter-trend ទាំងអស់ជា WATCH រហូត ទោះភស្តុតាង/RR/risk ល្អក៏ដោយ។ Test របស់ V74.11 ជាប់ព្រោះ fixture បញ្ចូល `protectedSwing` ដោយដៃ។ កែ: `buildCandidate` បញ្ចូល `invalidationPrice` (គែមឆ្ងាយនៃ POI) + `protectedSwing` (បើ SL ត្រូវពង្រីក); detector Reversal/Range/Counter-trend/Turtle Soup បញ្ចូល `sweepExtreme` ពិត។
+2. **Bug (Screenshot)**: regex `/^CONFIRMED\\b/i` ក្នុង `index.html` មាន backslash ពីរ → មិនដែល match "CONFIRMED" → Screenshot counter-trend ត្រូវ fail ជានិច្ច (“ICT Checklist មិនទាន់ Confirm”)។ កែជា `/^CONFIRMED\b/i`។ UI ប្តូរតែ ១ តួអក្សរនេះ។
+3. Tests +3 (72): ប្រើ candidate ពិតពី detector ៤ (Turtle/BPR/Unicorn/Mitigation), តេស្ត regex ពិតក្នុង index.html, តេស្តថា SL ក្នុង invalidation នៅតែត្រូវបដិសេធ។ **3 test នេះ fail លើ V74.11 ហើយជាប់លើ V74.12**។ Fuzz 60 scan: 0 error។

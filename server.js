@@ -688,11 +688,10 @@ function flowDecision(direction, byTf, exec, confirm) {
   const strongOpp = e.control === opp && e.controlStrength === 'STRONG';
   const confirmOpp = Boolean(c && c.control === opp && c.controlStrength !== 'WEAK');
   const reasons = []; let verdict = 'NEUTRAL';
-  if (e.control === want && confirmOpp && !confirmShiftConfirmed) {
-    reasons.push(`${exec} supports ${direction}, but ${confirm} remains controlled by ${opp}; wait for MTF agreement or a confirmed ${confirm} shift`);
-  } else if (e.control === want) {
+  if (e.control === want) {
     verdict = 'SUPPORTED'; reasons.push(`${exec} ${want.toLowerCase()} in control`);
     if (c && c.control === want) reasons.push(`${confirm} confirms the same direction`);
+    else if (confirmOpp && !confirmShiftConfirmed) reasons.push(`${confirm} remains controlled by ${opp}; opposing context reduces confidence but does not veto the execution-TF shift`);
     else if (c && c.control === 'BALANCED') reasons.push(`${confirm} is balanced (not contradictory)`);
   } else if (shiftConfirmed && !strongOpp && (!confirmOpp || confirmShiftConfirmed)) {
     verdict = 'SUPPORTED'; reasons.push(`Confirmed order-flow shift toward ${direction} (${sh.why.join(', ')})`);
@@ -756,10 +755,19 @@ function counterTrendValidation(primary, ctx) {
   const poiOk = primary.poiStatus === 'FRESH' && Boolean(primary.poiType) &&
     Number.isFinite(Number(primary.entryLow ?? primary.entry)) && Number.isFinite(Number(primary.entryHigh ?? primary.entry));
   steps.push({ step: 4, name: 'Fresh FVG / OB entry zone', ok: poiOk });
-  const flowOk = Boolean(ctx.flowDec && ctx.flowDec.verdict === 'SUPPORTED' &&
-    (ctx.shiftPts > 0 || ctx.flowDec.shiftConfirmed) &&
-    !(['OPPOSED','UNKNOWN'].includes(ctx.flowDec.verdict)));
-  steps.push({ step: 5, name: `Order flow shows ${buy ? 'buyer' : 'seller'} control (confirmed shift)`, ok: flowOk });
+  const execControl = e && e.control;
+  const wantedControl = buy ? 'BUYERS' : 'SELLERS';
+  const opposingControl = buy ? 'SELLERS' : 'BUYERS';
+  const execFlowAligned = Boolean(e && (
+    execControl === wantedControl ||
+    (shift && shift.ok)
+  ));
+  const confirmOpposed = Boolean(ctx.flowConfirm && ctx.flowConfirm.control === opposingControl &&
+    ctx.flowConfirm.controlStrength !== 'WEAK');
+  const flowOk = Boolean(execFlowAligned || (ctx.flowDec && ctx.flowDec.verdict === 'SUPPORTED' &&
+    (ctx.shiftPts > 0 || ctx.flowDec.shiftConfirmed)));
+  steps.push({ step: 5, name: `Execution order flow shows ${buy ? 'buyer' : 'seller'} control / shift`, ok: flowOk,
+    context: confirmOpposed ? 'CONFIRM_TF_OPPOSES — confidence reduced; not an automatic veto' : 'NO_STRONG_CONFIRM_TF_CONFLICT' });
 
   const entry = Number(primary.entry), sl = Number(primary.sl);
   const hasStructuralLevels = Number.isFinite(entry) && Number.isFinite(sl) && entry > 0 && sl > 0;
@@ -773,7 +781,9 @@ function counterTrendValidation(primary, ctx) {
   const structuralSlOk = correctSide && beyondInvalidation && structuralRiskConsistent;
   const rrOk = Number.isFinite(ctx.rrWorst) && ctx.rrWorst >= MIN_RR;
   const riskOk = Number.isFinite(ctx.zoneRisk) && ctx.zoneRisk > 0 && ctx.zoneRisk < MAX_RISK_PRICE;
-  const mtfOk = ctx.confirmed === true;
+  // MTF disagreement is contextual. A directional execution-TF control/shift is
+  // sufficient; the confirmation TF can reduce confidence but cannot veto by itself.
+  const executionFlowOk = execFlowAligned || Boolean(ctx.confirmed);
   const subchecks = [
     { key: 'structural_sl', name: 'Structural SL beyond invalidation', ok: structuralSlOk,
       detail: !hasStructuralLevels ? 'Entry/SL missing' : !correctSide ? 'SL is on the wrong side of Entry' :
@@ -784,11 +794,11 @@ function counterTrendValidation(primary, ctx) {
       detail: rrOk ? null : `worst-case R:R ${Number.isFinite(ctx.rrWorst) ? ctx.rrWorst.toFixed(2) : 'n/a'} < ${MIN_RR}` },
     { key: 'risk_cap', name: 'Risk below hard cap', ok: riskOk,
       detail: riskOk ? null : `risk $${Number.isFinite(ctx.zoneRisk) ? ctx.zoneRisk.toFixed(2) : 'n/a'} is not below $${MAX_RISK_PRICE}` },
-    { key: 'mtf_confirmation', name: 'M15 + M30 confirmation', ok: mtfOk,
-      detail: mtfOk ? null : 'M15 and M30 do not both confirm' }
+    { key: 'execution_flow', name: 'Execution timeframe directional flow / shift', ok: executionFlowOk,
+      detail: executionFlowOk ? null : 'Execution timeframe has no directional control or confirmed shift' }
   ];
   const why6 = subchecks.filter(x => !x.ok).map(x => x.detail);
-  steps.push({ step: 6, name: 'Execution validation (Structural SL / R:R / Risk / M15+M30)', ok: why6.length === 0, detail: why6, subchecks });
+  steps.push({ step: 6, name: 'Execution validation (Structural SL / R:R / Risk / execution flow)', ok: why6.length === 0, detail: why6, subchecks });
   const missing = steps.filter(s => !s.ok).map(s => s.detail && s.detail.length ? `${s.name} (${Array.isArray(s.detail) ? s.detail.join('; ') : s.detail})` : s.name);
   const passed = steps.filter(s => s.ok).length;
   // Adaptive evidence threshold: retain mandatory structural/risk checks, but do not require
@@ -796,13 +806,13 @@ function counterTrendValidation(primary, ctx) {
   const evidenceSteps = steps.slice(0, 5);
   const evidencePassed = evidenceSteps.filter(s => s.ok).length;
   const coreEvidence = steps[0].ok || steps[1].ok;
-  const executionSafe = structuralSlOk && rrOk && riskOk && mtfOk;
+  const executionSafe = structuralSlOk && rrOk && riskOk && executionFlowOk;
   const adaptiveOk = evidencePassed >= 3 && coreEvidence && executionSafe;
   const missingAdaptive = [];
   if (evidencePassed < 3) missingAdaptive.push(`Only ${evidencePassed}/5 confluence checks passed (need 3)`);
   if (!coreEvidence) missingAdaptive.push('Need a confirmed liquidity sweep or MSS/CHoCH');
   if (!executionSafe) missingAdaptive.push(...subchecks.filter(x => !x.ok).map(x => x.detail));
-  return { steps, passed, total: steps.length, ok: adaptiveOk, missing: missingAdaptive, subchecks, evidencePassed, evidenceTotal: 5, adaptiveThreshold: '3/5 + sweep-or-MSS + structural SL + RR + risk + execution confirmation' };
+  return { steps, passed, total: steps.length, ok: adaptiveOk, missing: missingAdaptive, subchecks, evidencePassed, evidenceTotal: 5, adaptiveThreshold: '3/5 + sweep-or-MSS + structural SL + RR + risk + execution-TF flow; confirmation-TF conflict is contextual' };
 }
 // ---- M5 entry refinement (never changes the trade levels; only reports a tighter M5 entry + confirmation)
 function m5Refinement(m5, direction, zoneLow, zoneHigh, sl, tp1) {
@@ -990,7 +1000,9 @@ function detectTurtleSoupSetup(candles, direction, opposingCandles = []) {
   if (after.some(c => v74Touches(c, low, high))) return failWith('RECLAIM_LEVEL_ALREADY_RETESTED');
   const buf = structuralStopBuffer(a), sl = buy ? found.extreme - buf : found.extreme + buf;
   const poi = { type: 'TURTLE_SOUP', low, high, index: found.k, status: 'FRESH', tags: ['TURTLE_SOUP', 'LIQUIDITY_RECLAIM'] };
-  return finishV74(buildCandidate(a, direction, poi, sl, opposingCandles, ['TURTLE_SOUP', 'False break of the 20-bar ' + (buy ? 'low' : 'high') + ', closed back inside', 'Retest of the reclaimed level']), a, found.k, found.k);
+  const tsCand = buildCandidate(a, direction, poi, sl, opposingCandles, ['TURTLE_SOUP', 'False break of the 20-bar ' + (buy ? 'low' : 'high') + ', closed back inside', 'Retest of the reclaimed level']);
+  if (tsCand) tsCand.sweepExtreme = Number(found.extreme.toFixed(3));
+  return finishV74(tsCand, a, found.k, found.k);
 }
 
 // V58: SMT divergence (XAU vs XAG). BUY: gold sweeps a low but silver does NOT make a lower low at the same time.
@@ -1043,7 +1055,7 @@ function detectRangeSetup(candles, direction) {
   const tp1=ladder.find(x=>rrOf(x)>=MIN_RR); if(tp1===undefined) return failWith('REJECTED:No liquidity target with enough R:R');
   const tp2=tp1===edge?null:(ladder.find(x=>x!==tp1&&rrOf(x)>rrOf(tp1)&&(x===eq||x===edge))??null), f=x=>Number(x.toFixed(3));
   return {direction,setupFamily:'RANGE_SWEEP',poiType:'WICK_CE',poiStatus:'FRESH',poiTags:[],poiIndex:si,entryLow:f(Math.min(entry,bodyEdge)),entryHigh:f(Math.max(entry,bodyEdge)),entry:f(entry),sl:f(sl),tp1:f(tp1),tp2:tp2===null?null:f(tp2),rr2:tp2===null?null:Number(rrOf(tp2).toFixed(2)),risk:f(risk),rr:Number(rrOf(tp1).toFixed(2)),atr:f(atr),entryGap:f(Math.abs(last.close-entry)),poiBarsAgo:n-1-si,fvgStatus:'NOT_APPLICABLE',
-    rangeHigh:f(hi),rangeLow:f(lo),sweepBarsAgo:n-1-si,sweepTime:c.time,mssBarsAgo:n-1-si,candleTime:c.time,dispTickVolRatio:tickVolumeRatio(a,si),
+    rangeHigh:f(hi),rangeLow:f(lo),sweepBarsAgo:n-1-si,sweepExtreme:f(extreme),sweepTime:c.time,mssBarsAgo:n-1-si,candleTime:c.time,dispTickVolRatio:tickVolumeRatio(a,si),
     evidence:['RANGE_SWEEP',`Range ${f(lo)}–${f(hi)} edge swept and closed back inside`,'Entry at sweep wick CE (50%)','SL beyond sweep extreme',`TP1 ${tp1===eq?'range EQ':tp1===edge?'opposite edge':'internal liquidity'}${tp2!==null?`, TP2 ${tp2===eq?'range EQ':'opposite edge'}`:''}`]};
 }
 // V60 COUNTER_TREND_REVERSAL (ICT order-flow shift). SELL in HTF uptrend (mirror for BUY):
@@ -1121,7 +1133,7 @@ function detectCounterTrendSetup(candles, direction, h1Candles, h4Candles) {
   return {direction,setupFamily:'COUNTER_TREND_REVERSAL',counterTrend:true,riskAdvice:'HALF_RISK',poiType:poi.type,poiStatus:'FRESH',poiTags:poi.tags||[],poiIndex:poi.index,
     entryLow:f(Math.min(poi.low,poi.high)),entryHigh:f(Math.max(poi.low,poi.high)),entry:f(entry),sl:f(sl),tp1:f(tp1),tp2:tp2===null?null:f(tp2),rr2:tp2===null?null:Number(rrOf(tp2).toFixed(2)),
     risk:f(risk),rr:Number(rrOf(tp1).toFixed(2)),atr:f(atr),entryGap:f(Math.abs(last.close-entry)),poiBarsAgo:n-1-poi.index,fvgStatus:'NOT_APPLICABLE',htfBarrier:barrier===null?null:f(barrier),
-    sweepBarsAgo:n-1-si,sweepTime:a[si].time,mssBarsAgo:n-1-ci,chochLevel:f(chochLevel),shiftZone:{low:f(shift.low),high:f(shift.high),barsAgo:n-1-shift.failedAt},candleTime:a[ci].time,dispTickVolRatio:tickVolumeRatio(a,shift.failedAt),
+    sweepBarsAgo:n-1-si,sweepExtreme:f(extreme),sweepTime:a[si].time,mssBarsAgo:n-1-ci,chochLevel:f(chochLevel),shiftZone:{low:f(shift.low),high:f(shift.high),barsAgo:n-1-shift.failedAt},candleTime:a[ci].time,dispTickVolRatio:tickVolumeRatio(a,shift.failedAt),
     evidence:['COUNTER_TREND_REVERSAL',`${sell?'BSL':'SSL'} raided at ${f(extreme)} in H1 ${sell?'Premium':'Discount'}`,`Order-flow shift: ${sell?'bullish':'bearish'} FVG ${f(shift.low)}–${f(shift.high)} closed through`,`CHoCH by close beyond ${f(chochLevel)}`,
       poi.type==='IFVG'?'Entry at fresh Inversion FVG (CE)':`Entry at fresh ${poi.type}`,'SL beyond raid extreme',barrier===null?'No fresh H1 barrier ahead':`TP capped before H1 ${sell?'bullish':'bearish'} FVG ${f(barrier)}`,'Counter-trend: use HALF normal risk']};
 }
@@ -1187,7 +1199,7 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
   const n=a.length, last=a[n-1], entry=(poi.low+poi.high)/2;
   const rejKey=`${direction}|${last.time}|${poi.type}|${entry.toFixed(1)}`;
   const reject=reason=>{ noteSilentReject(reason,rejKey); detectFail='REJECTED:'+reason; return null; };
-  let swingWidened=false;
+  let swingWidened=false, protectedRef=null;
   // MTF protected-swing validation: an M15 stop cannot sit inside the latest
   // confirmed H1/H4 protected swing. Widen structurally; the risk cap below may reject it.
   if(PROTECTED_SWING_SL) for (const raw of opposingCandles) {
@@ -1197,8 +1209,8 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
     if(!swings.length) continue;
     const protectedSwing=swings[swings.length-1].price;
     const buffer=structuralStopBuffer(higher);
-    if(direction==='BUY' && sl>=protectedSwing) { sl=Math.min(sl,protectedSwing-buffer); swingWidened=true; }
-    if(direction==='SELL' && sl<=protectedSwing) { sl=Math.max(sl,protectedSwing+buffer); swingWidened=true; }
+    if(direction==='BUY' && sl>=protectedSwing) { sl=Math.min(sl,protectedSwing-buffer); swingWidened=true; protectedRef=protectedSwing; }
+    if(direction==='SELL' && sl<=protectedSwing) { sl=Math.max(sl,protectedSwing+buffer); swingWidened=true; protectedRef=protectedSwing; }
   }
   const risk=Math.abs(entry-sl);
   if(!(risk>0)) return null;
@@ -1271,7 +1283,10 @@ function buildCandidate(a, direction, poi, sl, opposingCandles=[], evidence=[]) 
   if(entryGap>1.75*atr) return reject('POI too far from price (>1.75 ATR)');
   if(poiAge>24) return reject('POI too old (>24 bars)');
   const low=Number(Math.min(poi.low,poi.high).toFixed(3)), high=Number(Math.max(poi.low,poi.high).toFixed(3));
-  return {direction,setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),poiTags:poi.tags||[],poiIndex:poi.index,tp1:Number(target.toFixed(3)),tp2:external!==null?Number(external.toFixed(3)):null,rr2:external!==null?Number((Math.abs(external-entry)/risk).toFixed(2)):null,risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),tp1Distance:Number(tp1Distance.toFixed(3)),tp1TooFar,entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', barrierTrimmed?'TP1 placed in front of opposing H1/H4 FVG/OB (no liquidity pool with enough R:R before it)':'TP1 nearest opposing liquidity', external!==null?'TP2 capped to a reachable liquidity objective':'TP2 omitted: no realistic secondary liquidity target',...(tp1TooFar?['TP1 distant: WATCH until nearer liquidity / better R:R forms']:[])]};
+  // V74.12: the structural validator needs a reference the SL must clear. Default = far edge of the POI; detectors that know the
+  // raid/sweep extreme overwrite it with sweepExtreme, and a widened protected-swing stop reports that swing.
+  const invalidationPrice=Number((direction==='BUY'?Math.min(poi.low,poi.high):Math.max(poi.low,poi.high)).toFixed(3));
+  return {direction,invalidationPrice,...(protectedRef!==null?{protectedSwing:Number(protectedRef.toFixed(3))}:{}),setupFamily:evidence[0]||'LIQUIDITY_REVERSAL',poiType:poi.type,poiStatus:poi.status,entryLow:low,entryHigh:high,entry:Number(entry.toFixed(3)),sl:Number(sl.toFixed(3)),poiTags:poi.tags||[],poiIndex:poi.index,tp1:Number(target.toFixed(3)),tp2:external!==null?Number(external.toFixed(3)):null,rr2:external!==null?Number((Math.abs(external-entry)/risk).toFixed(2)):null,risk:Number(risk.toFixed(3)),rr:Number(rr.toFixed(2)),atr:Number(atr.toFixed(3)),tp1Distance:Number(tp1Distance.toFixed(3)),tp1TooFar,entryGap:Number(entryGap.toFixed(3)),poiBarsAgo:n-1-poi.index,fvgStatus:poi.type==='FVG'?poi.status:'NOT_APPLICABLE',candleTime:last.time,evidence:[...evidence,`${poi.type} fresh and unmitigated`, 'Structural SL', barrierTrimmed?'TP1 placed in front of opposing H1/H4 FVG/OB (no liquidity pool with enough R:R before it)':'TP1 nearest opposing liquidity', external!==null?'TP2 capped to a reachable liquidity objective':'TP2 omitted: no realistic secondary liquidity target',...(tp1TooFar?['TP1 distant: WATCH until nearer liquidity / better R:R forms']:[])]};
 }
 function detectSetup(candles, direction, opposingCandles=[]) {
   const a=confirmedCandles(candles); if(a.length<80) return failWith('INSUFFICIENT_DATA');
@@ -1319,7 +1334,7 @@ function detectSetup(candles, direction, opposingCandles=[]) {
   const sl=direction==='BUY'?Math.min(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.low))-slBuf:Math.max(sweep.extreme,...a.slice(sweepIndex,displacementIndex+1).map(c=>c.high))+slBuf;
   const candidate=buildCandidate(a,direction,poi,sl,opposingCandles,['LIQUIDITY_REVERSAL','Liquidity wick sweep','Post-sweep displacement','MSS candle close']);
   if(!candidate) return null;
-  candidate.dispTickVolRatio=tickVolumeRatio(a,displacementIndex); candidate.sweepBarsAgo=n-1-sweepIndex; candidate.mssBarsAgo=n-1-mssIndex; candidate.sweepTime=sweep.time; candidate.candleTime=a[mssIndex].time;
+  candidate.dispTickVolRatio=tickVolumeRatio(a,displacementIndex); candidate.sweepBarsAgo=n-1-sweepIndex; candidate.mssBarsAgo=n-1-mssIndex; candidate.sweepTime=sweep.time; candidate.sweepExtreme=Number(sweep.extreme.toFixed(3)); candidate.candleTime=a[mssIndex].time;
   return candidate;
 }
 // V67: Breakout -> retest -> rejection. A breakout must take valid swing liquidity
@@ -1738,13 +1753,13 @@ async function runBackgroundScan() {
           if(rollover) blockers.push('Daily rollover window (16:45–18:15 NY) — spread too wide');
           if(!Number.isFinite(rrWorst)||rrWorst<MIN_RR) blockers.push(`Worst-case entry-zone R:R is only 1:${Number.isFinite(rrWorst)?rrWorst.toFixed(2):'--'} (minimum 1:${MIN_RR.toFixed(1)})`);
           if(!(zoneRisk>0)||zoneRisk>=MAX_RISK_PRICE) blockers.push(`Worst-case entry-zone risk is ${zoneRisk.toFixed(2)} price units (must be < ${MAX_RISK_PRICE})`);
-          // V60: counter-trend needs an order-flow shift; continuation against the HTF is never traded.
+          // Adaptive countertrend: strategy-family labels never veto by themselves.
+          // Every opposing-HTF candidate uses the same evidence + hard execution-safety validation.
           let ctValidation=null;
-          if(isCounter&&fam==='TREND_CONTINUATION') blockers.push('Continuation against H4/H1 bias — internal pullback only');
-          else if(isCounter) {
-            ctValidation=counterTrendValidation(primary,{pdOk,flowDec,flowExec:flowEngByTf[h.exec],rrWorst,zoneRisk,shiftPts,confirmed});
+          if(isCounter) {
+            ctValidation=counterTrendValidation(primary,{pdOk,flowDec,flowExec:flowEngByTf[h.exec],flowConfirm:flowEngByTf[h.confirm],rrWorst,zoneRisk,shiftPts,confirmed});
             if(COUNTERTREND_MODE==='OFF') blockers.push('Counter-trend disabled (COUNTERTREND_MODE=OFF) — WATCH only');
-            else if(!ctValidation.ok) blockers.push(`Counter-trend validation ${ctValidation.passed}/${ctValidation.total} — missing: ${ctValidation.missing.join('; ')}`);
+            else if(!ctValidation.ok) blockers.push(`Counter-trend validation ${ctValidation.evidencePassed}/${ctValidation.evidenceTotal} evidence — missing: ${ctValidation.missing.join('; ')}`);
           }
           // Discovery envelope is wider than the execution envelope. A POI outside the
           // preferred freshness/distance window is retained as WATCH, never promoted to signal.

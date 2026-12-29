@@ -5002,7 +5002,7 @@ CODE-CALCULATED SESSION CLOCK (authoritative; do not recalculate DST): New York 
         if (aiCountertrend) {
           const requiredEvidence = ["liquidity_sweep", "displacement", "mss_confirmation", "poi_retest", "fvg_order_block"];
           const unconfirmed = requiredEvidence.filter((key) =>
-            !/^CONFIRMED\\b/i.test(String(validation[key] || "").trim())
+            !/^CONFIRMED\b/i.test(String(validation[key] || "").trim())
           );
           if (unconfirmed.length) {
             return fail("Countertrend ICT Checklist មិនទាន់ Confirm: " + unconfirmed.join(", ") + "។ ត្រូវមានភស្តុតាងដែលមើលឃើញច្បាស់ មិនអាចប្រើការសន្និដ្ឋានរបស់ AI ជំនួសបានទេ — NO SETUP។");
