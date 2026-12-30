@@ -49,6 +49,9 @@ const HTF_BARRIER_MODE = (m => ['TRIM','BLOCK','OFF'].includes(m) ? m : 'TRIM')(
 const COUNTERTREND_MODE = String(process.env.COUNTERTREND_MODE || 'AUTO').toUpperCase() === 'OFF' ? 'OFF' : 'AUTO';
 const FLOW_GATE = process.env.FLOW_GATE === 'true'; // Adaptive default: opposing flow is a weighted warning, not a universal hard block.
 const PD_ADAPTIVE = process.env.PD_ADAPTIVE !== 'false';
+// V74.13: a LIMIT is useless once price has already run most of the way to TP1 (the forward tracker calls it MISSED at MISSED_PROGRESS, 60%).
+// A setup is "late" (WATCH, not a LIMIT) when price has already travelled more than MAX_ENTRY_PROGRESS of the entry->TP1 distance.
+const MAX_ENTRY_PROGRESS = Math.min(1, Math.max(0.1, Number(process.env.MAX_ENTRY_PROGRESS || 0.35)));
 const BACKTEST_SPREAD = Number(process.env.BACKTEST_SPREAD || 0.30); // XAUUSD spread in $ for backtest
 const ALLOW_COUNTERTREND = process.env.ALLOW_COUNTERTREND === 'true'; // LEGACY (V74): no longer used; see COUNTERTREND_MODE
 const REQUIRE_KILLZONE = process.env.REQUIRE_KILLZONE === 'true'; // Killzone is contextual by default, not a mandatory gate.   // push CONFIRMED only in London/NY killzone
@@ -397,6 +400,17 @@ function asianRange(candles, now=Date.now()) {
   return {high:f(high),low:f(low),
     sweptHigh:after.some(c=>c.high>high)&&last.close<high,            // raided BSL and back below = bearish Judas
     sweptLow:after.some(c=>c.low<low)&&last.close>low};               // raided SSL and back above = bullish Judas
+}
+function entryProgress(direction, entry, tp1, px) {
+  const total = Math.abs(tp1 - entry), run = direction === 'BUY' ? px - entry : entry - px;
+  return total > 0 && Number.isFinite(run) ? Number((run / total).toFixed(3)) : null;
+}
+// Honest text for the "cancel the unfilled LIMIT" push: a MISSED record is declared when price ran MISSED_PROGRESS toward TP1, NOT only when TP1 was hit.
+function forwardCancelBody(rec) {
+  if (rec.state !== 'MISSED') return `Setup expired unfilled (${rec.family}, ${rec.horizon}). Cancel the LIMIT at ${rec.entry}.`;
+  const zone = `${rec.entryLow}–${rec.entryHigh}`, reason = String(rec.deadReason || '');
+  const head = /TP1 was reached/.test(reason) ? `Price reached TP1 without filling ${zone}.` : `${reason.replace(/ without filling the entry$/, '') || 'Price ran away from the entry'} without filling ${zone} (TP1 not reached yet).`;
+  return `${head} ${rec.zoneTouched ? 'Price touched the zone but never the LIMIT price.' : 'Price never entered the zone.'} Cancel the unfilled LIMIT (${rec.family}).`;
 }
 function calendarWhy(now=Date.now()) {
   if (calendarState?.error) return 'feed error: ' + String(calendarState.error).slice(0, 80);
@@ -1601,6 +1615,7 @@ async function runBackgroundScan() {
     let m5Candles=null, liveQuote=null;   // optional evidence: M5 refinement + live quote for execution state (scan continues without them)
     try { m5Candles=(await loadCandles('M5',250,'XAU_USD',true)).candles; } catch(_) { m5Candles=null; }
     try { liveQuote=await loadPrice(); } catch(_) { liveQuote=null; }
+    const liveMid=liveQuote&&Number.isFinite(Number(liveQuote.bid))&&Number.isFinite(Number(liveQuote.ask))?(Number(liveQuote.bid)+Number(liveQuote.ask))/2:NaN;
     const flowByTf={M15:orderFlowState(m15.candles),M30:orderFlowState(m30.candles),H1:orderFlowState(h1.candles),H4:orderFlowState(h4.candles)};
     // V74 order-flow engine v2 (per TF, with candle-close persistence). M5 is optional and only refines the entry.
     const flowEngByTf={};
@@ -1751,6 +1766,8 @@ async function runBackgroundScan() {
           // News is advisory-only and must never enter the execution blocker list.
           if(marketClosedNow) blockers.push(`${marketClosedNow} — executable entry paused`);
           if(rollover) blockers.push('Daily rollover window (16:45–18:15 NY) — spread too wide');
+          const pxNow=Number.isFinite(liveMid)?liveMid:Number(h.a.length?h.a[h.a.length-1].close:NaN), lateProgress=entryProgress(primary.direction,Number(primary.entry),Number(primary.tp1),pxNow);
+          if(lateProgress!==null&&lateProgress>MAX_ENTRY_PROGRESS) blockers.push(`Entry already late: price has travelled ${Math.round(lateProgress*100)}% toward TP1 from the entry (limit ${Math.round(MAX_ENTRY_PROGRESS*100)}%) — wait for a new setup, do not chase`);
           if(!Number.isFinite(rrWorst)||rrWorst<MIN_RR) blockers.push(`Worst-case entry-zone R:R is only 1:${Number.isFinite(rrWorst)?rrWorst.toFixed(2):'--'} (minimum 1:${MIN_RR.toFixed(1)})`);
           if(!(zoneRisk>0)||zoneRisk>=MAX_RISK_PRICE) blockers.push(`Worst-case entry-zone risk is ${zoneRisk.toFixed(2)} price units (must be < ${MAX_RISK_PRICE})`);
           // Adaptive countertrend: strategy-family labels never veto by themselves.
@@ -1791,7 +1808,7 @@ async function runBackgroundScan() {
               ...(idm&&!idm.swept?[`IDM ${idm.level} not yet taken — price may sweep it before reaching the POI`]:[]),
               'Quality score is heuristic, not win probability']};
           const exe=decideExecutionState(record,!blockers.length,liveQuote,m5ref), wd=watchDetail(record,blockers);
-          Object.assign(record,{entryReadiness:blockers.length?(blockers.some(x=>/risk|R:R|Structural SL/i.test(x))?'RISK_OR_EXECUTION_BLOCKED':'WAITING_CONFIRMATION'):'READY',blockers:[...blockers],diagnostics:{allScoreBreakdown:parts.map(([label,points])=>({label,points})),allMissingConfluence:missing, counterTrendChecks:ctValidation?.steps||[], pdContext:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE_WEIGHTED_ONLY'},executionState:exe.state,trigger:wd.trigger,invalidation:wd.invalidation,invalidationRule:wd.invalidationRule,whyNotReady:wd.whyNotReady,flowDecision:flowDec,flowVerdict:flowDec.verdict,
+          Object.assign(record,{entryProgress:lateProgress,entryReadiness:blockers.length?(blockers.some(x=>/risk|R:R|Structural SL/i.test(x))?'RISK_OR_EXECUTION_BLOCKED':'WAITING_CONFIRMATION'):'READY',blockers:[...blockers],diagnostics:{allScoreBreakdown:parts.map(([label,points])=>({label,points})),allMissingConfluence:missing, counterTrendChecks:ctValidation?.steps||[], pdContext:pdOk===null?'UNKNOWN':pdOk?'FAVORABLE':'UNFAVORABLE_WEIGHTED_ONLY'},executionState:exe.state,trigger:wd.trigger,invalidation:wd.invalidation,invalidationRule:wd.invalidationRule,whyNotReady:wd.whyNotReady,flowDecision:flowDec,flowVerdict:flowDec.verdict,
             marketCondition:marketCondition.type,counterTrendValidation:ctValidation,m5Refinement:m5ref,...(exe.marketEntry?{marketEntry:exe.marketEntry,marketRR:exe.marketRR}:{})});
           if(!blockers.length) candidates.push({...record,scanStatus:grade==='A'?'A_SETUP':'B_SETUP'});
           else watchCandidates.push({...record,scanStatus:'WATCH_CONFIRMATION_PENDING',watchReason:blockers.join('; ')});
@@ -2067,6 +2084,7 @@ function stepForwardRecord(rec, candles, half, nowMs) {
     const slHit = buy ? c.low - half <= rec.sl : c.high + half >= rec.sl;
     const tpHit = buy ? c.high - half >= rec.tp1 : c.low + half <= rec.tp1;
     if (rec.state === 'PENDING') {
+      if (!rec.zoneTouched && Number.isFinite(rec.entryLow) && Number.isFinite(rec.entryHigh) && (buy ? c.low + half <= rec.entryHigh : c.high - half >= rec.entryLow)) rec.zoneTouched = true;
       const filled = buy ? c.low + half <= rec.entry : c.high - half >= rec.entry;
       if (filled) { rec.state = 'FILLED'; rec.filledAt = new Date(c.t).toISOString(); if (slHit) { closeForward(rec, 'CLOSED', 'LOSS', -1, end); break; } continue; }
       // V72: the entry is "missed" as soon as price has travelled MISSED_PROGRESS of the way to TP1 without coming back (a late fill would have a bad R:R).
@@ -2107,7 +2125,7 @@ async function evaluateForward() {
         if (rec.kind === 'ALERT') notifySignalEvent(rec, before);
         if (before === 'PENDING' && (rec.state === 'MISSED' || rec.state === 'EXPIRED') && rec.kind === 'ALERT' && !rec.cancelNotified) {
           rec.cancelNotified = true; changed = true;
-          pushToAll(`XAUUSD ${rec.direction} LIMIT — CANCEL`, rec.state === 'MISSED' ? `Price reached TP1 without filling ${rec.entryLow}–${rec.entryHigh}. Cancel the unfilled LIMIT (${rec.family}).` : `Setup expired unfilled (${rec.family}, ${rec.horizon}). Cancel the LIMIT at ${rec.entry}.`, `cancel-${rec.id}`, autoUrl()).catch(() => {});
+          pushToAll(`XAUUSD ${rec.direction} LIMIT — CANCEL`, forwardCancelBody(rec), `cancel-${rec.id}`, autoUrl()).catch(() => {});
         }
       }
       const pending = forwardRecords.filter(r => r.state === 'PENDING' && r.kind === 'ALERT' && !r.nearNotified);
@@ -2242,6 +2260,7 @@ function startKeepAlive() {
 function blockerCategory(reason) {
   const r = String(reason || '');
   if (/killzone/i.test(r)) return 'Outside killzone';
+  if (/entry already late/i.test(r)) return 'Entry already late';
   if (/rollover/i.test(r)) return 'Rollover window';
   if (/news/i.test(r)) return 'News blackout';
   if (/counter-trend without/i.test(r)) return 'Counter-trend: no order-flow shift';
@@ -2277,7 +2296,7 @@ async function maybePushBlocked(alertCandidate, watchList, guard) {
   if (!PUSH_BLOCKED || alertCandidate || (guard && guard.blocked) || backgroundState.dataStale || marketClosedReason() || !watchList.length) return;
   const w = watchList.find(x => x.qualityScore >= PUSH_BLOCKED_MIN_SCORE); if (!w) return;
   const cats = String(w.watchReason || '').split(/;\s*/).filter(Boolean).map(blockerCategory);
-  if (cats.some(c => c === 'Rollover window')) return; // News is advisory-only; do not suppress a useful WATCH alert.
+  if (cats.some(c => c === 'Rollover window' || c === 'Entry already late')) return; // News is advisory-only; do not suppress a useful WATCH alert.
   const sig = [w.direction, w.setupFamily, w.tradeHorizon, w.candleTime].join('|');
   if (blockedPushedSigs.has(sig)) return;
   const now = Date.now(); while (blockedPushTimes.length && now - blockedPushTimes[0] > 3600000) blockedPushTimes.shift();
@@ -3135,7 +3154,8 @@ const server = http.createServer(async (req, res) => {
     const historyCutoff = now - DEAD_KEEP_MS;
     const finished = alerts.filter(r => !r.stub && r.state === 'CLOSED' && Date.parse(r.closedAt || r.createdAt) >= historyCutoff).sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).map(slimFinished);
     const dead = alerts.filter(r => DEAD_STATES.has(r.state) && !r.stub && now - (Date.parse(r.closedAt) || 0) < DEAD_KEEP_MS);
-    return sendJson(res, 200, { ok: true, asOf: new Date(now).toISOString(), lock: { enabled: SIGNAL_LOCK, missedProgress: MISSED_PROGRESS },
+    return sendJson(res, 200, { ok: true, asOf: new Date(now).toISOString(), lock: { enabled: SIGNAL_LOCK, missedProgress: MISSED_PROGRESS, maxEntryProgress: MAX_ENTRY_PROGRESS },
+      fill: (f => ({ overall: f.alerts, byFamily: f.byFamily, byKind: f.byKind }))(forwardStats(forwardRecords)),
       price: q ? { bid: Number(q.bid), ask: Number(q.ask) } : null,
       active: active ? buildSignalCard(active, q, histOf(active)) : null,
       held: active ? (backgroundState.heldCandidate || null) : null, next: !active ? (backgroundState.lastWatchCandidate ? slimCandidate(backgroundState.lastWatchCandidate) : null) : null,
